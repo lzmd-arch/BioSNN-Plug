@@ -102,11 +102,11 @@ def _scan_history(root: _pathlib.Path) -> int:
     """
     out = subprocess.run(
         ["git", "log", "--format=%h %s", "origin/main..HEAD"],
-        capture_output=True, text=True, cwd=root,
+        capture_output=True,
+        text=True,
+        cwd=root,
     ).stdout
-    hits = [
-        ln for ln in out.splitlines() if any(w in ln for w in BANNED)
-    ]
+    hits = [ln for ln in out.splitlines() if any(w in ln for w in BANNED)]
     if not hits:
         print("✓ 未推送的提交信息零命中")
         return 0
