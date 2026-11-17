@@ -35,7 +35,7 @@ SEEDS = [
         "NIGHT_SEEDS", "301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316"
     ).split(",")
 ]
-EPOCHS = int(os.environ.get("NIGHT_EPOCHS", "80"))
+EPOCHS = int(os.environ.get("NIGHT_EPOCHS", "90"))
 EVERY = int(os.environ.get("NIGHT_EVERY", "4"))
 PARALLEL = int(os.environ.get("NIGHT_PARALLEL", "3"))
 E_EPOCHS = int(os.environ.get("NIGHT_E_EPOCHS", "20"))
@@ -106,31 +106,34 @@ def main() -> int:
     # ---- E 臂：从 A 的档案馆连续启动两次，要求逐位相同 ----
     print("E 臂：续跑同一性", flush=True)
     e_rows = []
-    for sd in SEEDS:
-        src = OUT / "A" / str(sd) / "arc.json"
-        if not src.exists():
-            continue
-        outs = []
-        for k in (1, 2):
-            d = OUT / "E" / f"{sd}_r{k}"
-            code, _secs = _run(
-                [
-                    "--epochs",
-                    str(E_EPOCHS),
-                    "--every",
-                    str(EVERY),
-                    "--net-seed",
-                    str(sd),
-                    "--restore",
-                    str(src),
-                    "--out",
-                    str(d),
-                    "--archive-out",
-                    str(d / "arc.json"),
-                ],
-                d / "run.log",
-            )
-            outs.append((code, d / "result.json"))
+
+    def _restore(sd: int, k: int) -> tuple[int, _pathlib.Path]:
+        d = OUT / "E" / f"{sd}_r{k}"
+        code, _s = _run(
+            [
+                "--epochs",
+                str(E_EPOCHS),
+                "--every",
+                str(EVERY),
+                "--net-seed",
+                str(sd),
+                "--restore",
+                str(OUT / "A" / str(sd) / "arc.json"),
+                "--out",
+                str(d),
+                "--archive-out",
+                str(d / "arc.json"),
+            ],
+            d / "run.log",
+        )
+        return code, d / "result.json"
+
+    todo = [sd for sd in SEEDS if (OUT / "A" / str(sd) / "arc.json").exists()]
+    with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
+        futs = {sd: [ex.submit(_restore, sd, k) for k in (1, 2)] for sd in todo}
+        pairs = {sd: [f.result() for f in fs] for sd, fs in futs.items()}
+    for sd in todo:
+        outs = pairs[sd]
         same = False
         if all(c == 0 and p.exists() for c, p in outs):
             a = json.loads(outs[0][1].read_text(encoding="utf-8"))

@@ -285,6 +285,7 @@ def main() -> int:
         default=0,
         help="1 = **剥夺外部输入**（输入事件全零），用来判「内生发起」",
     )
+    ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -452,6 +453,9 @@ def main() -> int:
         if st.get("prev_state"):
             prev_state = torch.tensor(st["prev_state"], dtype=torch.float32)
 
+    import time as _time
+
+    _t0 = _time.time()
     for ep in range(args.epochs):
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
         fam = absep % 8
@@ -636,6 +640,10 @@ def main() -> int:
             else:
                 rejected += 1
 
+        if args.timing:
+            import time as _t
+
+            print(f"    [t] 纪元 {absep} {_t.time() - _t0:.1f}s", flush=True)
         log.append(
             {
                 **obs,
