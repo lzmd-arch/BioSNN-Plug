@@ -109,7 +109,7 @@ def finite(res: dict) -> tuple[bool, str]:
 
 
 def main() -> int:
-    only = sys.argv[1] if len(sys.argv) > 1 else ""
+
     rows: list[tuple[str, bool, str]] = []
     ok, why = organ_coverage()
     rows.append(("A 器官全覆盖", ok, why))
