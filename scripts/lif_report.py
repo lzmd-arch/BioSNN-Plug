@@ -42,6 +42,14 @@ def load(arm: str) -> list[dict]:
             continue
         r = json.loads(p.read_text(encoding="utf-8"))
         r["_seed"] = int(sub.name) if sub.name.isdigit() else -1
+        # **续跑**：`ext/<seed>` 是从她的档案馆接着活的。真实寿命要加起来。
+        ext = d / "ext" / sub.name / "result.json"
+        if ext.exists():
+            e = json.loads(ext.read_text(encoding="utf-8"))
+            r["_base_epochs"] = r["epochs"]
+            r["epochs"] = r["epochs"] + e["epochs"]
+            r["ended_by_her"] = bool(r.get("ended_by_her") or e.get("ended_by_her"))
+            r["ended_why"] = e.get("ended_why") or r.get("ended_why")
         if a.exists():
             arc = json.loads(a.read_text(encoding="utf-8"))
             r["_rate"] = rate_params(arc.get("sig") or "")
@@ -66,10 +74,13 @@ def main() -> int:
         t0 = [float(r["telomere_t0"]) for r in rs]
         ended = sum(1 for r in rs if r.get("ended_by_her"))
         cv = st.pstdev(life) / st.mean(life) if len(life) > 1 else 0.0
+        cens = 1.0 - ended / len(rs)
+        flag = "  ⚠️ **删失比例超过一半 ⇒ 下面的相关系数不可读**" if cens > 0.5 else ""
         lines.append(
-            f"- **{a}**：{len(rs)} 个个体，寿命中位 {st.median(life):.0f}"
-            f"（{min(life):.0f}–{max(life):.0f}），CV **{cv:.3f}**，自行结束 {ended}"
-            f"，`corr(T0, 寿命)` = **{corr(t0, life):+.3f}**"
+            f"- **{a}**：{len(rs)} 个个体，**自行结束 {ended}/{len(rs)}"
+            f"（删失 {cens * 100:.0f}%）**，寿命中位 {st.median(life):.0f}"
+            f"（{min(life):.0f}–{max(life):.0f}），CV {cv:.3f}"
+            f"，`corr(T0, 寿命)` = **{corr(t0, life):+.3f}**{flag}"
         )
     lines.append("")
 
