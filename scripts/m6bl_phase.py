@@ -57,7 +57,7 @@ N_BLOCK = 8
 
 def grid_of(snaps: torch.Tensor) -> torch.Tensor:
     """`(B,N,T)` → `(B,T,SIDE,SIDE)` 的放电幅度图。"""
-    B, N, T = snaps.shape
+    B, _N, T = snaps.shape
     return snaps.reshape(B, SIDE, SIDE, T).permute(0, 3, 1, 2)
 
 
