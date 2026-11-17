@@ -172,6 +172,7 @@ K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 #: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
+EPS_TARGET = 1e-9  # law=instrument 数值守卫
 
 
 def metabolic_state(
@@ -699,16 +700,8 @@ def main() -> int:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
             # **不能叫 `dev`**：那是设备名，会被遮蔽成浮点（当场炸过一次）。
-            fb_dev = max(
-                -1.0,
-                min(
-                    2.0,
-                    (last_firing - float(consts.get("f_target", F_TARGET_FALLBACK)))
-                    / max(
-                        float(consts.get("f_target", F_TARGET_FALLBACK)), 1e-9
-                    ),  # law=instrument 数值守卫
-                ),
-            )
+            f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
+            fb_dev = max(-1.0, min(2.0, (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)))
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
             g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
