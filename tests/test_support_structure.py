@@ -7,7 +7,7 @@ import torch
 from scripts.support_structure import cluster_count, structure
 
 
-def test_two_antipodal_points_have_D_one_but_two_clusters():
+def test_two_antipodal_points_are_d1_but_two_clusters():
     """**最关键的守卫**：`D = 1` 可以是 qubit，不是"一个点"。"""
     z = torch.tensor([[1.0], [-1.0]])
     st = structure(z, eps=0.5)
