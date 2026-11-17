@@ -123,6 +123,8 @@ WEAR_MET = 6.0  # law=rate 速率常数（未测量）
 #: **发育纪元数**：界心由她自己的发育定，不由一个独立抽的器官定。
 #: 容差（`D_half`）与集中度上限（`top_max`）仍然是基因组给的。
 CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
+#: 每个纪元切成几个子块（用于族内散布的估计，**样本数恒定**）
+SUBEPOCHS = 4  # law=instrument 读数粒度
 #: 组织健康四系数（回退值，也是物种平均）；有速率器时用她自己的
 HETERO_BASE, HETERO_AGING, HETERO_LESION, HETERO_DEBT = 0.02, 0.60, 0.030, 0.004  # law=rate
 PERSIST_K = 3  # law=rate 终局持久阈值（未测量）
@@ -508,8 +510,7 @@ def main() -> int:
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
-    fam_means: dict[int, torch.Tensor] = {}  # 她**最近一次**在这个家族上的响应
-    fam_prev: dict[int, torch.Tensor] = {}  # **上一次**在这个家族上的响应（算族内差用）
+    fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
     dmg_acc = 0.0  # 碱基损伤的小数累积（损伤率 < 1 位/纪元时的正确做法）
     n_repairs = 0
     n_base_lesions = 0
@@ -667,10 +668,21 @@ def main() -> int:
         state = rates.mean(0)
         # **语义是不是她自己学出来的**：族间距离 / 族内距离。
         # 她没有被告知任何族的标签——这个比值只由她自己的响应几何决定。
-        x = state.detach().cpu()
-        sep = smod.separation(fam_means, fam_prev)  # 样本数钉死：每族只用最近两次
-        fam_prev[fam] = fam_means.get(fam)
-        fam_means[fam] = x
+        # **子块**：把这一纪元已经录下来的 512 步切成 4 块。
+        # 族内散布在**同一纪元之内**估 ⇒ 与年龄无关、样本数恒定（4）。
+        sub = snaps.shape[2] // SUBEPOCHS
+        within = (
+            torch.stack(
+                [
+                    snaps[:, :, i * sub : (i + 1) * sub].float().mean(dim=(0, 2))
+                    for i in range(SUBEPOCHS)
+                ]
+            )
+            if sub > 0
+            else None
+        )
+        sep = smod.separation(within, fam_means, fam)
+        fam_means[fam] = state.detach().cpu()
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
         qtime += dtheta
         prev_state = state

@@ -357,35 +357,32 @@ def remap_wrec(new_pre, old_pre, old_w, fallback, torch_mod=None):
     return t.where(found, carried, fallback)
 
 
-def separation(now: dict, prev: dict) -> float:
+def separation(within_epoch, means: dict, fam: int) -> float:
     """**语义是不是她自己学出来的**：族间距离 / 族内距离。
 
-    ## 第一版是错的（2026-08-18 凌晨，被对照组否掉）
+    ## 两版都栽在"读数自带时间趋势"上
 
-    第一版用全局 EMA 均值 + Welford 在线方差。它对 `--stdp 0` 的对照组也给出 **+84.6%** 的上升，
-    而学习组只有 **+28.4%** ⇒ 那个上升不是学习，是**样本数变多后方差估计变稳**。
-    典型的仪器事故：**读数自带时间趋势**，与机制无关。
+    - **v1**（全局 EMA + Welford 方差）：对照组 **+84.6%** > 学习组 +28.4%
+      —— 那是**样本数变多**造成的假上升；
+    - **v2**（每族最近两次配对差，样本数钉死）：对照组 **+183%** > 学习组 +49%
+      —— 这次是**老化**本身在改变她的响应几何。
 
-    ## 这一版把样本数钉死
+    ## 这一版把族内散布放到**同一纪元之内**
 
-    每个族只用**最近两次**相遇：
+    `within_epoch` 是这一纪元里同一批快照切成若干子块后的状态。
+    ⇒ 族内散布与"她多老"无关（同一时刻、同一输入、同一身体），**样本数恒定**。
+    族间距离用这一纪元的均值与**别的族**的运行均值。
 
-    - 族内 = `‖x_k(t) − x_k(t−1)‖ / √2`（配对差，n=2 无偏）；
-    - 族间 = 各族**当前**状态两两之间的中位距离。
-
-    ⇒ 样本数恒定 ⇒ **趋势只能来自她的响应几何本身**。
-    不足两次的族不计入；可用族少于 2 个 ⇒ 返回 `nan`（**没有定义，不是 0**）。
+    剩下的唯一变量就是：**她的响应有没有按输入族分开。**
     """
-    keys = [k for k in now if prev.get(k) is not None]
-    if len(keys) < 2:
+    if within_epoch is None or within_epoch.shape[0] < 2:
         return float("nan")
-    intra = sorted(float((now[k] - prev[k]).norm()) / 2.0**0.5 for k in keys)
-    inter = sorted(
-        float((now[keys[i]] - now[keys[j]]).norm())
-        for i in range(len(keys))
-        for j in range(i + 1, len(keys))
-    )
-    mi = intra[len(intra) // 2]
-    if mi <= 1e-12:  # law=instrument 数值守卫
+    intra = float(within_epoch.std(dim=0).norm())
+    if intra <= 1e-12:
         return float("nan")
-    return inter[len(inter) // 2] / mi
+    mean_now = within_epoch.mean(dim=0)
+    others = [m for k, m in means.items() if k != fam]
+    if not others:
+        return float("nan")
+    inter = sorted(float((mean_now - m).norm()) for m in others)
+    return inter[len(inter) // 2] / intra
