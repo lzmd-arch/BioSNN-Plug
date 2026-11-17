@@ -113,12 +113,23 @@ def collect(fr: float, gl: float, gf: float, pl: float) -> tuple[torch.Tensor, l
     return torch.cat(xs), ys
 
 
+#: `rel` 的方向数。**单方向是抽签，不是测量**——同一参数连抽四次极差 0.136（相对 58%）。
+#: 见 `research/sel/prereg-integration-v2-genome-arm-amend1.md`。
+REL_K = 8  # law=instrument 重复次数（K=8 ⇒ 标准误约带宽的 11%）
+REL_SEED0 = 1_000_003  # law=instrument 播种基
+REL_EPS = 1e-3  # law=instrument 扰动幅度
+
+
 @torch.no_grad()
-def rel_at(fr: float, gl: float, gf: float, pl: float, t: int = 2048) -> float:
+def rel_at(fr: float, gl: float, gf: float, pl: float, t: int = 2048) -> tuple[float, float]:
+    """**K 个播种方向取均值**，返回 `(均值, 极差)`。
+
+    旧实现只抽一个方向、且不播种 ⇒ v1 的 `rel` 逐位不可复现。
+    三条缺一不可：**播种 + 重复 + 报极差**。
+    """
     net = build_pools(0, DEV, 4, 0.0, p_long=pl)
     toks = make_family_hist(0, 41, 1024, 8, DEV)
     v0 = torch.zeros((toks.shape[0], 1024), device=DEV)
-    pert = torch.randn_like(v0) * 1e-3
     kw = {
         "hist_in": toks,
         "t_spont": t,
@@ -130,8 +141,13 @@ def rel_at(fr: float, gl: float, gf: float, pl: float, t: int = 2048) -> float:
         "f_target": 0.08,
     }
     a = run_spont(0, 0.5, 0, 0.7, 0.02, DEV, 4, 0.0, 0.0, -1.0, v0=v0, **kw)[0]
-    b = run_spont(0, 0.5, 0, 0.7, 0.02, DEV, 4, 0.0, 0.0, -1.0, v0=v0 + pert, **kw)[0]
-    return float((a - b).norm() / (0.5 * (a.norm() + b.norm())).clamp(min=1e-9))
+    vals = []
+    for i in range(REL_K):
+        g = torch.Generator(device=DEV).manual_seed(REL_SEED0 + i)
+        pert = torch.randn(v0.shape, generator=g, device=DEV) * REL_EPS
+        b = run_spont(0, 0.5, 0, 0.7, 0.02, DEV, 4, 0.0, 0.0, -1.0, v0=v0 + pert, **kw)[0]
+        vals.append(float((a - b).norm() / (0.5 * (a.norm() + b.norm())).clamp(min=1e-9)))
+    return sum(vals) / len(vals), max(vals) - min(vals)
 
 
 def clusters(x: torch.Tensor) -> int:
@@ -176,7 +192,7 @@ def evaluate(name: str, fr: float, gl: float, gf: float, pl: float, temp: float,
     x, ys = collect(fr, gl, gf, pl)
     d = edim(x)
     fire = float(x.mean())
-    rl = rel_at(fr, gl, gf, pl)
+    rl, rl_spread = rel_at(fr, gl, gf, pl)
     b0 = clusters(x)
     acc = decode(x, ys)
     free_e = K_DIM * d - temp * math.log(max(d, 1.0))
@@ -198,6 +214,7 @@ def evaluate(name: str, fr: float, gl: float, gf: float, pl: float, temp: float,
         "D": d,
         "firing": fire,
         "rel": rl,
+        "rel_spread": rl_spread,
         "b0": b0,
         "acc": acc,
         "F": free_e,
