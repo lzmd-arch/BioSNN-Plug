@@ -117,4 +117,26 @@ def test_gates_come_from_measurements() -> None:
     assert GATES["order_acc"] == 0.698  # M6ad2
     assert GATES["tau_forget"] == 150.0  # M6ah
     assert CONSTANTS["amp_gate"] == 2.0  # M6az 可行带内
-    assert SPEC_VERSION.startswith("g3-")
+    # 2026-11-17：加 `C_telomere_t0` ⇒ **换物种**，g3 → g4。
+    # 版本号是"物种身份"的一部分，加字段必须显式升版，不许静默改变版式。
+    assert SPEC_VERSION.startswith("g4-")
+
+
+def test_telomere_start_comes_from_the_genome() -> None:
+    """寿命预算的**上限**必须由基因组给，不许写死在代码里。"""
+    assert "telomere_t0" in CONSTANTS
+    # `C_*` 是 8 碱基浮点（×1000）⇒ 上限 65.535。这是基因组给寿命设的硬顶。
+    assert 0 < CONSTANTS["telomere_t0"] * 1000 <= 4**8 - 1
+
+
+def test_materialize_accepts_an_external_constant_table() -> None:
+    """表型环的入口：用**解码出来的常数组**物化，而不是模块级全局。"""
+    cs = dict(CONSTANTS)
+    cs["p_long"] = 0.0
+    a = materialize({"net": 7}, "cpu")
+    b = materialize({"net": 7}, "cpu", consts=cs)
+    # 换 p_long 必须改变接线；否则表型环是空的
+    assert not torch.equal(a["wrec"], b["wrec"])
+    # 其余量不应无故改变
+    for k in ("pace", "pid"):
+        assert torch.equal(a[k], b[k])
