@@ -60,7 +60,7 @@ CUE_A, CUE_B = to_bits(REAL), to_bits(FAKE)
 
 
 @torch.no_grad()
-def step(net, hist, g, stdp, v0=None):
+def step(net, hist, g, stdp, v0=None, spont=False, norm=1, tau=0.0, din=0.0):
     _r, _s, _e, v = run_spont(
         7,
         0.5,
@@ -83,6 +83,10 @@ def step(net, hist, g, stdp, v0=None):
         f_target=0.08,
         stdp=stdp,
         return_state=True,
+        stdp_spont=spont,
+        stdp_norm_every=norm,
+        stdp_trace_tau=tau,
+        stdp_in=din,
     )
     return v
 
@@ -96,27 +100,43 @@ def sep(net) -> float:
     return float((a - b).norm() / (a.norm() + b.norm()).clamp(min=1e-9))
 
 
-def run_arm(pair_b: bool, stdp: float) -> dict:
+def run_arm(
+    pair_b: bool, stdp: float, spont: bool = False, norm: int = 1, tau: float = 0.0
+) -> dict:
     net = build_pools(7, DEV, 4, 0.0, p_long=0.0)
     before = sep(net)
     for i in range(TRIALS):
         if i % 2 == 0:
-            v = step(net, CUE_A, 2.0, stdp)
-            step(net, CUE_B, 0.5, stdp, v0=v)  # A 之后换工作点
+            v = step(net, CUE_A, 2.0, stdp, spont=spont, norm=norm, tau=tau, din=din)
+            step(net, CUE_B, 0.5, stdp, v0=v, spont=spont, norm=norm, tau=tau, din=din)
         else:
-            v = step(net, CUE_B, 2.0, stdp)
-            step(net, CUE_A, 0.5 if pair_b else 2.0, stdp, v0=v)  # B 之后：配对档不换
+            v = step(net, CUE_B, 2.0, stdp, spont=spont, norm=norm, tau=tau, din=din)
+            step(
+                net,
+                CUE_A,
+                0.5 if pair_b else 2.0,
+                stdp,
+                v0=v,
+                spont=spont,
+                norm=norm,
+                tau=tau,
+                din=din,
+            )
     after = sep(net)
     return {"before": before, "after": after, "ratio": after / max(before, 1e-12)}
 
 
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    res = {
-        "配对（A→变，B→不变）": run_arm(False, 0.05),
-        "不配对（两条都不变）": run_arm(True, 0.05),
-        "无可塑": run_arm(False, 0.0),
-    }
+    res = {}
+    cfgs = (
+        ("旧·仅历史期·每步归一", False, 1, 0.0, 0.0),
+        ("新+痕迹", True, TSP, 0.99, 0.0),
+        ("新+痕迹+输入可塑", True, TSP, 0.99, 0.005),
+    )
+    for tag, sp, nm, ta, di in cfgs:
+        for arm, pb, eta in (("配对", False, 0.05), ("不配对", True, 0.05), ("无可塑", False, 0.0)):
+            res[f"{tag} / {arm}"] = run_arm(pb, eta, spont=sp, norm=nm, tau=ta, din=di)
     lines = ["# 把内容和后果绑上", ""]
     lines.append(f"{TRIALS} 次试验，线索 = 真说明 vs 假说明的比特流（各 {len(CUE_A)} bit）")
     lines.append("")
@@ -124,9 +144,10 @@ def main() -> int:
     lines.append("| :--- | ---: | ---: | ---: |")
     for k, v in res.items():
         lines.append(f"| {k} | {v['before']:.4f} | {v['after']:.4f} | **{v['ratio']:.3f}×** |")
-    p = res["配对（A→变，B→不变）"]["ratio"]
-    u = res["不配对（两条都不变）"]["ratio"]
-    z = res["无可塑"]["ratio"]
+    new = "新+痕迹+输入可塑"
+    p = res[f"{new} / 配对"]["ratio"]
+    u = res[f"{new} / 不配对"]["ratio"]
+    z = res[f"{new} / 无可塑"]["ratio"]
     lines.append("")
     if p > 1.10 and p > 1.10 * u and abs(z - 1.0) < 0.02:
         verdict = f"**内容被后果点亮了**：配对档分辨率 ×{p:.3f}，不配对 ×{u:.3f}，无可塑 ×{z:.3f}。"

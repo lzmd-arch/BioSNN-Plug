@@ -136,12 +136,17 @@ def run_spont(
     return_state: bool = False,
     stdp_norm_every: int = 1,
     stdp_spont: bool = False,
+    stdp_trace_tau: float = 0.0,
+    stdp_in: float = 0.0,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
         w_in, pre, wrec, pid = build_pools(seed, dev, K, beta)
     else:
         w_in, pre, wrec, pid = net
+    # **可塑的必须是调用方那张**：`w_in = w_in * scale` 会重新绑定一个新张量，
+    # 在副本上做输入可塑性等于没做（当场踩过）。
+    w_base = w_in
     w_in = w_in * scale
     alive = torch.ones(N, device=dev) if alive is None else alive
     gen = torch.Generator().manual_seed(seed + 31337)
@@ -192,6 +197,9 @@ def run_spont(
     z = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
     gain = torch.ones(N, device=dev)
+    # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
+    # 后果发生在自发期时，按"最近谁一起放电"结算，而不是按"此刻"。
+    tr = torch.zeros_like(wrec) if stdp_trace_tau > 0.0 else None
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
 
@@ -252,6 +260,16 @@ def run_spont(
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
         v, z = nv, nz
+        if stdp_in > 0.0:
+            # **输入可塑性**：`w_in` 原来是冻的 ⇒ 符号进身体的那条路所有人共用，
+            # **符号不属于她**。这一条让 token 的投影向它唤起的活动靠拢 ——
+            # 那正是"这个符号对我意味着什么"的生长点。
+            tok = hist[:, t]
+            cnt = torch.bincount(tok, minlength=w_in.shape[0]).float()
+            acc = torch.zeros_like(w_in)
+            acc.index_add_(0, tok, z)
+            m = cnt > 0
+            w_base[m] += stdp_in * (acc[m] / cnt[m].unsqueeze(1) - w_base[m])
         if stdp > 0.0:
             # STDP 原地改写 wrec —— 调用方传入同一张量即可跨阶段累积
             from scripts.m7_history import a_minus, a_plus
@@ -259,6 +277,9 @@ def run_spont(
             e = a_plus * (nz.unsqueeze(2) * z[:, pre]).mean(0) - a_minus * (
                 z.unsqueeze(2) * nz[:, pre]
             ).mean(0)
+            if tr is not None:
+                tr = stdp_trace_tau * tr + (1.0 - stdp_trace_tau) * e
+                e = tr
             upd = (wrec + stdp * e).clamp(min=0.0)
             # **归一化是稳态突触缩放**：生物里是小时到天级，这里原来是**每毫秒**。
             # `stdp_norm_every=1` 与旧行为逐位相同。
@@ -341,6 +362,9 @@ def run_spont(
             es = _ap * (nz.unsqueeze(2) * z[:, pre]).mean(0) - _am * (
                 z.unsqueeze(2) * nz[:, pre]
             ).mean(0)
+            if tr is not None:
+                tr = stdp_trace_tau * tr + (1.0 - stdp_trace_tau) * es
+                es = tr
             upd = (wrec + stdp * es).clamp(min=0.0)
             if stdp_norm_every > 0 and step % stdp_norm_every == 0:
                 upd = upd * (1.2 / upd.sum(1, keepdim=True).clamp(min=1e-9))
