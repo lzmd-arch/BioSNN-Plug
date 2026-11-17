@@ -49,8 +49,9 @@ def rho(psi: torch.Tensor) -> torch.Tensor:
 
 
 def expand_dim(psi: torch.Tensor) -> float:
+    """系综密度矩阵的参与比。用 `svdvals` 而不是 `eigh`：高维档的 Gram 会退化到不收敛。"""
     G = psi @ psi.T / psi.shape[0]
-    ev = torch.linalg.eigvalsh(G).clamp(min=0)
+    ev = torch.linalg.svdvals(G).clamp(min=0)
     return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
@@ -71,8 +72,9 @@ def coherence(psi: torch.Tensor) -> float:
 
 
 def trace_distance(a: torch.Tensor, b: torch.Tensor) -> float:
+    """`½Tr|ρ_A − ρ_B|` = ½ × 核范数。**用奇异值**——高维档 eigvalsh 不收敛。"""
     d = rho(a) - rho(b)
-    return 0.5 * float(torch.linalg.eigvalsh(d).abs().sum())
+    return 0.5 * float(torch.linalg.svdvals(d).sum())
 
 
 def mandel_q(seq: torch.Tensor) -> float:
