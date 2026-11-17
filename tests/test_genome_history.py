@@ -278,3 +278,50 @@ def test_writeback_is_one_way_only():
     # 追加只会让 `records` 变长，没有任何删除/改写接口
     for forbidden in ("delete", "remove", "rewrite", "pop", "set_record"):
         assert not hasattr(HistoryAxis, forbidden)
+
+
+# --------------------------------------------------------------------------- #
+# 世系：不同基因组是**进化**，不是换物种
+# --------------------------------------------------------------------------- #
+def test_lineage_pointer_is_the_parent_head():
+    parent = _chain(3)
+    child = HistoryAxis(parent_head=parent.head)
+    child.append({"D": 9.0})
+    assert child.parent_head == parent.head
+    assert child.verify(), "子代的链必须能自检"
+
+
+def test_root_individual_uses_the_genesis_marker():
+    h = HistoryAxis()
+    assert h.parent_head == "A" * 16
+    h.append({"D": 1.0})
+    assert h.verify()
+
+
+def test_claiming_the_wrong_ancestor_is_detected():
+    parent = _chain(2)
+    impostor = HistoryAxis(parent_head="C" * 16)
+    impostor.records = list(parent.records)
+    assert impostor.verify() is False, "认错祖先必须被哈希链抓住"
+
+
+def test_a_constant_change_keeps_the_species():
+    """**改一个 C_* 常数 = 基因型不同，同一个物种。**"""
+    from scripts import genome_vault as vault
+    from scripts.genome_codec import Genome, default_layout, species_barcode
+
+    seeds = {"net": 5}
+    layout = default_layout(
+        vault.CONSTANTS,
+        seeds,
+        int_constants={"N", "L", "DEG", "RAD", "V", "K_pools", "field_radius", "refractory"},
+    )
+    lo = dict(vault.CONSTANTS)
+    lo.update(seeds)
+    hi = dict(lo)
+    hi["field_radius"] = 12
+    a, b = Genome.build(lo, layout), Genome.build(hi, layout)
+    assert a.homolog_a.plus != b.homolog_a.plus, "基因组必须不同"
+    assert species_barcode(a.homolog_a.plus, layout) == species_barcode(b.homolog_a.plus, layout), (
+        "**不同基因组、同一个物种** —— 这是进化，不是换物种"
+    )

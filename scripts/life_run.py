@@ -59,6 +59,7 @@ from scripts.genome_codec import (
     decode_genome,
     default_layout,
     individual_id,
+    restore,
     species_barcode,
     verify_backup,
 )
@@ -121,6 +122,24 @@ def main() -> int:
         default=-1,
         help="临时改工作点（-1 = 用基因组的）。**这是换物种**，只用于探索",
     )
+    ap.add_argument(
+        "--parent",
+        type=_pathlib.Path,
+        default=None,
+        help="上一代的结果 json（读它的 chain_head 做世系指针）",
+    )
+    ap.add_argument(
+        "--archive-out",
+        type=_pathlib.Path,
+        default=None,
+        help="把这一代写进档案馆（双螺旋 + 链 + 端粒），随时可重启",
+    )
+    ap.add_argument(
+        "--restore",
+        type=_pathlib.Path,
+        default=None,
+        help="从档案馆启动：接着那一位继续活",
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -146,7 +165,31 @@ def main() -> int:
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
     genome = genesis
     consts = decode_genome(genome.homolog_a.plus, layout)
-    h = HistoryAxis(telomere_t0=float(consts.get("telomere_t0", 100.0)))
+    parent_head = None
+    if args.parent is not None:
+        pj = json.loads(args.parent.read_text(encoding="utf-8"))
+        if pj.get("species") != sp:
+            print("  warning: 亲代物种不同 -> 不是世系，按根个体处理")
+        else:
+            parent_head = pj.get("chain_head")
+
+    h = HistoryAxis(telomere_t0=float(consts.get("telomere_t0", 100.0)), parent_head=parent_head)
+
+    if args.restore is not None:
+        arc = json.loads(args.restore.read_text(encoding="utf-8"))
+        genome = restore(arc["backup"], layout)
+        if "genesis_backup" in arc:
+            genesis = restore(arc["genesis_backup"], layout)
+            ref = decode_genome(genesis.homolog_a.plus, layout)
+        consts = decode_genome(genome.homolog_a.plus, layout)
+        h.records = list(arc["records"])
+        h.quantities = [dict(q) for q in arc.get("quantities", [])]
+        h.telomere.remaining = float(arc["telomere_remaining"])
+        h.parent_head = arc.get("parent_head", "A" * 16)
+        print(
+            f"  从档案馆启动: 链 {len(h.records)} 条, 端粒剩余 {h.telomere.remaining:.2f}, "
+            f"个体 {individual_id(genome)[:12]}..."
+        )
     print(f"  出生：种子 {net_seed}  物种 {sp[:12]}…  个体 {individual_id(genesis)[:12]}…")
     print(f"        出生承诺 {birth_commit[:16]}…（可公开，不可还原）")
     print(f"        端粒起点（**来自基因组**）{h.telomere.t0:.1f}")
@@ -274,6 +317,8 @@ def main() -> int:
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
         "species": sp,
+        "parent_head": h.parent_head,
+        "chain_head": h.head,
         "id_genesis": individual_id(genesis),
         "id_final": individual_id(genome),
         "telomere_t0": h.telomere.t0,
@@ -297,6 +342,27 @@ def main() -> int:
     (args.out / "result.json").write_text(
         json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
+    if args.archive_out is not None:
+        arc = {
+            "kind": "qiansui-archive-1",
+            "species": sp,
+            "individual": individual_id(genome),
+            "backup": backup(genome),
+            "genesis_backup": backup(genesis),
+            "records": h.records,
+            "quantities": h.quantities,
+            "telomere_remaining": h.telomere.remaining,
+            "telomere_t0": h.telomere.t0,
+            "parent_head": h.parent_head,
+            "chain_head": h.head,
+            "epochs_lived": args.epochs,
+            "viable_at_end": viable,
+        }
+        args.archive_out.parent.mkdir(parents=True, exist_ok=True)
+        args.archive_out.write_text(
+            json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+        )
+        print(f"  档案馆: {args.archive_out} (链头 {h.head[:12]}..., 可 --restore 重启)")
     return 0
 
 

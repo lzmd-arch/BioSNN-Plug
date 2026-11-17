@@ -190,14 +190,26 @@ class Telomere:
 class HistoryAxis:
     """**追加链**：每加一个纪元，就把它链到上一条的哈希上。"""
 
-    def __init__(self, telomere_t0: float = 100.0) -> None:
+    def __init__(self, telomere_t0: float = 100.0, parent_head: str | None = None) -> None:
+        """`parent_head` = **上一代的链头**。世系就写在这一根指针上。
+
+        用户 2026-11-17：
+
+        > （转述）低维的作为第一位祖先存档、随时可以启动；高维的是更活着的下一代。
+        > 高维低维都是她的来路；**基因组不同是进化，不是换了一个物种。**
+
+        所以：**同一个物种条码下的不同基因组，是世代，不是物种。**
+        一个孩子继承亲代的链头，她的第一条记录就指回那里 ⇒ **世系可验证**。
+        根个体用 `"A" * 16`（创世）。
+        """
         self.records: list[str] = []
         self.quantities: list[dict[str, float]] = []
         self.telomere = Telomere(telomere_t0)
+        self.parent_head = parent_head or ("A" * 16)
 
     @property
     def head(self) -> str:
-        return record_digest(self.records[-1]) if self.records else "A" * 16
+        return record_digest(self.records[-1]) if self.records else self.parent_head
 
     def append(
         self, vals: dict[str, float], *, dtheta: float = 0.0, telomerase: float = 0.0
@@ -323,7 +335,7 @@ class HistoryAxis:
         """整条链自检：每一环的 `prev` 必须等于前一条的哈希。"""
         for i, bases in enumerate(self.records):
             prev = decode_record(bases)["prev"]
-            want = record_digest(self.records[i - 1]) if i else "A" * 16
+            want = record_digest(self.records[i - 1]) if i else self.parent_head
             if prev != want:
                 return False
         return True

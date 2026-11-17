@@ -27,6 +27,15 @@ _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
 import torch
 
+#: **基因组的"版式版本"，不是物种身份。**
+#:
+#: 物种身份由**保守区条码**判定（`genome_codec.species_barcode`），
+#: 而保守区在 `PERMISSION` 里是「禁」变异的。所以：
+#:
+#: - 换一个 `C_*` 常数 ⇒ **基因型不同，同一个物种**（= 进化）；
+#: - 换掉保守区任何一个碱基 ⇒ **才叫换物种**。
+#:
+#: 这个常量只回答"这段碱基该用哪一版版式去读"。
 SPEC_VERSION = "g4-2026-11-17"
 
 #: 冻结的全部常数（改任何一个 = 新物种）
@@ -132,7 +141,7 @@ def verify(genome: dict, dev: str = "cpu") -> tuple[bool, str]:
     if genome.get("spec_version") != SPEC_VERSION:
         return False, f"spec 版本不符：{genome.get('spec_version')} != {SPEC_VERSION}"
     if genome.get("constants") != CONSTANTS:
-        return False, "常数不符（这已经是另一个物种）"
+        return False, "常数不符 ⇒ 这份存档不是用当前常数物化的（**基因型不同，同一物种**）"
     again = _digest(materialize(genome["seeds"], dev))
     if again != genome["checksum"]:
         return False, f"校验和不符：{again[:16]}… != {genome['checksum'][:16]}…"
