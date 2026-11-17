@@ -51,9 +51,17 @@ N_INIT, SIGMA = 64, 1.0
 
 @torch.no_grad()
 def run_cfg(
-    sd: int, p_long: float, g_local: float, radius: int, g_field: float, g_inh: float, dev: str
+    sd: int,
+    p_long: float,
+    g_local: float,
+    radius: int,
+    g_field: float,
+    g_inh: float,
+    dev: str,
+    keep_defaults: bool = False,
 ) -> dict:
-    net = build_pools(sd, dev, K, 0.0, p_long=p_long)
+    # `keep_defaults=True` 走 `m6s` 的**原路径**（`net=None` + 全默认），用来复现它的已知档。
+    net = None if keep_defaults else build_pools(sd, dev, K, 0.0, p_long=p_long)
     gen = torch.Generator().manual_seed(sd + 7717)
     ends, prevs, longs = [], [], []
     done = 0
@@ -61,14 +69,16 @@ def run_cfg(
         b = min(32, N_INIT - done)
         v0 = (torch.randn(b, N, generator=gen) * SIGMA).to(dev)
         base = (sd, 0.5, 100 + sd, 0.7, 0.02, dev, K, 0.0, g_inh, -1.0)
-        kw = {
-            "t_hist": 0,
-            "v0": v0,
-            "net": net,
-            "field_radius": radius,
-            "g_field": g_field,
-            "g_local": g_local,
-        }
+        kw: dict = {"t_hist": 0, "v0": v0}
+        if not keep_defaults:
+            kw.update(
+                {
+                    "net": net,
+                    "field_radius": radius,
+                    "g_field": g_field,
+                    "g_local": g_local,
+                }
+            )
         ends.append(run_spont(*base, t_spont=T_END, **kw)[0])
         prevs.append(run_spont(*base, t_spont=T_PREV, **kw)[0])
         longs.append(run_spont(*base, t_spont=T_LONG, **kw)[0])
@@ -111,14 +121,16 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
 
     grid = [
-        ("已知离散（A-0）", 0.5, 2.0, 8, 0.25, 1.0),
-        ("ctrl_p0.5", 0.5, 2.0, 8, 0.25, 0.0),
-        ("plong0_r8", 0.0, 2.0, 8, 0.25, 0.0),
-        ("plong0_r12", 0.0, 2.0, 12, 0.25, 0.0),
+        # **A-0 必须走 m6s 的原路径**（net=None + 默认 g_field=1.0/field_radius=32/g_local=0）。
+        # 2026-11-17 第一版把参数换成 0.25/8/2，对照因此没复现（收敛 [55, 1]），判决作废。
+        ("A-0 离散(m6s 原路径)", 0.0, 0.0, 0, 0.0, 1.0, True),
+        ("ctrl_p0.5", 0.5, 2.0, 8, 0.25, 0.0, False),
+        ("plong0_r8", 0.0, 2.0, 8, 0.25, 0.0, False),
+        ("plong0_r12", 0.0, 2.0, 12, 0.25, 0.0, False),
     ]
     res: dict = {"cells": []}
-    for tag, pl, gl, fr, gf, gi in grid:
-        rows = [run_cfg(sd, pl, gl, fr, gf, gi, dev) for sd in range(args.seeds)]
+    for tag, pl, gl, fr, gf, gi, kd in grid:
+        rows = [run_cfg(sd, pl, gl, fr, gf, gi, dev, keep_defaults=kd) for sd in range(args.seeds)]
         agg = {
             "tag": tag,
             "near_frac": sum(r["near_frac"] for r in rows) / len(rows),
