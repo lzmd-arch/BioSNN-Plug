@@ -47,9 +47,11 @@ from scripts.genome_codec import (  # noqa: E402
     REGULATORY,
     Chromosome,
     Genome,
+    _adjudicate,
+    _refresh_tail,
     decode_int,
     encode_int,
-    substitute,
+    spans,
 )
 
 #: 每个纪元的字段：`(名字, 碱基数, 是否有符号)`
@@ -252,7 +254,21 @@ class HistoryAxis:
         kind = REGULATORY if h[8] % 3 else CODING
         which = "a" if h[9] % 2 else "b"
         chrom = genome.homolog_a if which == "a" else genome.homolog_b
-        new_plus, verdict = substitute(chrom.plus, genome.layout, kind, rng, ref=ref, tol=tol)
+
+        # **经验驱动的改写是微调，不是随机损伤。**
+        # 2026-11-17 实测：在 8 碱基字段里**均匀**挑一位替换，数值会跳变到 4 倍，
+        # 调控区 ±10% 的门几乎必然判致死 —— 写回通道等于不存在。
+        # ⇒ 只挑每个字段的**最低两位**（base-4 的两个低位），一次改动 ≤ 1/16。
+        span = spans(genome.layout, len(chrom.plus))
+        names = [n for n in span if n.startswith(("C_", "S_"))]
+        name = rng.choice(names)
+        start, end = span[name]
+        lo = max(start, end - 2)
+        pos = rng.randrange(lo, end)
+        old_base = chrom.plus[pos]
+        new_base = rng.choice([b for b in ALPHABET if b != old_base])
+        new_plus = _refresh_tail(chrom.plus[:pos] + new_base + chrom.plus[pos + 1 :], genome.layout)
+        verdict = _adjudicate(new_plus, genome.layout, kind, ref, tol)
         if (not verdict.ok) or verdict.lethal:
             return genome, {"applied": False, "why": verdict.why, "kind": kind, "which": which}
         new_chrom = Chromosome.build(new_plus)
