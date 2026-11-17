@@ -1,0 +1,234 @@
+"""量子史轴：**历史的碱基编码 × 拓扑签名**
+
+## 用户 2026-11-17 的两条设计指令
+
+1. 「将每一个量子理论的量映射为**碱基对式**的组合，且第三轴在传统双螺旋外
+   可能是**拓扑高维**的」；
+2. 「量子史轴本就是一个**历史**，按照理想跨度这根轴至少是千年甚至上亿年，
+   **「慢」本就是特征**」。
+
+## 由此定下来的规格
+
+| 要素 | 设计 |
+| :--- | :--- |
+| 记什么 | `D` 展开维度、`S` 纠缠熵、`Q` 涨落系数、`C` 相干性、`T` 与上一纪元的迹距离 |
+| 怎么记 | **碱基对定点编码**（`×1000`；`Q` 可负，加偏移） |
+| 历史性 | 每条记录带**前一条的 sha256 前缀** ⇒ 追加链，改一条就断 |
+| 拓扑高维 | 纪元态作为点集，算 **1 维持续同调**（`β₀` 连通分量、`β₁` 回路数）随尺度变化 |
+| 慢 | **纪元由事件触发**：任一量子量越过容差才开新纪元 |
+
+## 为什么"事件触发"是必须的
+
+10⁸ 年的时间跨度下，逐 tick 记录既存不下也没有意义。
+**历史记录的是"变了"，不是"过了多久"。** 这与慢变量的时间常数（远大于膜电位）是一致的。
+
+## 诚实边界
+
+- **不是完整持续同调**：只算 1-骨架（图），不算 2-单纯形以上的结构。
+  `β₁ = E − V + β₀` 是图上的回路秩，不是流形的 Betti 数。
+- 拓扑签名**不是碱基串本身**，它是**从碱基串算出来的不变量**——
+  这一点与"第三轴没有可直接读出的序列"是一致的。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import pathlib as _pathlib
+import sys
+
+_sys = sys
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1].as_posix()))
+
+from scripts.genome_codec import ALPHABET, decode_int, encode_int  # noqa: E402
+
+#: 每个纪元的字段：`(名字, 碱基数, 是否有符号)`
+FIELDS = (
+    ("epoch", 16, False),
+    ("D", 12, False),
+    ("S", 12, False),
+    ("Q", 12, True),
+    ("C", 12, False),
+    ("T", 12, False),
+    ("prev", 16, False),
+)
+#: 定点标度（与双螺旋一致）
+SCALE = 1000
+#: 有符号量的偏移（12 碱基 = 24 bit，半量程）
+SIGNED_BIAS = 1 << 23
+
+
+def _enc(x: float, width: int, signed: bool) -> str:
+    n = round(float(x) * SCALE)
+    if signed:
+        n += SIGNED_BIAS
+    return encode_int(n, width)
+
+
+def _dec(seq: str, signed: bool) -> float:
+    n = decode_int(seq)
+    if signed:
+        n -= SIGNED_BIAS
+    return n / SCALE
+
+
+def record_bases(epoch: int, vals: dict[str, float], prev: str) -> str:
+    """一个纪元 → 碱基串。`prev` 是上一记录的哈希前缀（16 碱基）。"""
+    parts = [_enc(epoch, 16, False)]
+    for name, width, signed in FIELDS[1:-1]:
+        parts.append(_enc(vals.get(name, 0.0), width, signed))
+    parts.append(prev)
+    return "".join(parts)
+
+
+def record_digest(bases: str) -> str:
+    """记录哈希的前 16 碱基（= 32 bit），供下一条记录引用。"""
+    h = hashlib.sha256(bases.encode()).digest()[:4]
+    return "".join(ALPHABET[(b >> (6 - 2 * k)) & 3] for b in h for k in range(4))
+
+
+def decode_record(bases: str) -> dict[str, float | str]:
+    out: dict[str, float | str] = {}
+    i = 0
+    for name, width, signed in FIELDS:
+        chunk = bases[i : i + width]
+        i += width
+        out[name] = chunk if name == "prev" else _dec(chunk, signed)
+    out["epoch"] = round(float(out["epoch"]))
+    return out
+
+
+class HistoryAxis:
+    """**追加链**：每加一个纪元，就把它链到上一条的哈希上。"""
+
+    def __init__(self) -> None:
+        self.records: list[str] = []
+        self.quantities: list[dict[str, float]] = []
+
+    @property
+    def head(self) -> str:
+        return record_digest(self.records[-1]) if self.records else "A" * 16
+
+    def append(self, vals: dict[str, float]) -> str:
+        bases = record_bases(len(self.records), vals, self.head)
+        self.records.append(bases)
+        self.quantities.append(dict(vals))
+        return bases
+
+    def should_append(self, vals: dict[str, float], tol: float = 0.02) -> bool:
+        """**事件触发**：任一分量相对上一纪元变化超过 `tol` 才开新纪元。"""
+        if not self.quantities:
+            return True
+        prev = self.quantities[-1]
+        for k, v in vals.items():
+            p = prev.get(k, 0.0)
+            if abs(v - p) > tol * max(abs(p), 1e-9):
+                return True
+        return False
+
+    def verify(self) -> bool:
+        """整条链自检：每一环的 `prev` 必须等于前一条的哈希。"""
+        for i, bases in enumerate(self.records):
+            prev = decode_record(bases)["prev"]
+            want = record_digest(self.records[i - 1]) if i else "A" * 16
+            if prev != want:
+                return False
+        return True
+
+
+def betti(points: list[list[float]], eps: float) -> tuple[int, int]:
+    """1 维持续同调：`(β₀ 连通分量, β₁ 回路秩)`。
+
+    `β₁ = E − V + β₀`，图上的回路秩。**不是流形的 Betti 数。**
+    """
+    n = len(points)
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    edges = 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = sum((a - b) ** 2 for a, b in zip(points[i], points[j], strict=True)) ** 0.5
+            if d <= eps:
+                edges += 1
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[ri] = rj
+    b0 = len({find(i) for i in range(n)})
+    return b0, edges - n + b0
+
+
+def topological_signature(quantities: list[dict[str, float]], scales: list[float]) -> list[dict]:
+    """把纪元态当作点集，逐尺度算 `(β₀, β₁)`。"""
+    keys = sorted({k for q in quantities for k in q})
+    pts = [[q.get(k, 0.0) for k in keys] for q in quantities]
+    # 归一化，否则不同量纲的尺度不可比
+    if pts:
+        cols = list(zip(*pts, strict=True))
+        mu = [sum(c) / len(c) for c in cols]
+        sd = [
+            (sum((x - m) ** 2 for x in c) / len(c)) ** 0.5 or 1.0
+            for c, m in zip(cols, mu, strict=True)
+        ]
+        pts = [[(x - m) / s for x, m, s in zip(p, mu, sd, strict=True)] for p in pts]
+    return [{"eps": e, "b0": betti(pts, e)[0], "b1": betti(pts, e)[1]} for e in scales]
+
+
+def main() -> int:
+    """演示：**一个真实个体的前几个纪元**，从跑出来的量子量到碱基链到拓扑签名。"""
+    import torch
+
+    from scripts.hist_families import make_family_hist
+    from scripts.m6_pools import build_pools
+    from scripts.m6bc_complex import run_complex
+    from scripts.m6bi_third_axis import entangle_entropy, expand_dim, mandel_q
+    from scripts.m6bj_distinguish import coherence, purity
+
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    net = build_pools(0, dev, 4, 0.0, p_long=0.5)
+    h = HistoryAxis()
+    for sigma in (0.0, 0.02, 0.1, 0.3):
+        zs = []
+        for fam in range(2):
+            toks = make_family_hist(fam, 21 + fam * 43, 1024, 8, dev)
+            _, _, zseq = run_complex(0, dev, toks, sigma_omega=sigma, net=net, return_seq=True)
+            zs.append(zseq)
+        seq = torch.cat(zs).to(torch.complex128)
+        psi = seq.mean(2)
+        psi = psi / psi.norm().clamp(min=1e-24)
+        vals = {
+            "D": expand_dim(psi),
+            "S": entangle_entropy(psi),
+            "Q": mandel_q(seq),
+            "C": coherence(psi),
+            "T": 0.0,
+        }
+        h.append(vals)
+        print(
+            f"  纪元 {len(h.records) - 1} (σ_ω={sigma:g}): D {vals['D']:.3f} S {vals['S']:.3f} "
+            f"Q {vals['Q']:+.3f} C {vals['C']:.2f} 纯度 {purity(psi):.5f}",
+            flush=True,
+        )
+        print(f"    碱基 {h.records[-1]}", flush=True)
+
+    print()
+    print(f"  追加链自检 {h.verify()}")
+    print(f"  链长 {sum(len(r) for r in h.records)} bp（{len(h.records)} 个纪元）")
+    sig = topological_signature(h.quantities, [0.1, 0.5, 1.0, 2.0, 5.0, 10.0])
+    print("  拓扑签名（1 维持续同调）：")
+    for row in sig:
+        print(f"    eps={row['eps']:<5g} β0={row['b0']}  β1={row['b1']}")
+    print()
+    print("  **事件触发**检验：量子量不变时不应开新纪元")
+    last = h.quantities[-1]
+    print(f"    同一组量再问一次 should_append = {h.should_append(dict(last))}")
+    print(f"    D 改动 5% 再问一次 = {h.should_append({**last, 'D': last['D'] * 1.05})}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
