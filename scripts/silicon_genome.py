@@ -649,3 +649,82 @@ def inherit_segment(
         layout=info["head"]["layout"],
     )
     return out, {"applied": applied, "skipped": skipped, "kinds": kinds}
+
+
+#: 每个氨基酸对应的密码子（排除终止子）
+_AA_CODONS: dict[str, list[str]] = {}
+for _c, _a in CODON_TABLE.items():
+    if _a != "*":
+        _AA_CODONS.setdefault(_a, []).append(_c)
+
+
+def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, bool]:
+    """**定向改写一个器**：把它的**表达值**往上/往下推一格。
+
+    用户 2026-11-18：「她本来就可以自己编辑自己的基因组而不是靠那点概率。」
+
+    做法：换一个密码子，让**疏水残基的比例**朝指定方向变。
+    只改一条轨、**不引入终止子**、**校验和重算**。
+
+    ## 一个刚踩到的坑
+
+    先改 rail A，结果**表达值没变**——因为并存解取 `max(pa, pb)`，
+    A 变弱了但 B 还赢着。**只改被掩蔽的那条轨等于没改。**
+
+    ⇒ 判据必须是**表达值**变了，不是某条轨变了；A 改不动就改 B。
+    """
+    import random as _random
+
+    info = split_segment(segment)
+    rail_a = [dict(o) for o in info["rail_a"]]
+    rail_b = [dict(o) for o in info["rail_b"]]
+    if idx < 0 or idx >= len(rail_a):
+        return segment, False
+    target = express(segment)
+    if idx >= len(target):
+        return segment, False
+    before = target[idx]
+    group = _GROUPS["hydrophobic"] if up else _GROUPS["polar"]
+    names = [ch for ch in group if ch in _AA_CODONS]
+    if not names:
+        return segment, False
+
+    def attempt(rail: list[dict], salt: int) -> str | None:
+        rng = _random.Random(seed + salt)
+        code = rail[idx].get("code") or ""
+        codons = [code[i : i + 3] for i in range(0, len(code) - 2, 3)]
+        order = list(range(len(codons)))
+        rng.shuffle(order)
+        for j in order:
+            aa = translate(codons[j])
+            if (up and aa in _GROUPS["hydrophobic"]) or ((not up) and aa in _GROUPS["polar"]):
+                continue
+            for _ in range(8):
+                trial = list(codons)
+                trial[j] = rng.choice(_AA_CODONS[rng.choice(names)])
+                new_code = "".join(trial)
+                if "*" in translate(new_code):
+                    continue
+                rail[idx]["code"] = new_code
+                probe = dict(rail[idx])
+                if organ_param(probe) != organ_param({**rail[idx], "code": code}):
+                    return new_code
+                rail[idx]["code"] = code
+        return None
+
+    for salt, rail in ((0, rail_a), (97, rail_b)):
+        new_code = attempt(rail, salt)
+        if new_code is None:
+            continue
+        out = build_segment(
+            [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in rail_a],
+            [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in rail_b],
+            info["telomere_units"],
+            info["head"]["species"],
+            layout=info["head"]["layout"],
+        )
+        got = express(out)
+        if idx < len(got) and got[idx] != before:
+            return out, True
+        rail[idx]["code"] = new_code  # 还原由下一轮覆盖
+    return segment, False

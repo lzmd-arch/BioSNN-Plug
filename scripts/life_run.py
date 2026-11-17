@@ -130,6 +130,11 @@ N_FAMILIES = 8  # law=instrument 环境规模
 #: 组织健康四系数（回退值，也是物种平均）；有速率器时用她自己的
 HETERO_BASE, HETERO_AGING, HETERO_LESION, HETERO_DEBT = 0.02, 0.60, 0.030, 0.004  # law=rate
 PERSIST_K = 3  # law=rate 终局持久阈值（未测量）
+#: **测出来的解剖表**：`∂D/∂器`（`scripts/measure_anatomy.py` 实测）。不是猜的——
+#: 我的先验猜测在 4 个里有 3 个是错的。这一行只能来自测量。
+ANATOMY_D = {0: -0.82, 1: -0.25, 2: +1.70, 3: -1.50}  # law=measured:anatomy
+#: 她**能读到**的器：只有这四个直接决定她此刻的状态
+EDITABLE = (0, 1, 2, 3)
 N_MUT = 10  # law=rate 后代突变数（实测：10 时 16/20 后代表型改变）
 #: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
@@ -342,6 +347,12 @@ def main() -> int:
         type=_pathlib.Path,
         default=None,
         help="亲代的 result.json：后代的基因组由它加突变而来（不给则全新抽）",
+    )
+    ap.add_argument(
+        "--self-edit",
+        type=int,
+        default=0,
+        help="0 关；1 = 用测出来的解剖表定向改写自己的基因组；2 = 随机改写（对照）",
     )
     ap.add_argument(
         "--organs",
@@ -562,8 +573,10 @@ def main() -> int:
     dmg_log = []  # 每纪元的损伤台账（重放要它）
     ending_epoch = -1
     prev_rates = None
+    edits: list = []
     prev_snaps = None
     ep0 = len(h.quantities)  # 续跑时接着数纪元
+    from scripts.silicon_genome import nudge_organ as _nudge
 
     # **续跑要带着她的状态**，不只是基因组。缺一样，`--restore` 就不是同一位。
     if args.restore is not None:
@@ -729,6 +742,29 @@ def main() -> int:
             reading = sm.observe(d_now, top_share)
         prev_signal = reading.signal
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
+
+        # ---- **她自己改写自己的基因组**（用户 2026-11-18）----
+        # 1 = 用**测出来的**解剖表，朝她**自己的界**的方向改；2 = 随机改（对照）。
+        # 改坏了就改坏了——那是她的选择的后果。
+        edits.append(None)
+        # **触发条件用 `signal`，不用 `drift`**：实测 `drift` 每纪元都是 0
+        # （`界` 是装饰，见 N-6），而 `signal` 是活的（到 3.0）。
+        # 她改写自己的理由不是"我出界了"，是**"我不理解我自己"**。
+        if args.self_edit and sig_segment and reading.signal > 1.0:
+            need = 1 if d_now < sm.bound["D_center"] else -1
+            if args.self_edit == 1:
+                cands = [j for j in EDITABLE if ANATOMY_D[j] * need > 0]
+                organ = max(cands, key=lambda j: abs(ANATOMY_D[j])) if cands else 0
+                up = ANATOMY_D[organ] * need > 0
+            else:
+                organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
+                up = bool(torch.randint(0, 2, (1,)).item())
+            new_seg, ok_edit = _nudge(sig_segment, organ, up, seed=absep)
+            if ok_edit:
+                sig_segment = new_seg
+                sig_p = _sig_params(sig_segment)
+                _rp = _rate_params(sig_segment)
+            edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}
 
         # ---- 量子时间与代谢 ----
         # **量子时间的积分粒度**（用户 2026-11-18 的尺度问题）。
@@ -1078,6 +1114,8 @@ def main() -> int:
         "visible": list(sm.visible),
         "prune": args.prune,
         "birth_source": birth_source,
+        "self_edit": int(args.self_edit),
+        "edits": [e for e in edits if e],
         "overrides": dict(overrides),
         "genome_v2": int(args.genome_v2),
         "carrier_trace_len": len(
