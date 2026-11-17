@@ -351,7 +351,13 @@ class HistoryAxis:
         ).hexdigest()[
             :16  # law=rate
         ]  # law=instrument 切片
+        # **事件记录不是生活纪元**：`collapse` / `thaw` 也是链上的一条，
+        # 但它没有 `dmg`/`rep`，也不该触发写回。跳过它——否则重放会比她多改一次基因组。
+        # 2026-11-17 夜跑：三个自行结束的个体因此 `replay_ok=False`。
+        event_idx = {int(e["index"]) for e in self.events if "index" in e}
         for n in range(1, len(self.records) + 1):
+            if (n - 1) in event_idx:
+                continue
             q = self.quantities[n - 1] if n - 1 < len(self.quantities) else {}
             # **顺序必须与运行环逐字相同**：损伤 → 修复 → 增长 → 写回
             if q.get("dmg"):

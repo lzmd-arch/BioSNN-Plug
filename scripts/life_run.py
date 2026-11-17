@@ -126,6 +126,26 @@ CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
 #: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
 SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
+#: 引擎只认这几档池数（`pool_id` 的分区实现）
+POOL_CHOICES = (1, 2, 4, 8)  # law=instrument 引擎支持的分档
+
+
+def clamp_engine(consts: dict) -> tuple[int, float]:
+    """**基因组解出来的常数必须夹取**：损伤与历史写回能把它们推到引擎不认的地方。
+
+    出生时与每纪元重物化**必须用同一个函数**。2026-11-17 夜跑踩过：出生处没夹，
+    两个个体续跑时直接崩（`p_long` 解出来像 30 ⇒ `build_pools` 当场 RuntimeError；
+    另一个 CUDA device-side assert）。**崩溃不是她的死，是我们的越界。**
+    """
+    raw_k = float(consts.get("K_pools", 4))  # law=instrument 回退值
+    k = min(POOL_CHOICES, key=lambda c: abs(c - raw_k))
+    b = float(max(0.0, min(1.0, float(consts.get("beta", 0.0)))))
+    return k, b
+
+
+def clamp_p_long(v: float) -> float:
+    """长程比例夹在 [0, 0.6]。"""
+    return float(max(0.0, min(0.6, float(v))))  # law=rate 长程比例上限（未测量）
 
 
 def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
@@ -415,7 +435,8 @@ def main() -> int:
     frozen = vault.freeze(seeds, dev)
     ok, why = vault.verify(frozen, dev)
     print(f"  发育：物化校验 {'通过' if ok else '**失败**'}（{why}）")
-    net = build_pools(net_seed, dev, consts["K_pools"], consts["beta"], p_long=consts["p_long"])
+    k0, b0 = clamp_engine(consts)
+    net = build_pools(net_seed, dev, k0, b0, p_long=clamp_p_long(consts.get("p_long", 0.0)))
 
     # ---------------- 3+4 生活 ----------------
     # **表型的来源（SiG）**：器 → 引擎参数。没有 SiG 时退回定宽常数，只用于对照。
@@ -527,8 +548,7 @@ def main() -> int:
         g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
         scale_eff = 0.7  # law=rate 最承重的一行（未测量）
         radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))  # law=instrument 夹取
-        k_pools = int(max(1, min(8, round(consts.get("K_pools", 4)))))  # law=instrument 夹取
-        beta_eff = float(max(0.0, min(1.0, consts.get("beta", 0.0))))
+        k_pools, beta_eff = clamp_engine(consts)
 
         try:
             rates, snaps, _e = run_spont(
@@ -702,7 +722,9 @@ def main() -> int:
             if info.get("applied"):
                 applied += 1
                 consts = decode_genome(genome.homolog_a.plus, layout)
-                net = build_pools(net_seed, dev, k_pools, beta_eff, p_long=float(sig_p["p_long"]))
+                net = build_pools(
+                    net_seed, dev, k_pools, beta_eff, p_long=clamp_p_long(sig_p["p_long"])
+                )
             else:
                 rejected += 1
 
