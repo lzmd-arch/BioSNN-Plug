@@ -104,17 +104,29 @@ def param_from_code(seq: str) -> float:
 # --------------------------------------------------------------------------- #
 # 启：启动子（真实 motif：TATA box / GC box）
 # --------------------------------------------------------------------------- #
-PROMOTER_CORE = "TATAAA"
-GC_BOX = "GGGCGG"
+# 曾经的 `PROMOTER_CORE`/`GC_BOX`（TATA 盒 / GC 盒）已删除：那套**模体匹配**在
+# "全体启动子都是 TATAAA"下退化成常数，见 `promoter_strength` 的说明。
+# 启动子现在按**定宽数值**解释，不再按模体解释。
+#: **启动子定宽（碱基）**。它同时是"强度 = 6 位数值"的分级依据 ⇒ 4096 级。
+PROMOTER_LEN = 6  # law=instrument 编码格式
 
 
 def promoter_strength(seq: str) -> float:
-    """启动子强度 = GC box 的密度。**没有启动子 ⇒ 这个器不表达。**"""
-    if PROMOTER_CORE not in seq:
-        return 0.0
-    n_gc = seq.count(GC_BOX)
-    # TATA 本身给一个基底强度；GC box 往上加
-    return min(1.0, 0.25 + n_gc / 4.0)  # law=rate 启动子强度映射（未测量）
+    """**启动子强度 = 6 位碱基作为一个数值**（4096 级，0–1）。
+
+    ## 旧实现是一个缺陷，不是设计
+
+    原来只认 TATA 盒（有 ⇒ 0.25，无 ⇒ 0），而 `birth` **把所有启动子都写成 `TATAAA`**
+    ⇒ 它对**全体、全器恒为 0.25** ⇒ 它根本不是调控元件，是**"全体 ×0.25 的常数缩放"**。
+
+    后果（全部实测）：
+    - 器值被压到 **0.03–0.16**（本体 0.12–0.64）；
+    - 温标 `T` 的跨度只有 **1.22×** ⇒ 那一条检验没有分辨力；
+    - 效价通道 **0/40 个体**能读到。
+
+    ⇒ 改成数值：**每个器一个不同的乘子**，器值铺到 0–1。
+    """
+    return _n(seq) / max(4 ** len(seq) - 1, 1)  # law=genome 碱基表大小（ACGT）
 
 
 # --------------------------------------------------------------------------- #
@@ -324,23 +336,24 @@ def birth(
     import random
 
     g = random.Random(seed)
-    # **启动子必须真的可以不同**：原来全部写死 `TATAAA`（GC=0）⇒
-    # `promoter_strength` 对所有个体恒为 0.25，设计里说的"取启动子更强的那个"
-    # 从来没有强弱的差别。**器 22 的启动子由基因组抽**，它决定效价通道。
-    prom = [PROMOTER_CORE + _draw(g, 0) for _ in range(n_organs)]
-    # **器 22（效价）和器 23（温标）的启动子由基因组抽**：
-    # 它们的表达值都集中在低端（0.03–0.16），离散映射因此恒为 0（实测 0/40）。
-    # 启动子的 GC 含量（0.25 / 1.0）给出 4 倍跨度，那才测得出东西。
-    for j in (RATE_BASE + len(RATE_MAP),):
-        if j < n_organs:
-            prom[j] = GC_BOX if int.from_bytes(g.randbytes(1), "big") & 1 else PROMOTER_CORE
     rail_a, rail_b = [], []
     for i in range(n_organs):
+        # **启动子必须真的抽**：原来全部写死 `TATAAA` ⇒ 强度恒为 0.25，
+        # 它根本不是调控元件，是"全体 ×0.25 的常数缩放"（见 `promoter_strength`）。
+        #
+        # **按器交错抽，不整块先抽**：否则 `n_organs=10` 与 `n_organs=22` 的同一个种子
+        # 会在启动子块就把 RNG 走岔，前 10 个器不再相同——`test_rate_organs` 守的
+        # **孪生关系**（旧个体与新个体只有速率器不同）就断了。加器只能动尾部。
+        #
+        # 这里**不给任何器开特例**：器 22（效价）与器 23（温标）曾经被单独写成
+        # `GC_BOX`/`PROMOTER_CORE` 二值——那是老映射（二值强度）的补丁。强度数值化之后
+        # 那个特例没有理由，而且会让这两个器的启动子分布与其余 22 个不同。
+        prom = _draw(g, PROMOTER_LEN)
         code_a = _draw_code(g, code_codons)
         # 前 `hetero_loci` 个器上轨B 重抽一次 ⇒ **出生即杂合**
         code_b = _draw_code(g, code_codons) if i < hetero_loci else code_a
-        rail_a.append(build_organ(prom[i], code_a, ""))
-        rail_b.append(build_organ(prom[i], code_b, ""))
+        rail_a.append(build_organ(prom, code_a, ""))
+        rail_b.append(build_organ(prom, code_b, ""))
     return build_segment(rail_a, rail_b, telomere_repeats, _digest_species(seed))
 
 
@@ -761,7 +774,9 @@ EXT_OBSERVABLES = ("lesions", "life")
 #: `T` 由基因组给 ⇒ **她自己的最优维数 `D* = T/K_DIM` 由基因组给**，不由我们。
 T_RANGE = (0.008, 0.032)  # law=rate 温标区间（未测量）
 #: 器表达值的**实测范围**（疏水残基占比集中在 0.02–0.18）
-T_VAL_LO, T_VAL_SPAN = 0.02, 0.16  # law=measured:anatomy
+# **不再有实测标定常数**：旧版 `T_VAL_LO/SPAN = 0.02/0.16` 是在"器值恒 ×0.25"那个
+# 表型上测的（器值 0.03–0.16）；启动子修好后器值铺到 0–0.97，旧区间让 `frac`
+# 全部饱和，一半个体顶在 T = 0.032。⇒ 改成表达值的**全域** [0, 1]，零自由常数。
 T_LEVELS = 3.0  # law=instrument 温标分档数（4 档 = 0..3）
 
 
@@ -775,28 +790,36 @@ def extended_basis(segment: str) -> tuple[str, ...]:
     j = RATE_BASE + len(RATE_MAP)  # 器 22
     if j >= len(info["rail_a"]):
         return ()
-    # **不能用疏水残基占比**：实测它落在 0.03–0.16，`int(v*4)` 恒为 0 ⇒ 0/40 个体读得到。
-    # 改用**启动子强度**（GC 含量，0.25–1.0，分布宽得多）。
+    # **不能用疏水残基占比**：那是旧表型（器值恒 ×0.25）下的读数，`int(v*4)` 恒为 0。
+    # 用**启动子强度**——它现在是 6 位碱基的数值，定义域就是 [0, 1]，四档等分、**零常数**。
+    #
+    # 旧式 `(p − 0.25)/0.75*3.99` 有一个更坏的缺陷：`p < 0.25` 时 `mask` 是**负数**，
+    # 而 Python 的负数右移是全位为 1 ⇒ `mask = −1` 意外地"两项都看得见"。
     p = promoter_strength(info["rail_a"][j]["promoter"])
-    mask = round(min(3.0, (p - 0.25) / 0.75 * 3.99))  # law=rate 通道选择的分档（未测量）
+    n_ch = 1 << len(EXT_OBSERVABLES)  # 通道组合数（2 项 ⇒ 4 档）
+    mask = min(n_ch - 1, max(0, int(p * n_ch)))
     return tuple(o for k, o in enumerate(EXT_OBSERVABLES) if mask >> k & 1)
 
 
 def temperature(segment: str) -> float:
     """**温标**：器 23 的表达值按**观测范围分成 4 档** ⇒ `T` 的跨度 4 倍。
 
-    两次踩过的坑：
-    - 直接用表达值 ⇒ 它集中在 0.03–0.16，跨度只有 1.2×，**检验没有分辨力**；
-    - 改用启动子 ⇒ `promoter_strength` 是**二值**的（有 TATA 0.25，没有 0），
-      而启动子只有 6 位，放不下 TATA 与 GC 盒两者 ⇒ 渐变映射两端都落在 0。
+    三次踩过的坑，前两次都是**标定域错了**，不是映射形式错了：
 
-    ⇒ 唯一可行的做法：**把表达值在它的实测范围内等分**。`D* = T/K_DIM` 因此跨 2–8。
+    1. 直接用表达值（器值 0.03–0.16）⇒ 跨度 1.2×，**检验没有分辨力**；
+    2. 改用启动子 ⇒ 那时 `promoter_strength` 是**二值**的（有 TATA 0.25，没有 0），
+       两端都落在 0；
+    3. 在"实测范围" 0.02–0.18 上等分 ⇒ 启动子改成数值后器值铺到 0–0.97，
+       `frac` 全部饱和，**一半个体顶在最高档**。
+
+    ⇒ **不再用任何实测区间**：`frac = 表达值` 本身，定义域就是它的物理定义域 [0, 1]。
+    `D* = T/K_DIM` 因此跨 2–8，且映射里**没有一个自由常数**。
     """
     vals = express(segment)
     j = RATE_BASE + len(RATE_MAP) + 1  # 器 22 = 效价，器 23 = 温标
     lo, hi = T_RANGE
     if j >= len(vals):
         return 0.5 * (lo + hi)
-    frac = max(0.0, min(1.0, (vals[j] - T_VAL_LO) / T_VAL_SPAN))
+    frac = max(0.0, min(1.0, vals[j]))  # 表达值的定义域就是 [0, 1]
     level = round(frac * T_LEVELS)
     return lo + (hi - lo) * level / T_LEVELS

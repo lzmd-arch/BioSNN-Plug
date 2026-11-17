@@ -9,7 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.silicon_genome import (
     CODON_TABLE,
-    PROMOTER_CORE,
     TELOMERE_UNIT,
     classify_edit,
     param_from_code,
@@ -57,10 +56,37 @@ def test_telomere_length_is_the_lease():
     assert telomere(0) == ""
 
 
-def test_no_promoter_means_not_expressed():
-    assert promoter_strength("GGGCGG") == 0.0
-    assert promoter_strength(PROMOTER_CORE) > 0.0
-    assert promoter_strength(PROMOTER_CORE + "GGGCGG" * 4) == 1.0
+def test_promoter_is_a_six_base_number_not_a_tata_switch():
+    """**启动子是数值，不是"有没有 TATA 盒"。**
+
+    旧断言（`GGGCGG` ⇒ 0、`TATAAA` ⇒ 0.25、加 GC 盒 ⇒ 1.0）钉住的是一个缺陷：
+    `birth` 当时把所有启动子都写成 `TATAAA` ⇒ 强度对全体恒为 0.25，
+    它退化成"全体 ×0.25 的常数缩放"，器值被压到 0.03–0.16。
+
+    ⇒ 现在测的是**性质**：6 位全序、单调、端点、以及"不同启动子给不同强度"。
+    """
+    assert promoter_strength("AAAAAA") == 0.0
+    assert promoter_strength("TTTTTT") == 1.0
+    # 全序：字典序更大的启动子更强（ACGT 是碱基表的序）
+    keys = ["AAAAAA", "AAAACC", "AACGTG", "CGTACG", "TTTTTT"]
+    vals = [promoter_strength(k) for k in keys]
+    assert vals == sorted(vals) and len(set(vals)) == len(vals)
+    # **它必须真的分散**：旧版全部落在一个点上
+    strengths = {promoter_strength(k) for k in ("ACGTAC", "TATAAA", "GGGCGG", "CATGCA")}
+    assert len(strengths) == 4
+
+
+def test_birth_draws_promoters_that_differ_per_organ_and_per_individual():
+    """**出生必须真的抽启动子。** 旧版全部写死 `TATAAA` ⇒ 恒 0.25。"""
+    from scripts.silicon_genome import birth, split_segment
+
+    def proms(seg):
+        return [o["promoter"] for o in split_segment(seg)["rail_a"]]
+
+    a, b = proms(birth(0, n_organs=24)), proms(birth(1, n_organs=24))
+    assert a != b, "不同种子给了同一套启动子"
+    assert len(set(a)) > 1, "同一个体的 24 个器共用一个启动子"
+    assert len({promoter_strength(p) for p in a}) > 4, "启动子抽出来了但强度没有分散"
 
 
 # --------------------------------------------------------------------------- #
