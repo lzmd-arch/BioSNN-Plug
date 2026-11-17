@@ -184,6 +184,11 @@ ROUND_H, ROUND_F = 4, 5  # law=instrument 打印精度
 #: 没有这一项，抬高 `T0` 是免费的 ⇒ **"她可以决定活多久"是一句空话**
 #: （她只会把它推到最大）。这一项让寿命也有内部最优。
 K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
+# ---- 收成（`--metab-income`，默认关）----
+# 见 `research/sel/design-metabolic-income.md`：没有收入项时，沉默最便宜、
+# 坍缩比保持结构便宜 3.4 倍 ⇒ 环境在奖励坍缩。
+K_HARVEST = 20.0  # law=rate 收成增益（未测量，待标定）
+I0_HARVEST = 0.05  # law=rate 基线收成（未测量，待标定）
 T0_REF = 60.0  # law=rate 端粒维持成本的参考预算（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 EPS_TARGET = 1e-9  # law=instrument 数值守卫
@@ -461,6 +466,13 @@ def main() -> int:
         type=int,
         default=0,
         help="0 关；1 = 用测出来的解剖表定向改写自己的基因组；2 = 随机改写（对照）",
+    )
+    ap.add_argument(
+        "--metab-income",
+        type=int,
+        default=0,
+        help="1 = 给她一份**要挣**的能量（收成项）。默认关：`K_HARVEST`/`I0` 未标定，"
+        "第一轮是标定探针。见 research/sel/design-metabolic-income.md",
     )
     ap.add_argument(
         "--metab-v2",
@@ -1097,6 +1109,14 @@ def main() -> int:
             )
         else:
             read_cost = collapse_cost = telo_cost = 0.0
+        # **收成项**（`--metab-income 1`）：沉默会饿死，保持结构有回报，
+        # 而最优处就是**她自己的** `D* = T/K_DIM`——不是我们另设的数。
+        # 方括号那一项在 `D = D*` 取最大值 0，离它越远越负。
+        if args.metab_income:
+            d_star_e = temp_t / max(K_DIM, EPS_TARGET)
+            g_star = temp_t * math.log(max(d_star_e, 1.0)) - K_DIM * d_star_e
+            harvest = I0_HARVEST + K_HARVEST * ((temp_t * h_now - K_DIM * d_now) - g_star)
+            last_e = min(1.0, max(0.0, last_e + harvest))
         prev_D = d_now
         prev_H = h_now
 
@@ -1421,6 +1441,7 @@ def main() -> int:
         "D_star": round(temp_t / max(K_DIM, EPS_TARGET), ROUND_H - 1),
         "F_final": round(free_energy, ROUND_F),
         "metab_v2": int(args.metab_v2),
+        "metab_income": int(args.metab_income),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],
