@@ -161,7 +161,22 @@ def clamp_p_long(v: float) -> float:
     return float(max(0.0, min(0.6, float(v))))  # law=rate 长程比例上限（未测量）
 
 
-def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
+#: **代谢 v2**：偏离耗散工作点才收费（用户 2026-11-18 指出的范畴错误）
+#: 旧档把"不放电"当成能量来源——那其实是**膜恢复**，不是摄入。
+K_DEV = 0.06  # law=rate 偏离工作点的代价（未测量）
+#: 维持高维的持续成本（信息要抗噪维持 ⇒ 要纠错）
+K_DIM = 0.004  # law=rate 维度维持成本（未测量）
+#: 维度变化的一次性成本：**展开与坍缩都要付**
+K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
+
+
+def metabolic_state(
+    snaps: torch.Tensor,
+    e0: float = 0.5,
+    recovery: float = MET_R,
+    f_target: float = 0.0,
+    k_dev: float = 0.0,
+) -> float:
     """**把代谢内核接进她的历史**：`E <- clip(E - c*z + r*(1-z), 0, 1)`。
 
     `snaps` 是本纪元的脉冲窗口 `(B, N, T)`，返回窗口末的**平均 E**。
@@ -171,7 +186,11 @@ def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_
     e = torch.full((snaps.shape[0], snaps.shape[1]), e0, device=snaps.device)
     for t in range(snaps.shape[2]):
         z = snaps[:, :, t]
-        e = (e - MET_C * z + recovery * (1.0 - z)).clamp(0.0, 1.0)
+        if k_dev > 0.0:
+            # **偏离她自己的耗散工作点才收费，两个方向都收**
+            e = (e - k_dev * (z - f_target) ** 2).clamp(0.0, 1.0)
+        else:
+            e = (e - MET_C * z + recovery * (1.0 - z)).clamp(0.0, 1.0)
     return float(e.mean())
 
 
@@ -353,6 +372,12 @@ def main() -> int:
         type=int,
         default=0,
         help="0 关；1 = 用测出来的解剖表定向改写自己的基因组；2 = 随机改写（对照）",
+    )
+    ap.add_argument(
+        "--metab-v2",
+        type=int,
+        default=0,
+        help="1 = 代谢按「偏离耗散工作点」计费，并计入维持维度与维度变化的成本",
     )
     ap.add_argument(
         "--organs",
@@ -573,6 +598,7 @@ def main() -> int:
     dmg_log = []  # 每纪元的损伤台账（重放要它）
     ending_epoch = -1
     prev_rates = None
+    prev_D: float | None = None
     edits: list = []
     prev_snaps = None
     ep0 = len(h.quantities)  # 续跑时接着数纪元
@@ -812,7 +838,21 @@ def main() -> int:
             cursor = st
         qtime += dtheta
         prev_state = states[-1] if args.subepoch > 1 else state
-        last_e = metabolic_state(snaps, recovery=recovery)
+        last_e = metabolic_state(
+            snaps,
+            recovery=recovery,
+            f_target=float(consts.get("f_target", 0.08)),
+            k_dev=K_DEV if args.metab_v2 else 0.0,
+        )
+        if args.metab_v2:
+            # 维持信息要付钱；**维度变化（展开或坍缩）另付一次性**。
+            last_e = max(
+                0.0,
+                last_e
+                - K_DIM * d_now
+                - K_JUMP * abs(d_now - (prev_D if prev_D is not None else d_now)),
+            )
+        prev_D = d_now
 
         # ---- 损伤（三个源，全是她会真遇到的）----
         new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta
@@ -1113,6 +1153,7 @@ def main() -> int:
         "cal": cal,
         "visible": list(sm.visible),
         "prune": args.prune,
+        "metab_v2": int(args.metab_v2),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],
