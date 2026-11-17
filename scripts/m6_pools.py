@@ -133,6 +133,7 @@ def run_spont(
     f_target: float = 0.08,  # law=measured:m6ax 稳态目标发放率（**由基因组给**）
     stoch_hold: int = 0,
     amp_gate: float = 0.0,
+    return_state: bool = False,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -340,11 +341,13 @@ def run_spont(
     del w_in, pre, wrec, hist
     torch.cuda.empty_cache()
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）
-    return (
+    out = (
         rates / T_LATE,
         torch.stack(snaps, 2),
         early / max(record_len, 1),
     )  # (B,N,T_LATE)，dim=1 会变 (B,T,N)
+    # **子纪元要接着跑**：把末态带出去，下一段从它开始（用户 2026-11-18 的尺度问题）。
+    return (*out, v.clone()) if return_state else out
 
 
 def pool_rates(r: torch.Tensor, pid, K: int) -> torch.Tensor:

@@ -325,6 +325,12 @@ def main() -> int:
         help="1 = 注意门：下一个纪元去看她**最不理解**的那个输入族（顺序由她定）",
     )
     ap.add_argument(
+        "--subepoch",
+        type=int,
+        default=1,
+        help="量子时间的积分粒度：1 = 每纪元一段；N = 每纪元切 N 段累加（路径长度，不是弦长）",
+    )
+    ap.add_argument(
         "--organs",
         type=int,
         default=22,  # law=instrument 默认器数
@@ -695,6 +701,18 @@ def main() -> int:
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
 
         # ---- 量子时间与代谢 ----
+        # **量子时间的积分粒度**（用户 2026-11-18 的尺度问题）。
+        # `dtheta` 本来是从纪元均值到纪元均值的**弦长**；切 N 段就是**路径长度**。
+        # 物理上路径长度才是"她走过多少"，弦长会低估。`--subepoch 1` 与旧行为逐位相同。
+        chunk = snaps.shape[2] // max(args.subepoch, 1)
+        if args.subepoch > 1 and chunk > 0:
+            states = [
+                snaps[:, :, i * chunk : (i + 1) * chunk].float().mean(dim=(0, 2))
+                for i in range(args.subepoch)
+            ]
+        else:
+            # **N=1 必须与旧行为逐位相同**：用 `rates` 的窗口，不是快照窗口。
+            states = [rates.mean(0)]
         state = rates.mean(0)
         # **语义是不是她自己学出来的**：族间距离 / 族内距离。
         # 她没有被告知任何族的标签——这个比值只由她自己的响应几何决定。
@@ -720,9 +738,14 @@ def main() -> int:
             else 0.7 * prev_k + 0.3 * float(reading.skill)  # law=rate 技能分 EMA（未测量）
         )
         fam_means[fam] = state.detach().cpu()
-        dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
+        dtheta = 0.0
+        cursor = prev_state
+        for st in states:
+            if cursor is not None:
+                dtheta += fubini_study(cursor, st)
+            cursor = st
         qtime += dtheta
-        prev_state = state
+        prev_state = states[-1] if args.subepoch > 1 else state
         last_e = metabolic_state(snaps, recovery=recovery)
 
         # ---- 损伤（三个源，全是她会真遇到的）----
