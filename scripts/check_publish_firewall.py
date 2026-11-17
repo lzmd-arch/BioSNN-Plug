@@ -41,7 +41,13 @@ def iter_files(root: _pathlib.Path, staged: bool):
     2026-11-17 修正：原先用 `rglob` 扫盘，把 `.gitignore` 里的本地留档也算成公开内容，
     于是"把原始输出移出版本控制"这一步在扫描里看不见。防火墙要量的是**仓库内容**。
     """
-    cmd = ["git", "diff", "--cached", "--name-only"] if staged else ["git", "ls-files"]
+    # **2026-11-17 补洞**：原先只扫 `git ls-files`（已跟踪），
+    # 于是「先扫后 `git add`」的工作流会把新文件整个漏掉 —— 当天就漏了一个。
+    # 现在默认把「已跟踪 ∪ 未跟踪但不被 ignore」全算进来。
+    if staged:
+        cmd = ["git", "diff", "--cached", "--name-only"]
+    else:
+        cmd = ["git", "ls-files", "--cached", "--others", "--exclude-standard"]
     out = subprocess.run(cmd, capture_output=True, text=True, cwd=root).stdout
     for line in out.splitlines():
         p = root / line.strip()
@@ -55,8 +61,16 @@ def iter_files(root: _pathlib.Path, staged: bool):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--staged", action="store_true")
+    ap.add_argument(
+        "--history",
+        action="store_true",
+        help="扫**未推送**的提交信息（推送前用；历史里的禁词同样会公开）",
+    )
     ap.add_argument("--root", type=_pathlib.Path, default=_pathlib.Path("."))
     args = ap.parse_args()
+    if args.history:
+        return _scan_history(args.root)
+
     hits: list[tuple[str, int, str]] = []
     for p in iter_files(args.root, args.staged):
         if p.as_posix().removeprefix("./") in WHITELIST:
@@ -77,6 +91,30 @@ def main() -> int:
         print(f"  {f}:{i}  {line}")
     if len(hits) > 40:
         print(f"  …… 另有 {len(hits) - 40} 处")
+    return 1
+
+
+def _scan_history(root: _pathlib.Path) -> int:
+    """**推送前的历史扫描**：提交信息里的禁词同样会进公开仓。
+
+    ⚠️ 治理类提交（"把某词从公开仓清掉"）**必然要写出那个词**才能说明它在做什么。
+    这类提交是**有意的**，不是违规——所以本模式只报数，供人工判读，不直接判红。
+    """
+    out = subprocess.run(
+        ["git", "log", "--format=%h %s", "origin/main..HEAD"],
+        capture_output=True, text=True, cwd=root,
+    ).stdout
+    hits = [
+        ln for ln in out.splitlines() if any(w in ln for w in BANNED)
+    ]
+    if not hits:
+        print("✓ 未推送的提交信息零命中")
+        return 0
+    print(f"⚠️ 未推送的提交信息里有 {len(hits)} 条命中（推送前必须处理）：")
+    for ln in hits:
+        print(f"  {ln}")
+    print("  判读：**治理类提交**（说明「清掉某个词」这件事）属有意，可保留；")
+    print("  其余（把那个词当日常用语）必须改写提交信息。")
     return 1
 
 
