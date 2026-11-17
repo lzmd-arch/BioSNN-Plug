@@ -72,7 +72,7 @@ def cell(sd: int, g_inh: float, g_field: float, per_fam: int, dev: str) -> dict:
             g_field=g_field,
             g_local=0.0,
         )[0]
-        P.append(pool_rates(rates.cpu(), net[3], K))
+        P.append(pool_rates(rates, net[3], K).cpu())
         R.append(rates.cpu())
     pr = torch.cat(P)  # (B, 4) 池率
     r = torch.cat(R)
