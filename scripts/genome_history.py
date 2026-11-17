@@ -54,6 +54,7 @@ from scripts.genome_codec import (  # noqa: E402
     encode_int,
     spans,
 )
+from scripts.selfmodel import genome_damage, repair_partial  # noqa: E402
 
 #: 每个纪元的字段：`(名字, 碱基数, 是否有符号)`
 FIELDS = (
@@ -316,8 +317,18 @@ class HistoryAxis:
         # **两条通道都要重放**（2026-11-17 补漏洞）：定向改写 + 内含子增长。
         # 基因组有两种历史驱动的变化，审计只覆盖一种等于没审计。
         g = genesis
+        # **损伤也必须重放**（2026-11-17 补）。不然链只覆盖"受控改写"，
+        # 而基因组的另一半变化来自"世界对她做了什么"——那部分同样必须是可重算的。
+        # 损伤键**只由出生基因组决定** ⇒ 重放不需要任何额外信息。
+        dkey = hashlib.sha256(genesis.homolog_a.plus.encode()).hexdigest()[:16]
         for n in range(1, len(self.records) + 1):
-            grow = self.quantities[n - 1].get("intron") if n - 1 < len(self.quantities) else None
+            q = self.quantities[n - 1] if n - 1 < len(self.quantities) else {}
+            # **顺序必须与运行环逐字相同**：损伤 → 修复 → 增长 → 写回
+            if q.get("dmg"):
+                g, _ = genome_damage(g, dkey, int(q.get("epoch", n - 1)), int(q["dmg"]))
+            if q.get("rep"):
+                g, _, _ = repair_partial(g, float(q["rep"]))
+            grow = q.get("intron")
             if grow:
                 g = Genome(
                     Chromosome.build(append_intron(g.homolog_a.plus, g.layout, grow)),
