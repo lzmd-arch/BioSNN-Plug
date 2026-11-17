@@ -190,7 +190,14 @@ def main() -> int:
         rows = json.loads(idp.read_text(encoding="utf-8"))["rows"]
         extra = OUT / "E" / "posthoc.json"
         if extra.exists():
-            rows = rows + list(json.loads(extra.read_text(encoding="utf-8"))["rows"])
+            # **覆盖同种子的旧行，不是追加**：那两次是崩溃后被重跑的同一件事。
+            fixed = {
+                int(x["seed"]): x for x in json.loads(extra.read_text(encoding="utf-8"))["rows"]
+            }
+            rows = [fixed.get(int(r["seed"]), r) for r in rows]
+            for sd, x in fixed.items():
+                if not any(int(r["seed"]) == sd for r in rows):
+                    rows.append(x)
         ok8 = bool(rows) and all(x["identical"] for x in rows)
         verdict(
             "N-8 同一性可重启",
