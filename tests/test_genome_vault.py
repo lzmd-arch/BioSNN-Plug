@@ -119,7 +119,7 @@ def test_gates_come_from_measurements() -> None:
     assert CONSTANTS["amp_gate"] == 2.0  # M6az 可行带内
     # 2026-11-17：加 `C_telomere_t0` ⇒ **换物种**，g3 → g4。
     # 版本号是"物种身份"的一部分，加字段必须显式升版，不许静默改变版式。
-    assert SPEC_VERSION.startswith("g4-")
+    assert SPEC_VERSION.startswith("g5-")
 
 
 def test_telomere_start_comes_from_the_genome() -> None:
@@ -132,7 +132,7 @@ def test_telomere_start_comes_from_the_genome() -> None:
 def test_materialize_accepts_an_external_constant_table() -> None:
     """表型环的入口：用**解码出来的常数组**物化，而不是模块级全局。"""
     cs = dict(CONSTANTS)
-    cs["p_long"] = 0.0
+    cs["p_long"] = 0.5 if CONSTANTS["p_long"] == 0.0 else 0.0
     a = materialize({"net": 7}, "cpu")
     b = materialize({"net": 7}, "cpu", consts=cs)
     # 换 p_long 必须改变接线；否则表型环是空的

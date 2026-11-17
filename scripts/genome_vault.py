@@ -36,7 +36,7 @@ import torch
 #: - 换掉保守区任何一个碱基 ⇒ **才叫换物种**。
 #:
 #: 这个常量只回答"这段碱基该用哪一版版式去读"。
-SPEC_VERSION = "g4-2026-11-17"
+SPEC_VERSION = "g5-2026-11-17"
 
 #: 冻结的全部常数（改任何一个 = 新物种）
 CONSTANTS = {
@@ -47,12 +47,16 @@ CONSTANTS = {
     "V": 64,
     "K_pools": 4,
     "beta": 0.0,
-    "p_long": 0.5,
+    # **2026-11-17 用户决定：默认改成高维工作点。**
+    # 依据：`m6bz`/`m6cg` —— `p_long=0` + `field_radius>=10` 才有 `D ≈ 6.7`；
+    # 只改 `field_radius` 不够，`p_long` 必须是 0（长程随机边会把各块锁成同相）。
+    # ⚠️ 代价：她的网络变成**纯局部**（没有长程边）。
+    "p_long": 0.0,
     "i_pace": 0.5,
     "p_pace": 0.02,
-    "g_field": 1.0,
+    "g_field": 0.25,
     "g_local": 2.0,
-    "field_radius": 2,
+    "field_radius": 12,
     "amp_gate": 2.0,
     "leak": 0.95,
     "theta": 0.5,

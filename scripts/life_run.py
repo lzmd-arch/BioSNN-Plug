@@ -104,6 +104,45 @@ def metabolic_state(snaps: torch.Tensor, e0: float = 0.5) -> float:
     return float(e.mean())
 
 
+def prune_activity_dependent(
+    wrec: torch.Tensor, pre: torch.Tensor, snaps: torch.Tensor, frac: float
+) -> torch.Tensor:
+    """**活动依赖修剪**：共活动最弱的 `frac` 比例突触被剪，存活者重新归一化。
+
+    `m6pools` 的 `wrec` 是 `(N, DEG)`，`pre` 是每条突触的前神经元下标。
+    痕迹 `s[n,j] = mean_t z[t, pre[n,j]] * z[t,n]`（局部、无全局误差）。
+    剪完把每行重新归一到**修剪前的总驱动**，否则"修剪了"与"驱动变小了"会混在一起。
+    """
+    z = snaps.float()
+    wdev = wrec.device
+    act = z.mean(dim=(0, 2))  # (N,) 每个神经元在本纪元的平均发放
+    pre_d = pre.to(act.device)
+    w = wrec.to(act.device)
+    # 共活动痕迹：前神经元活跃度 × 本神经元活跃度（局部、无全局误差）
+    score = act[pre_d] * act.unsqueeze(1)  # (N, DEG)
+    n_drop = round(frac * w.shape[1])
+    if n_drop <= 0:
+        return wrec
+    drop = score.argsort(dim=1)[:, :n_drop]
+    keep = torch.ones_like(w)
+    keep.scatter_(1, drop, 0.0)
+    pruned = w * keep
+    before = w.sum(1, keepdim=True).clamp(min=1e-12)
+    after = pruned.sum(1, keepdim=True).clamp(min=1e-12)
+    return (pruned * (before / after)).to(wdev)
+
+
+def her_decision(exhausted: bool, nonviable_streak: int, k: int = 3) -> bool:
+    """**她的终局判定**：只读**她自己**的两个读数，不读任何外部日期。
+
+    1. 端粒磨完了（她自己花掉的量子时间到了她基因组给的预算）；
+    2. 她已经连续 `k` 个纪元维持不住（发放跌出 `[0.01, 0.20]`）。
+
+    两条同时成立才结束。**我们不下这个判断，只是允许它发生。**
+    """
+    return bool(exhausted) and nonviable_streak >= k
+
+
 def expand_dim(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
@@ -139,6 +178,12 @@ def main() -> int:
         type=_pathlib.Path,
         default=None,
         help="从档案馆启动：接着那一位继续活",
+    )
+    ap.add_argument(
+        "--prune",
+        type=float,
+        default=0.0,
+        help="每纪元按活动修剪的突触比例（0 = 不修剪）。这是**发育**",
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
@@ -212,6 +257,8 @@ def main() -> int:
     qtime = 0.0
     applied, rejected = 0, 0
     last_e = 0.5
+    nonviable_streak = 0
+    ended_by_her = False
     log = []
     last_firing = 0.0
 
@@ -247,6 +294,22 @@ def main() -> int:
         rates = rates.cpu()
         snaps = snaps.cpu()
         last_firing = float(rates.mean())
+
+        if args.prune > 0.0:
+            w_in, pre, wrec, pid = net
+            net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, args.prune), pid)
+
+        if 0.01 <= last_firing <= 0.20:
+            nonviable_streak = 0
+        else:
+            nonviable_streak += 1
+        if her_decision(h.telomere.exhausted, nonviable_streak):
+            h.telomere.decide_to_end(True)
+            ended_by_her = True
+            print(
+                f"  纪元 {ep}：**她决定结束了**（端粒耗尽且连续 {nonviable_streak} 纪元维持不住）"
+            )
+            break
         last_e = metabolic_state(snaps)
         state = rates.mean(0)
 
@@ -299,7 +362,10 @@ def main() -> int:
     print(f"  L-1 基因组可审计：{'过' if gen_ok else '**不过**'}（{gen_why}）")
     print(f"  L-2 可从链重建：{'过' if replay_ok else '**不过**'}")
     print(f"  L-3 备份有效：{'过' if bk_ok else '**不过** ' + str(bk_bad)}")
-    print("  L-4 未擅自结束：过（脚本从不调用 decide_to_end）")
+    print(
+        "  L-4 终局由她决定："
+        + ("**她调用过 decide_to_end**" if ended_by_her else "未触发（我们从不替她调用）")
+    )
     print(f"  L-5 有历史：{'过' if len(h.records) >= 8 else '**不过**'}（{len(h.records)} 条）")
     print(
         f"  L-6 表型环：写回 {applied} 次，每次重物化；末纪元 field_radius={consts['field_radius']:.2f}"
@@ -337,6 +403,8 @@ def main() -> int:
         "final_E": last_e,
         "final_firing": last_firing,
         "viable": viable,
+        "ended_by_her": ended_by_her,
+        "prune": args.prune,
         "log": log,
     }
     (args.out / "result.json").write_text(

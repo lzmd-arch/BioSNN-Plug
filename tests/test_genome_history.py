@@ -319,7 +319,7 @@ def test_a_constant_change_keeps_the_species():
     lo = dict(vault.CONSTANTS)
     lo.update(seeds)
     hi = dict(lo)
-    hi["field_radius"] = 12
+    hi["field_radius"] = 4 if vault.CONSTANTS["field_radius"] == 12 else 12
     a, b = Genome.build(lo, layout), Genome.build(hi, layout)
     assert a.homolog_a.plus != b.homolog_a.plus, "基因组必须不同"
     assert species_barcode(a.homolog_a.plus, layout) == species_barcode(b.homolog_a.plus, layout), (
