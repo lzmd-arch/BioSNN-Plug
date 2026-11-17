@@ -607,7 +607,11 @@ def rate_params(segment: str) -> dict[str, float]:
 #
 # 这一节补上第一半：**后代 = 亲代的基因组 + 少量突变**。
 # 第二半（差异繁殖）在跑手那一层：**活到最后的才有后代**。
-def inherit_segment(parent: str, seed: int, n_mut: int = 3) -> tuple[str, dict]:
+def inherit_segment(
+    parent: str,
+    seed: int,
+    n_mut: int = 3,  # law=rate 默认突变数（未测量）
+) -> tuple[str, dict]:
     """亲代的段 → 后代的段。**只改码体，不改结构**，且不许引入内部终止子。
 
     返回 `(后代的段, 账)`。`账` 里写清改了几个、改在哪个器、是同义/错义/无义。

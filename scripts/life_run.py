@@ -130,6 +130,7 @@ N_FAMILIES = 8  # law=instrument 环境规模
 #: 组织健康四系数（回退值，也是物种平均）；有速率器时用她自己的
 HETERO_BASE, HETERO_AGING, HETERO_LESION, HETERO_DEBT = 0.02, 0.60, 0.030, 0.004  # law=rate
 PERSIST_K = 3  # law=rate 终局持久阈值（未测量）
+N_MUT = 10  # law=rate 后代突变数（实测：10 时 16/20 后代表型改变）
 #: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
 SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
@@ -404,7 +405,9 @@ def main() -> int:
             pj = json.loads(args.inherit.read_text(encoding="utf-8"))
             parent_seg = pj.get("sig") or ""
             if parent_seg:
-                sig_segment, inherit_info = _inherit(parent_seg, net_seed, n_mut=10)
+                sig_segment, inherit_info = _inherit(
+                    parent_seg, net_seed, n_mut=N_MUT
+                )  # law=rate 突变数（未测量）
         if not sig_segment:
             sig_segment = _sig_birth(
                 net_seed,
