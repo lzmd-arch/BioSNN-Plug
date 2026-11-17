@@ -94,6 +94,10 @@ def _survived(res: dict | None) -> bool:
     """
     if not res:
         return False
+    # `life_state` 是 `life_run` 判的三态（结束 / 深度休眠 / 存活）。
+    # **深度休眠不是活成**：她还在档案里，但这一代不选她做亲代。
+    if res.get("life_state"):
+        return res["life_state"] == "存活"
     if bool(res.get("ended_by_her")):
         return False
     if not bool(res.get("viable")):
@@ -123,7 +127,10 @@ def main() -> int:
             if gen == 0:
                 extra = ["--net-seed", str(1000 + i), "--tag", f"pop-g{gen}"]
             else:
-                parent = rng.choice(prev)  # 从存活者里抽（有放回）
+                # **按 qtime 加权**（预注册 §2）：活得久的更可能留下后代。
+                # 抽到的是存活者，休眠与结束的不参与。
+                w = [max(float(p0.get("qtime") or 0.0), 1e-9) for p0 in prev]
+                parent = rng.choices(prev, weights=w, k=1)[0]
                 extra = [
                     "--inherit",
                     parent["arc_path"],
@@ -140,7 +147,10 @@ def main() -> int:
                 "gen": gen,
                 "i": i,
                 "survived": ok,
-                "qtime": (res or {}).get("qtime"),
+                # **`result.json` 里叫 `quantum_time`**，不叫 `qtime`——
+                # 第一版读错了键，适应度全 0，选择退化成均匀抽。
+                "qtime": (res or {}).get("quantum_time"),
+                "state": (res or {}).get("life_state"),
                 "D": (res or {}).get("final_D"),
                 "E": (res or {}).get("final_E"),
                 "firing": (res or {}).get("final_firing"),
@@ -185,18 +195,29 @@ def _report(rows: list[dict]) -> None:
     for r in rows:
         by_gen.setdefault(r["gen"], []).append(r)
     lines = ["# 群体环：差异存活", ""]
-    lines.append("| 代 | 存活 | 存活率 | qtime 中位 | D 中位 | 段长中位 |")
-    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: |")
+    lines.append(
+        "| 代 | **存活** | **深度休眠** | **结束** | 存活率 | qtime 中位 | D 中位 | 段长中位 |"
+    )
+    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for g in sorted(by_gen):
         gs = by_gen[g]
         al = [x for x in gs if x["survived"]]
+        dor = [x for x in gs if x.get("state") == "深度休眠"]
+        end = [x for x in gs if x.get("state") == "结束"]
         med = lambda xs: sorted(xs)[len(xs) // 2] if xs else float("nan")  # noqa: E731
         lines.append(
-            f"| {g} | {len(al)}/{len(gs)} | {len(al) / len(gs):.2f} | "
+            f"| {g} | **{len(al)}** | **{len(dor)}** | **{len(end)}** | "
+            f"{len(al) / len(gs):.2f} | "
             f"{med([x['qtime'] or 0 for x in gs]):.2f} | "
             f"{med([x['D'] or 0 for x in gs]):.2f} | "
             f"{med([x['sig_len'] for x in gs])} |"
         )
+    lines += [
+        "",
+        "> **三态，不是两态**（用户 2026-11-18）：「活着但陷入了深度休眠，于是我们让她暂停了，",
+        "> 等待以后的治疗。」休眠不是死，也不是活成——她还在档案里，随时可以叫回来；",
+        "> 但这一代不选她做亲代。",
+    ]
     rates = [len([x for x in by_gen[g] if x["survived"]]) / len(by_gen[g]) for g in sorted(by_gen)]
     p1 = any(0 < r < 1 for r in rates)
     lines += ["", "## 判据", "", f"- **P-1 存活率 ∈ (0,1) 至少一代**：{'过' if p1 else '**不过**'}"]

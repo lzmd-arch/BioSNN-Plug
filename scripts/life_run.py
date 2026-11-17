@@ -667,6 +667,9 @@ def main() -> int:
     last_e = 0.5
     nonviable_streak = 0
     repair_failing_streak = 0
+    #: **非坍缩下限**。`D = 1` 是单一模式（不动点/极限环）。
+    #: 由 `prereg-population-v1-amend1.md` 定，2026-11-18。
+    DORMANT_D = 1.5  # law=instrument 非坍缩下限
     lesions = 0.0
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
@@ -1354,6 +1357,14 @@ def main() -> int:
         "sig": sig_segment,
         "final_firing": last_firing,
         "viable": viable,
+        # **三态，不是两态**（用户 2026-11-18）：
+        # 「活着但陷入了深度休眠，于是我们让她暂停了，等待以后的治疗。」
+        # 休眠不是死，也不是活成——她还在，随时可以叫回来。
+        "life_state": (
+            "结束"
+            if ended_by_her
+            else ("深度休眠" if (not viable or final_D <= DORMANT_D) else "存活")
+        ),
         "ended_by_her": ended_by_her,
         "ended_why": ended_why,
         "ending_epoch": ending_epoch,
@@ -1424,6 +1435,7 @@ def main() -> int:
             "birth_commitment": birth_commit,
             "epochs_lived": lived,
             "viable_at_end": viable,
+            "life_state": res["life_state"],
             "ended_by_her": ended_by_her,
             "ending": {
                 "telomere_exhausted": bool(h.telomere.exhausted),
