@@ -331,6 +331,12 @@ def main() -> int:
         help="量子时间的积分粒度：1 = 每纪元一段；N = 每纪元切 N 段累加（路径长度，不是弦长）",
     )
     ap.add_argument(
+        "--adjudicate",
+        choices=("birth", "current"),
+        default="birth",
+        help="致死判定的参照：birth = 出生值（旧行为）；current = 改写前的值（长跑必须，否则写回会形成棘轮）",
+    )
+    ap.add_argument(
         "--organs",
         type=int,
         default=22,  # law=instrument 默认器数
@@ -428,6 +434,7 @@ def main() -> int:
         telomere_t0=float(consts.get("telomere_t0", 100.0)),
         parent_head=parent_head,
         sig_owned=SIG_OWNED if (args.sig and args.genome_v2) else (),
+        adjudicate_ref=args.adjudicate,
     )
 
     if args.restore is not None:
@@ -554,6 +561,8 @@ def main() -> int:
         sm.n_dd = int(st.get("n_dd", 0))
         n_repairs = int(st.get("n_repairs", 0))
         cal = [float(x) for x in st.get("cal", [])]
+        if st.get("adjudicate_ref"):
+            h.adjudicate_ref = str(st["adjudicate_ref"])
         dmg_acc = float(st.get("dmg_acc", 0.0))
         if st.get("D_center") is not None:
             sm.bound["D_center"] = float(st["D_center"])
@@ -864,6 +873,8 @@ def main() -> int:
                 net = (new_net[0], new_net[1], kept, new_net[3])  # law=instrument 打包
             else:
                 rejected += 1
+                if args.timing:
+                    print(f"    [wb] 拒：{info.get('why')}", flush=True)
 
         if args.timing:
             import time as _t
@@ -1104,6 +1115,7 @@ def main() -> int:
                 "qtime": qtime,
                 "last_e": last_e,
                 "cal": cal,
+                "adjudicate_ref": args.adjudicate,
                 "dmg_acc": dmg_acc,
                 "D_center": float(sm.bound["D_center"]),
                 "d_hist": sm.d_hist,

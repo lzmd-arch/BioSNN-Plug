@@ -385,7 +385,14 @@ class Verdict:
     why: str
 
 
-def _adjudicate(seq: str, layout: list[Field], kind: str, ref: dict, tol: float) -> Verdict:
+def _adjudicate(
+    seq: str,
+    layout: list[Field],
+    kind: str,
+    ref: dict,
+    tol: float,
+    zero_is_mutable: bool = False,
+) -> Verdict:
     if PERMISSION[kind] == "禁":
         return Verdict(False, False, f"{kind} 区禁变异 ⇒ 拒绝（不是同一物种）")
     if PERMISSION[kind] == "自由":
@@ -399,7 +406,10 @@ def _adjudicate(seq: str, layout: list[Field], kind: str, ref: dict, tol: float)
             r = float(ref[key])
             v = float(vals[key])
             if r == 0.0:
-                if v != 0.0:
+                # **从 0 漂走的规则只在"参照=出生值"时成立**。
+                # 在"参照=改写前"的模式下，0 是她的现状，从 0 变到非 0 是一次真实的突变，
+                # 不该被当成编码事故。**否则那些字段被永久锁死**（`p_long`/`beta`/`K_pools`）。
+                if v != 0.0 and not zero_is_mutable:
                     return Verdict(False, True, f"调控区 {key} 从 0 漂走 ⇒ 致死")
             elif abs(v - r) / abs(r) > tol:
                 return Verdict(False, True, f"调控区 {key} 偏出 ±{tol:.0%}（{v} vs {r}）⇒ 致死")

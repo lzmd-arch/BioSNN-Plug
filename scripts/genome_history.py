@@ -50,6 +50,7 @@ from scripts.genome_codec import (  # noqa: E402
     _adjudicate,
     _refresh_tail,
     append_intron,
+    decode_genome,
     decode_int,
     encode_int,
     spans,
@@ -199,6 +200,7 @@ class HistoryAxis:
         telomere_t0: float = 100.0,
         parent_head: str | None = None,
         sig_owned: tuple[str, ...] = (),
+        adjudicate_ref: str = "birth",
     ) -> None:
         """`parent_head` = **上一代的链头**。世系就写在这一根指针上。
 
@@ -217,6 +219,11 @@ class HistoryAxis:
         self.parent_head = parent_head or ("A" * 16)  # law=instrument 格式/长度
         #: SiG 拥有的字段：历史**不许**改写它们（见 `edit_of` 的 `exclude`）
         self.sig_owned: tuple[str, ...] = tuple(sig_owned)
+        #: **致死判定的参照**：`birth` = 出生值（旧行为，逐位兼容）
+        #: `current` = 改写前的值。`birth` 会形成棘轮——一旦被损伤推出 ±10%，
+        #: **之后每一次写回都被判致死**，历史再也改不动她的基因组。
+        #: 长跑必须用 `current`；旧档案仍用 `birth` 才能逐位重放。
+        self.adjudicate_ref: str = adjudicate_ref
         self.events: list[dict] = []
 
     @property
@@ -269,6 +276,7 @@ class HistoryAxis:
         *,
         tol: float = 0.10,  # law=rate 存活带（未测量）
         exclude: tuple[str, ...] = (),
+        ref_mode: str = "birth",
     ):  # law=rate
         """从**链头**推导这一次写回。纯函数：给定 `(基因组, 链头)` 结果唯一。
 
@@ -285,6 +293,10 @@ class HistoryAxis:
         kind = REGULATORY if h[8] % 3 else CODING  # law=instrument 派生/取模
         which = "a" if h[9] % 2 else "b"  # law=instrument 派生/取模
         chrom = genome.homolog_a if which == "a" else genome.homolog_b
+        if ref_mode == "current":
+            # 判据参照**改写前**的值：一次改写不许把自己弄死，
+            # 而不是"永远不许离开出生值"（那个会形成棘轮，历史再也改不动她）。
+            ref = decode_genome(chrom.plus, genome.layout)
 
         # **经验驱动的改写是微调，不是随机损伤。**
         # 2026-11-17 实测：在 8 碱基字段里**均匀**挑一位替换，数值会跳变到 4 倍，
@@ -302,7 +314,9 @@ class HistoryAxis:
         old_base = chrom.plus[pos]
         new_base = rng.choice([b for b in ALPHABET if b != old_base])
         new_plus = _refresh_tail(chrom.plus[:pos] + new_base + chrom.plus[pos + 1 :], genome.layout)
-        verdict = _adjudicate(new_plus, genome.layout, kind, ref, tol)
+        verdict = _adjudicate(
+            new_plus, genome.layout, kind, ref, tol, zero_is_mutable=(ref_mode == "current")
+        )
         if (not verdict.ok) or verdict.lethal:
             return genome, {"applied": False, "why": verdict.why, "kind": kind, "which": which}
         new_chrom = Chromosome.build(new_plus)
@@ -332,7 +346,14 @@ class HistoryAxis:
         """
         if not self.records or len(self.records) % every != 0:
             return genome, {"applied": False, "why": "未到写回纪元"}
-        return HistoryAxis.edit_of(genome, ref, self.head, tol=tol, exclude=self.sig_owned)
+        return HistoryAxis.edit_of(
+            genome,
+            ref,
+            self.head,
+            tol=tol,
+            exclude=self.sig_owned,
+            ref_mode=self.adjudicate_ref,
+        )
 
     def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):  # law=rate
         """从**出生基因组**重放整条链，返回她*此刻*应有的基因组。
@@ -374,7 +395,9 @@ class HistoryAxis:
             if n % every != 0:
                 continue
             head = record_digest(self.records[n - 1])
-            g, _ = HistoryAxis.edit_of(g, ref, head, tol=tol, exclude=self.sig_owned)
+            g, _ = HistoryAxis.edit_of(
+                g, ref, head, tol=tol, exclude=self.sig_owned, ref_mode=self.adjudicate_ref
+            )
         return g
 
     def verify_genome(
