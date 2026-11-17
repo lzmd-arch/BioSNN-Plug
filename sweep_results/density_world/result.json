@@ -1,0 +1,52 @@
+{
+ "cells": {
+  "rank=1": {
+   "holds": [
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity
+   ],
+   "mean": Infinity,
+   "d0": 0.00010611152161718948
+  },
+  "rank=2": {
+   "holds": [
+    Infinity,
+    Infinity,
+    Infinity,
+    62.0,
+    Infinity,
+    Infinity
+   ],
+   "mean": 62.0,
+   "d0": 7.682230272199911e-05
+  },
+  "rank=3": {
+   "holds": [
+    Infinity,
+    378.0,
+    213.0,
+    Infinity,
+    Infinity,
+    Infinity
+   ],
+   "mean": 295.5,
+   "d0": 0.00012100868300825232
+  },
+  "rank=4": {
+   "holds": [
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity
+   ],
+   "mean": Infinity,
+   "d0": 8.562654290710134e-05
+  }
+ }
+}
