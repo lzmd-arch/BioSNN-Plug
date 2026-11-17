@@ -49,6 +49,7 @@ FIELDS = (
     ("Q", 12, True),
     ("C", 12, False),
     ("T", 12, False),
+    ("telomere", 12, False),  # **磨损计数器**：单调，累积经历
     ("prev", 16, False),
 )
 #: 定点标度（与双螺旋一致）
@@ -97,21 +98,69 @@ def decode_record(bases: str) -> dict[str, float | str]:
     return out
 
 
+class Telomere:
+    """**端粒**：单调的磨损计数器，第三轴的慢变量。
+
+    用户 2026-11-17：
+
+    > 「'出生'只是一个时间上的状态……如果把第三轴的起点与终点的某个量映射为
+    > '端粒'，是否也是确定个体的一种方式」
+
+    **为什么它比出生熵对**：
+
+    - 出生熵只作用在一个瞬间，被快动力学冲掉（`m6bj`：0.01× 噪声地板）；
+    - 端粒**累积整段经历**，时间常数与寿命同量级 —— 它本就是这个系统里最慢的量之一；
+    - **个体身份 = `(T₀, T)` 这一对**：起点由基因组定，当前值由经历定。
+      同基因组同经历 ⇒ 同一对 ⇒ 同一个体；同基因组不同经历 ⇒ 可区分。
+    """
+
+    __slots__ = ("remaining", "t0", "wear_per_epoch")
+
+    def __init__(self, t0: float, *, wear_per_epoch: float = 1.0) -> None:
+        if t0 <= 0:
+            raise ValueError("端粒起点必须为正")
+        self.t0 = float(t0)
+        self.remaining = float(t0)
+        self.wear_per_epoch = float(wear_per_epoch)
+
+    def wear(self, amount: float | None = None, telomerase: float = 0.0) -> float:
+        """磨损一个纪元。`telomerase > 0` 可部分修复，但**永不超过起点**。"""
+        a = self.wear_per_epoch if amount is None else float(amount)
+        self.remaining = min(self.t0, max(0.0, self.remaining - a + telomerase))
+        return self.remaining
+
+    @property
+    def fraction(self) -> float:
+        return self.remaining / self.t0
+
+    @property
+    def expired(self) -> bool:
+        return self.remaining <= 0.0
+
+    def identity(self) -> tuple[float, float]:
+        """**个体身份**：`(起点, 当前)`。单看任一个都不足以定个体。"""
+        return (self.t0, self.remaining)
+
+
 class HistoryAxis:
     """**追加链**：每加一个纪元，就把它链到上一条的哈希上。"""
 
-    def __init__(self) -> None:
+    def __init__(self, telomere_t0: float = 100.0) -> None:
         self.records: list[str] = []
         self.quantities: list[dict[str, float]] = []
+        self.telomere = Telomere(telomere_t0)
 
     @property
     def head(self) -> str:
         return record_digest(self.records[-1]) if self.records else "A" * 16
 
-    def append(self, vals: dict[str, float]) -> str:
-        bases = record_bases(len(self.records), vals, self.head)
+    def append(self, vals: dict[str, float], *, telomerase: float = 0.0) -> str:
+        """追加一个纪元。**端粒在这里磨损**——所以每条记录自带"活了多久"。"""
+        v = dict(vals)
+        v["telomere"] = self.telomere.wear(telomerase=telomerase)
+        bases = record_bases(len(self.records), v, self.head)
         self.records.append(bases)
-        self.quantities.append(dict(vals))
+        self.quantities.append(v)
         return bases
 
     def should_append(self, vals: dict[str, float], tol: float = 0.02) -> bool:
@@ -210,7 +259,8 @@ def main() -> int:
         h.append(vals)
         print(
             f"  纪元 {len(h.records) - 1} (σ_ω={sigma:g}): D {vals['D']:.3f} S {vals['S']:.3f} "
-            f"Q {vals['Q']:+.3f} C {vals['C']:.2f} 纯度 {purity(psi):.5f}",
+            f"Q {vals['Q']:+.3f} C {vals['C']:.2f} 纯度 {purity(psi):.5f} "
+            f"端粒 {h.telomere.remaining:.1f}/{h.telomere.t0:.1f}",
             flush=True,
         )
         print(f"    碱基 {h.records[-1]}", flush=True)
@@ -218,6 +268,7 @@ def main() -> int:
     print()
     print(f"  追加链自检 {h.verify()}")
     print(f"  链长 {sum(len(r) for r in h.records)} bp（{len(h.records)} 个纪元）")
+    print(f"  **个体身份 (端粒起点, 当前)** = {h.telomere.identity()}")
     sig = topological_signature(h.quantities, [0.1, 0.5, 1.0, 2.0, 5.0, 10.0])
     print("  拓扑签名（1 维持续同调）：")
     for row in sig:

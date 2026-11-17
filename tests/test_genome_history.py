@@ -78,3 +78,62 @@ def test_signature_of_empty_history_is_zero():
     """空历史给零，不抛错——**零本身就是"还没有历史"的正确读数**。"""
     sig = topological_signature([], [1.0])
     assert sig == [{"eps": 1.0, "b0": 0, "b1": 0}]
+
+
+# --------------------------------------------------------------------------- #
+# 端粒：**单调的磨损计数器**，第三轴的慢变量
+# --------------------------------------------------------------------------- #
+def test_telomere_wears_monotonically():
+    from scripts.genome_history import Telomere
+
+    t = Telomere(10.0)
+    seen = [t.remaining]
+    for _ in range(5):
+        t.wear()
+        seen.append(t.remaining)
+    assert seen == sorted(seen, reverse=True)
+    assert seen[0] == 10.0 and seen[-1] == 5.0
+
+
+def test_telomerase_restores_but_never_past_start():
+    from scripts.genome_history import Telomere
+
+    t = Telomere(10.0)
+    t.wear(4.0)
+    t.wear(telomerase=100.0)
+    assert t.remaining == 10.0, "端粒酶不能把端粒延长到起点以上"
+
+
+def test_telomere_identity_needs_both_ends():
+    """**个体身份 = (起点, 当前)** —— 单看任一个都不足以定个体。"""
+    from scripts.genome_history import Telomere
+
+    a = Telomere(10.0)
+    b = Telomere(10.0)
+    for _ in range(3):
+        a.wear()
+    assert a.identity()[0] == b.identity()[0]  # 起点相同（同基因组）
+    assert a.identity() != b.identity()  # 当前不同 ⇒ 不同个体
+    for _ in range(10):  # b 磨满 10 次 ⇒ 耗尽
+        b.wear()
+    assert b.expired and not a.expired
+
+
+def test_history_records_telomere_each_epoch():
+    """每条记录自带"活了多久"——这就是历史在碱基里的位置。"""
+    h = HistoryAxis(telomere_t0=5.0)
+    for _ in range(3):
+        h.append(VALS)
+    got = [decode_record(b)["telomere"] for b in h.records]
+    assert got == [4.0, 3.0, 2.0]
+    assert h.verify()
+
+
+def test_same_genome_different_history_is_distinguishable():
+    """同基因组、不同经历 ⇒ 端粒不同 ⇒ **可区分**。这是个体差异的定义。"""
+    a, b = HistoryAxis(telomere_t0=100.0), HistoryAxis(telomere_t0=100.0)
+    for _ in range(7):
+        a.append(VALS)
+    for _ in range(3):
+        b.append(VALS)
+    assert a.telomere.identity() != b.telomere.identity()
