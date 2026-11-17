@@ -1,0 +1,204 @@
+{
+ "cells": [
+  {
+   "tag": "已知离散（A-0）",
+   "near_frac": 0.5,
+   "far_frac": 0.0,
+   "form": "单一吸引子",
+   "persist_median": 0.052820511162281036,
+   "converged": [
+    55,
+    1
+   ],
+   "pair_med": NaN,
+   "pair_max": NaN,
+   "firing": 0.026507019996643066,
+   "rows": [
+    {
+     "p_long": 0.5,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 1.0,
+     "firing": 0.03000926971435547,
+     "converged": 55,
+     "n_init": 64,
+     "near_frac": 1.0,
+     "far_frac": 0.0,
+     "form": "单一吸引子",
+     "persist_median": 0.03950534388422966,
+     "pair_min": 0.03226336091756821,
+     "pair_med": 0.04015057906508446,
+     "pair_max": 0.048984840512275696
+    },
+    {
+     "p_long": 0.5,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 1.0,
+     "firing": 0.023004770278930664,
+     "converged": 1,
+     "n_init": 64,
+     "near_frac": 0.0,
+     "far_frac": 0.0,
+     "form": "单一吸引子",
+     "persist_median": 0.052820511162281036,
+     "pair_min": NaN,
+     "pair_med": NaN,
+     "pair_max": NaN
+    }
+   ]
+  },
+  {
+   "tag": "ctrl_p0.5",
+   "near_frac": 0.49841437632135305,
+   "far_frac": 0.0,
+   "form": "单一吸引子",
+   "persist_median": 0.05233895406126976,
+   "converged": [
+    44,
+    0
+   ],
+   "pair_med": NaN,
+   "pair_max": NaN,
+   "firing": 0.02537679672241211,
+   "rows": [
+    {
+     "p_long": 0.5,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.029223203659057617,
+     "converged": 44,
+     "n_init": 64,
+     "near_frac": 0.9968287526427061,
+     "far_frac": 0.0,
+     "form": "单一吸引子",
+     "persist_median": 0.040803201496601105,
+     "pair_min": 0.03213097155094147,
+     "pair_med": 0.04053305462002754,
+     "pair_max": 0.05137673765420914
+    },
+    {
+     "p_long": 0.5,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.0215303897857666,
+     "converged": 0,
+     "n_init": 64,
+     "near_frac": 0.0,
+     "far_frac": 0.0,
+     "form": "单一吸引子",
+     "persist_median": 0.05233895406126976,
+     "pair_min": NaN,
+     "pair_med": NaN,
+     "pair_max": NaN
+    }
+   ]
+  },
+  {
+   "tag": "plong0_r8",
+   "near_frac": 0.11059907834101382,
+   "far_frac": 0.768305171530978,
+   "form": "跨种子不一致",
+   "persist_median": 0.02693932130932808,
+   "converged": [
+    63,
+    63
+   ],
+   "pair_med": 0.7321049571037292,
+   "pair_max": 1.1833785772323608,
+   "firing": 0.058917999267578125,
+   "rows": [
+    {
+     "p_long": 0.0,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.05900287628173828,
+     "converged": 63,
+     "n_init": 64,
+     "near_frac": 0.04249871991807476,
+     "far_frac": 0.8581669226830517,
+     "form": "连续吸引子",
+     "persist_median": 0.02693932130932808,
+     "pair_min": 0.020817620679736137,
+     "pair_med": 0.7321049571037292,
+     "pair_max": 1.1180760860443115
+    },
+    {
+     "p_long": 0.0,
+     "g_local": 2.0,
+     "field_radius": 8,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.05883312225341797,
+     "converged": 63,
+     "n_init": 64,
+     "near_frac": 0.1786994367639529,
+     "far_frac": 0.6784434203789043,
+     "form": "离散多吸引子",
+     "persist_median": 0.026666611433029175,
+     "pair_min": 0.020724955946207047,
+     "pair_med": 0.634823203086853,
+     "pair_max": 1.1833785772323608
+    }
+   ]
+  },
+  {
+   "tag": "plong0_r12",
+   "near_frac": 0.07068452380952381,
+   "far_frac": 0.8712797619047619,
+   "form": "连续吸引子",
+   "persist_median": 0.01912355236709118,
+   "converged": [
+    64,
+    64
+   ],
+   "pair_med": 0.9784340858459473,
+   "pair_max": 1.2935588359832764,
+   "firing": 0.07399177551269531,
+   "rows": [
+    {
+     "p_long": 0.0,
+     "g_local": 2.0,
+     "field_radius": 12,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.0739443302154541,
+     "converged": 64,
+     "n_init": 64,
+     "near_frac": 0.09672619047619048,
+     "far_frac": 0.8601190476190477,
+     "form": "连续吸引子",
+     "persist_median": 0.01898440346121788,
+     "pair_min": 0.016650956124067307,
+     "pair_med": 0.8751235604286194,
+     "pair_max": 1.2935588359832764
+    },
+    {
+     "p_long": 0.0,
+     "g_local": 2.0,
+     "field_radius": 12,
+     "g_field": 0.25,
+     "g_inh": 0.0,
+     "firing": 0.07403922080993652,
+     "converged": 64,
+     "n_init": 64,
+     "near_frac": 0.044642857142857144,
+     "far_frac": 0.8824404761904762,
+     "form": "连续吸引子",
+     "persist_median": 0.01912355236709118,
+     "pair_min": 0.014600912109017372,
+     "pair_med": 0.9784340858459473,
+     "pair_max": 1.2824264764785767
+    }
+   ]
+  }
+ ]
+}
