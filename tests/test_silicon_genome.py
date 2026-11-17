@@ -61,3 +61,49 @@ def test_no_promoter_means_not_expressed():
     assert promoter_strength("GGGCGG") == 0.0
     assert promoter_strength(PROMOTER_CORE) > 0.0
     assert promoter_strength(PROMOTER_CORE + "GGGCGG" * 4) == 1.0
+
+
+# --------------------------------------------------------------------------- #
+# 段：头 + 程 + 双轨 + 尾
+# --------------------------------------------------------------------------- #
+def _seg():
+    from scripts.silicon_genome import build_organ, build_segment
+
+    a = [build_organ("TATAAA", "GTTCAA" * 4, ""), build_organ("TATAAA", "GAT" * 5, "ACGT")]
+    b = [build_organ("TATAAA", "GTT" * 6, "")]
+    return build_segment(a, b, 7, "AA" * 8)
+
+
+def test_segment_roundtrip():
+    from scripts.silicon_genome import split_segment
+
+    i = split_segment(_seg())
+    assert i["head"]["magic"] == "ACGTACGT"
+    assert i["telomere_units"] == 7
+    assert len(i["rail_a"]) == 2 and len(i["rail_b"]) == 1
+    assert i["checksum_ok"] is True
+
+
+def test_carrier_growth_moves_nothing_else():
+    """**载变长不改变别的器**——这是 v2 里 `ADDR` 不随插入移动的那条性质。"""
+    from scripts.silicon_genome import append_to_carrier, organ_param, split_segment
+
+    seg = _seg()
+    before = split_segment(seg)
+    after = split_segment(append_to_carrier(seg, "a", 1, "GGGG"))
+    assert len(before["rail_a"][1]["carrier"]) == 4
+    assert len(after["rail_a"][1]["carrier"]) == 8, "被追加的那个器必须变长"
+    assert organ_param(after["rail_a"][0]) == organ_param(before["rail_a"][0])
+    assert after["checksum_ok"] and after["telomere_units"] == 7
+    assert len(after["rail_b"]) == 1
+
+
+def test_two_rails_can_carry_two_solutions():
+    """**并存解**：两条轨各给一个解，运行时按当前状态选。"""
+    from scripts.silicon_genome import build_organ, build_segment, organ_param, split_segment
+
+    a = [build_organ("TATAAA", "GTT" * 8, "")]  # 全疏水
+    b = [build_organ("TATAAA", "GAT" * 8, "")]  # 全极性
+    i = split_segment(build_segment(a, b, 5, "AA" * 8))
+    pa, pb = organ_param(i["rail_a"][0]), organ_param(i["rail_b"][0])
+    assert pa != pb, "两条轨必须是两个不同的解"

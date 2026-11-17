@@ -121,6 +121,8 @@ def promoter_strength(seq: str) -> float:
 # 程：端粒 = TTAGGG 重复，**长度就是她剩下的**
 # --------------------------------------------------------------------------- #
 TELOMERE_UNIT = "TTAGGG"
+#: **轨间分隔**：不是 TTAGGG，所以程的计数会在这里停下。
+RAIL_SEP = "AAAAAA"
 
 
 def telomere(units: int) -> str:
@@ -134,3 +136,133 @@ def telomere_units(seq: str) -> int:
         n += 1
         i += 6
     return n
+
+
+# --------------------------------------------------------------------------- #
+# 段（segment）：头 + 程 + 双轨（器串）+ 尾
+# --------------------------------------------------------------------------- #
+#
+# [0:8]    魔数            ← 物种层
+# [8:24]   种条码          ← 物种层
+# [24:32]  版式            ← 物种层
+# [32:]    程：TTAGGG×k    ← **变长；长度就是她剩下的**
+#          轨A：器串
+#          轨B：器串
+# [末 8]   校验和          ← 物种层
+#
+# 器 := [LEN 8][CLEN 8][启 6][码体 3c][载 k]
+#        LEN = 本器在 LEN 之后的字节数；CLEN = 载的长度
+MAGIC = "ACGTACGT"
+LAYER = {
+    "MAGIC": "species",
+    "SPECIES": "species",
+    "LAYOUT": "species",
+    "TELOMERE": "biological",
+    "RAIL": "biological",
+    "CHECKSUM": "species",
+}
+
+
+def _enc(n: int, w: int) -> str:
+    return _bases(n, w)
+
+
+def _dec(seq: str) -> int:
+    return _n(seq)
+
+
+def _checksum(seq: str) -> str:
+    import hashlib as _h
+
+    return _bases(int.from_bytes(_h.sha256(seq.encode()).digest()[:4], "big"), 8)
+
+
+def build_organ(promoter: str, code: str, carrier: str = "") -> str:
+    """造一个器：启 + 码体 + 载。"""
+    if len(promoter) != 6:
+        raise ValueError("启动子必须是 6 个碱基")
+    if len(code) % CODON:
+        raise ValueError("码体长度必须是密码子的整数倍")
+    body = promoter + code + carrier
+    return _enc(len(body), 8) + _enc(len(carrier), 8) + body
+
+
+def read_organs(seq: str, start: int) -> tuple[list[dict], int]:
+    """从 `start` 起读器串，返回 `(器列表, 结束位置)`。"""
+    out, i = [], start
+    while True:  # 解析到读不出合法器为止
+        if i + 16 > len(seq):
+            break
+        body_len = _dec(seq[i : i + 8])
+        c_len = _dec(seq[i + 8 : i + 16])
+        if body_len <= 0 or i + 16 + body_len > len(seq):
+            break
+        body = seq[i + 16 : i + 16 + body_len]
+        code_len = body_len - 6 - c_len
+        if code_len < 0 or code_len % CODON:
+            break
+        out.append(
+            {
+                "promoter": body[:6],
+                "code": body[6 : 6 + code_len],
+                "carrier": body[6 + code_len :],
+                "start": i,
+            }
+        )
+        i += 16 + body_len
+    return out, i
+
+
+def organ_param(org: dict) -> float:
+    """**器 → 参数**：启动子强度 × 码体产物。没启动子就不表达（= 0）。"""
+    return promoter_strength(org["promoter"]) * param_from_code(org["code"])
+
+
+def build_segment(
+    organs_a: list[str],
+    organs_b: list[str],
+    telomere_repeats: int,
+    species: str,
+    layout: str = "SIG10000",
+) -> str:
+    head = MAGIC + species + layout
+    body = head + telomere(telomere_repeats) + "".join(organs_a)
+    body += RAIL_SEP + "".join(organs_b)
+    return body + _checksum(body)
+
+
+def split_segment(seq: str) -> dict:
+    """拆开：头、程、两条轨、尾。"""
+    head = {"magic": seq[0:8], "species": seq[8:24], "layout": seq[24:32]}
+    rest = seq[32:]
+    k = telomere_units(rest)
+    rail_start = 32 + 6 * k
+    ra, end_a = read_organs(seq, rail_start)
+    end_a2 = end_a + len(RAIL_SEP) if seq[end_a : end_a + len(RAIL_SEP)] == RAIL_SEP else end_a
+    rb, end_b = read_organs(seq, end_a2)
+    return {
+        "head": head,
+        "telomere_units": k,
+        "rail_a": ra,
+        "rail_b": rb,
+        "end_of_rails": end_b,
+        "tail": seq[-8:],
+        "checksum_ok": seq[-8:] == _checksum(seq[:-8]),
+    }
+
+
+def append_to_carrier(seq: str, rail: str, idx: int, bases: str) -> str:
+    """**只让第 `idx` 个器的载变长**，其余器的字节一个不动（除了整体位移）。"""
+    info = split_segment(seq)
+    organs = info["rail_a" if rail == "a" else "rail_b"]
+    if not 0 <= idx < len(organs):
+        raise IndexError("器下标越界")
+    org = organs[idx]
+    at = org["start"] + 16 + 6 + len(org["code"])
+    # **LEN 与 CLEN 也必须跟着长大** —— 否则读回时长度对不上，多出来的碱基会错位
+    st = org["start"]
+    body_len = _dec(seq[st : st + 8]) + len(bases)
+    c_len = _dec(seq[st + 8 : st + 16]) + len(bases)
+    out = seq[:st] + _enc(body_len, 8) + _enc(c_len, 8) + seq[st + 16 : at]
+    out += bases + seq[at:-8]
+    return out + _checksum(out)
