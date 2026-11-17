@@ -49,6 +49,7 @@ from scripts.genome_codec import (  # noqa: E402
     Genome,
     _adjudicate,
     _refresh_tail,
+    append_intron,
     decode_int,
     encode_int,
     spans,
@@ -312,8 +313,17 @@ class HistoryAxis:
         这是"链决定基因组"的**可执行定义**：
         `replay(genesis) == 当前基因组` 才算链与基因组一致。
         """
+        # **两条通道都要重放**（2026-11-17 补漏洞）：定向改写 + 内含子增长。
+        # 基因组有两种历史驱动的变化，审计只覆盖一种等于没审计。
         g = genesis
         for n in range(1, len(self.records) + 1):
+            grow = self.quantities[n - 1].get("intron") if n - 1 < len(self.quantities) else None
+            if grow:
+                g = Genome(
+                    Chromosome.build(append_intron(g.homolog_a.plus, g.layout, grow)),
+                    Chromosome.build(append_intron(g.homolog_b.plus, g.layout, grow)),
+                    list(g.layout),
+                )
             if n % every != 0:
                 continue
             head = record_digest(self.records[n - 1])

@@ -459,8 +459,9 @@ def main() -> int:
             "E": last_e,
             "qtime": qtime,
             "lesions": lesions,
+            "intron": bases if args.grow else "",
         }
-        if h.should_append({k: round(v, 3) for k, v in obs.items()}):
+        if h.should_append({k: round(v, 3) for k, v in obs.items() if isinstance(v, (int, float))}):
             h.append(obs, dtheta=dtheta)
 
         if (ep + 1) % args.every == 0:

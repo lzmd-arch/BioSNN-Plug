@@ -331,9 +331,30 @@ class Genome:
     layout: list[Field]
 
     @classmethod
-    def build(cls, values: dict[str, float | int], layout: list[Field]) -> Genome:
-        plus = encode_genome(values, layout)
-        return cls(Chromosome.build(plus), Chromosome.build(plus), list(layout))
+    def build(
+        cls,
+        values: dict[str, float | int],
+        layout: list[Field],
+        values_b: dict[str, float | int] | None = None,
+    ) -> Genome:
+        """造一个二倍体。
+
+        `values_b` 缺省时两条同源染色体**完全相同**（纯合）——
+        那是**克隆**，不是正常的二倍体。用户 2026-11-17 审计发现的就是这一点：
+        `A ≡ B` ⇒ 二倍体掩蔽在出生时是空转的，有害突变没有第二条拷贝可掩。
+
+        **根个体应该给 `values_b`**：让 B 与 A 在允许变异的区域不同
+        （`INTRON` 自由、`CODING` 改种子、`REGULATORY` 在容差内）。
+        """
+        plus_a = encode_genome(values, layout)
+        plus_b = encode_genome(values_b, layout) if values_b is not None else plus_a
+        return cls(Chromosome.build(plus_a), Chromosome.build(plus_b), list(layout))
+
+    def heterozygous(self) -> list[str]:
+        """两条同源染色体**不同**的字段名（= 杂合位点）。空 = 完全纯合。"""
+        va = decode_genome(self.homolog_a.plus, self.layout)
+        vb = decode_genome(self.homolog_b.plus, self.layout)
+        return [k for k in va if va[k] != vb[k]]
 
     def same_species(self) -> bool:
         return species_barcode(self.homolog_a.plus, self.layout) == species_barcode(
