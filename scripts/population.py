@@ -80,11 +80,25 @@ def _run(extra: list[str], work: _pathlib.Path) -> tuple[dict | None, dict | Non
     return res, arc, arc_path
 
 
+#: **非坍缩下限**（`prereg-population-v1-amend1.md`）。`D = 1` 是单一模式（不动点/极限环）。
+#: `1.5` 是我们的选择，写在跑之前，跑完不改。
+D_FLOOR = 1.5  # law=instrument 非坍缩下限
+
+
 def _survived(res: dict | None) -> bool:
-    """**存活的操作定义**（预注册 §4，不许中途改）。"""
+    """**存活的操作定义**（预注册 §4 + amend1）。
+
+    amend1 的由来：第一位活满 200 纪元的个体末态 `D = 1.0012`、发放 0.0157、
+    `skill = 0.9907`——**坍缩到不动点**，而旧定义判她 `viable = True`。
+    只看发放不看结构，群体环就会朝"越静越活"进化。
+    """
     if not res:
         return False
-    return (not bool(res.get("ended_by_her"))) and bool(res.get("viable"))
+    if bool(res.get("ended_by_her")):
+        return False
+    if not bool(res.get("viable")):
+        return False
+    return float(res.get("final_D") or 0.0) > D_FLOOR
 
 
 def _organs(arc: dict | None) -> list[float]:
