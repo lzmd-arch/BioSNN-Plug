@@ -1,0 +1,1 @@
+{"N": 1024, "L": 32, "DEG": 8, "RAD": 8, "V": 64, "K_pools": 4, "beta": 0.0, "p_long": 0.5, "i_pace": 0.5, "p_pace": 0.02, "g_field": 1.0, "g_local": 2.0, "field_radius": 2, "amp_gate": 2.0, "leak": 0.95, "theta": 0.5, "refractory": 2.0, "struct_q": 0.2, "a_plus": 1.0, "a_minus": 0.6, "stdp_eta": 0.05, "f_target": 0.08}
