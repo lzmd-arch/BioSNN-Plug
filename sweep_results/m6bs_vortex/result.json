@@ -9,6 +9,36 @@
    "condensate": 0.7565057476361593,
    "fragmentation": 2.0,
    "n_modes": 2.0
+  },
+  "sigma=0.02": {
+   "vortices": 0.0,
+   "signed_sum": 0.0,
+   "total": 0.0,
+   "signed_ok": 1.0,
+   "parity_ok": 1.0,
+   "condensate": 0.9615923563639323,
+   "fragmentation": 1.3333333333333333,
+   "n_modes": 16.0
+  },
+  "sigma=0.1": {
+   "vortices": 0.0,
+   "signed_sum": 0.0,
+   "total": 0.0,
+   "signed_ok": 1.0,
+   "parity_ok": 1.0,
+   "condensate": 0.8794899582862854,
+   "fragmentation": 2.0,
+   "n_modes": 10.333333333333334
+  },
+  "sigma=0.3": {
+   "vortices": 34.0,
+   "signed_sum": 0.0,
+   "total": 34.0,
+   "signed_ok": 1.0,
+   "parity_ok": 1.0,
+   "condensate": 0.8768809835116068,
+   "fragmentation": 2.0,
+   "n_modes": 13.333333333333334
   }
  }
 }
