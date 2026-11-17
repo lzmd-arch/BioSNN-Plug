@@ -204,6 +204,31 @@ def min_length(layout: list[Field]) -> int:
 # --------------------------------------------------------------------------- #
 # 编解码
 # --------------------------------------------------------------------------- #
+def append_intron(seq: str, layout: list[Field], bases: str) -> str:
+    """**让基因组随她的一生变长**：把 `bases` 追加进内含子，尾巴重新落定。
+
+    用户 2026-11-17：「基因组应该是根据历史实时变化更新的，
+    **之前说过的个体差异所特有的会增长的那一段呢**。」
+
+    那一段就是 `NOTES`（内含子）。设计上它可变长、靠尾巴从后方锚定
+    （`spans()` 的注释），`PERMISSION[INTRON] = "自由"`——**但从没有人往里写过。**
+
+    这里把它接上：每次调用，内含子长 `len(bases)`，其余区域位置一律不动。
+    """
+    tail_w = sum(w for _n, _k, w, c in layout if c == "checksum")
+    cut = len(seq) - tail_w
+    if cut < 0:
+        raise ValueError("序列比尾巴还短")
+    return _refresh_tail(seq[:cut] + bases + seq[cut:], layout)
+
+
+def intron_of(seq: str, layout: list[Field]) -> str:
+    """取出那一段会增长的、个体特有的内含子。"""
+    sp = spans(layout, len(seq))
+    start, end = sp["NOTES"]
+    return seq[start:end]
+
+
 def encode_genome(values: dict[str, float | int], layout: list[Field]) -> str:
     """表型值 → 正链碱基串。**末尾自动补校验和字段。**"""
     parts: list[str] = []

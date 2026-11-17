@@ -53,8 +53,10 @@ import torch
 
 from scripts import genome_vault as vault
 from scripts.genome_codec import (
+    Chromosome,
     Genome,
     QuantumAxis,
+    append_intron,
     backup,
     decode_genome,
     default_layout,
@@ -253,6 +255,12 @@ def main() -> int:
     ap.add_argument(
         "--t0", type=float, default=-1.0, help="-1 = 用基因组的端粒起点；>0 覆盖（测试用）"
     )
+    ap.add_argument(
+        "--grow",
+        type=int,
+        default=1,
+        help="1 = 每纪元把这一纪元的指纹追加进内含子（**基因组随历史变长**）",
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -431,6 +439,19 @@ def main() -> int:
         cap = CAP0_REPAIR * budget
         repaired = min(lesions + new_lesions, cap)
         lesions = lesions + new_lesions - repaired
+
+        # **基因组随她的一生变长**：把这一纪元的自己写进内含子（个体特有的那一段）
+        if args.grow:
+            import hashlib as _h
+
+            tag = f"{ep}|{last_firing:.4f}|{last_e:.4f}|{dtheta:.4f}|{lesions:.3f}"
+            dg = _h.sha256(tag.encode()).digest()[:4]
+            bases = "".join("ACGT"[b & 3] for b in dg)
+            genome = Genome(
+                Chromosome.build(append_intron(genome.homolog_a.plus, layout, bases)),
+                Chromosome.build(append_intron(genome.homolog_b.plus, layout, bases)),
+                list(layout),
+            )
 
         obs = {
             "D": expand_dim(rates),
