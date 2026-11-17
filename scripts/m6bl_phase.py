@@ -80,9 +80,11 @@ def order_stats(g: torch.Tensor, thr: float = 0.0) -> dict:
     xi = []
     for b in range(B):
         mm = sig[b].reshape(S, S)
-        vals = [float((mm * torch.roll(mm, d, 1)).mean()) for d in (1, 2, 4, 8, 16)]
+        vals = [
+            float((mm * torch.roll(mm, d, 1)).mean()) for d in (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+        ]
         zero = next((i for i, v in enumerate(vals) if v <= 0), len(vals))
-        xi.append(float([1, 2, 4, 8, 16][min(zero, 4)]))
+        xi.append(float([1, 2, 3, 4, 6, 8, 12, 16, 24, 32][min(zero, 9)]))
     big = []
     for b in range(B):
         mask = (sig[b] > thr).reshape(S, S).tolist()
