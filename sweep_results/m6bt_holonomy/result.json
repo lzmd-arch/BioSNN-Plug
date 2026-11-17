@@ -1,0 +1,32 @@
+{
+ "cells": {
+  "circle": {
+   "V": NaN,
+   "gamma": NaN,
+   "rows": [
+    {
+     "V": NaN,
+     "gamma": NaN
+    },
+    {
+     "V": NaN,
+     "gamma": NaN
+    }
+   ]
+  },
+  "ellipse": {
+   "V": NaN,
+   "gamma": NaN,
+   "rows": [
+    {
+     "V": NaN,
+     "gamma": NaN
+    },
+    {
+     "V": NaN,
+     "gamma": NaN
+    }
+   ]
+  }
+ }
+}
