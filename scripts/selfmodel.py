@@ -378,7 +378,7 @@ def separation(within_epoch, means: dict, fam: int) -> float:
     if within_epoch is None or within_epoch.shape[0] < 2:
         return float("nan")
     intra = float(within_epoch.std(dim=0).norm())
-    if intra <= 1e-12:
+    if intra <= 1e-12:  # law=instrument 数值守卫
         return float("nan")
     mean_now = within_epoch.mean(dim=0)
     others = [m for k, m in means.items() if k != fam]

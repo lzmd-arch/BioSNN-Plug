@@ -559,12 +559,12 @@ def main() -> int:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
             # 注意：这不是"彻底没有输入"，是一个**常量**驱动。范围限制见预注册 G-3。
             toks = torch.zeros_like(toks)
-        elif args.null_input == 3:
+        elif args.null_input == 3:  # law=instrument 消融档
             # **每行一个不同的常量**：时间结构全无，但**行间仍然不同**。
             # 这是 `D` 能读的唯一"剥夺"档——`null_input=1` 把 8 条历史置成完全一样，
             # 状态必然相同 ⇒ `D=1` 是构造使然，**那一档的 D 作废**。
             rows = torch.arange(toks.shape[0], device=toks.device).unsqueeze(1)
-            toks = rows.repeat(1, toks.shape[1]) % 64
+            toks = rows.repeat(1, toks.shape[1]) % 64  # law=instrument 词表取模
         elif args.null_input == 2:
             # **随机化外部输入**：每一行独立打乱时间顺序 ⇒ 保留边际分布、毁掉时间结构。
             g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
