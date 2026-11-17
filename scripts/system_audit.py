@@ -109,6 +109,7 @@ def finite(res: dict) -> tuple[bool, str]:
 
 
 def main() -> int:
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
     rows: list[tuple[str, bool, str]] = []
     ok, why = organ_coverage()
     rows.append(("A 器官全覆盖", ok, why))
@@ -132,8 +133,9 @@ def main() -> int:
         ok, why = finite(a)
         rows.append(("D 数字有限", ok, why))
 
+    # **同一个种子、两个目录**。写这条时我用了两个不同种子 ⇒ 当然不同。
     b1 = run(904, 12, TMP / "e1")
-    b2 = run(905, 12, TMP / "e2")
+    b2 = run(904, 12, TMP / "e2")
     if "_error" in b1 or "_error" in b2:
         rows.append(("E 续跑完备", False, "前置跑失败"))
     else:
