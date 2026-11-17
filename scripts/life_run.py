@@ -123,6 +123,9 @@ WEAR_MET = 6.0  # law=rate 速率常数（未测量）
 #: **发育纪元数**：界心由她自己的发育定，不由一个独立抽的器官定。
 #: 容差（`D_half`）与集中度上限（`top_max`）仍然是基因组给的。
 CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
+#: 组织健康四系数（回退值，也是物种平均）；有速率器时用她自己的
+HETERO_BASE, HETERO_AGING, HETERO_LESION, HETERO_DEBT = 0.02, 0.60, 0.030, 0.004  # law=rate
+PERSIST_K = 3  # law=rate 终局持久阈值（未测量）
 #: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
 SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
@@ -312,6 +315,12 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--organs",
+        type=int,
+        default=22,  # law=instrument 默认器数
+        help="器数：10 = 只有结构器（速率常数用回退值）；22 = 加上 12 个速率器",
+    )
+    ap.add_argument(
         "--stdp",
         type=int,
         default=0,
@@ -361,7 +370,7 @@ def main() -> int:
 
         sig_segment = _sig_birth(
             net_seed,
-            n_organs=10,  # law=instrument 基因组构造参数
+            n_organs=args.organs,  # law=instrument 基因组构造参数
             telomere_repeats=60,  # law=rate
         )  # law=instrument 基因组构造参数
         vals.update(_sig_params(sig_segment))
@@ -451,9 +460,14 @@ def main() -> int:
         from scripts.silicon_genome import bound_of as _bound
 
         sig_p = _sig_params(sig_segment)
+        # **速率器**：她活多久由她的基因组说（器 10 起）。老个体没有这些器 ⇒ 用回退值。
+        from scripts.silicon_genome import rate_params as _rate_params
+
+        _rp = _rate_params(sig_segment)
         sm = smod.SelfModel(bound=_bound(sig_segment), visible=_basis(sig_segment))
     else:
         sig_p = {k: float(consts[k]) for k in ("field_radius", "g_field", "g_local", "p_long")}
+        _rp = {}
         sm = smod.SelfModel(
             bound={
                 "D_center": 0.0,
@@ -462,6 +476,15 @@ def main() -> int:
             },  # law=rate 器→参数的映射范围（未测量）
             visible=("D", "E", "firing", "top_share"),
         )
+
+    def rp(name: str, fallback: float) -> float:
+        """速率参数：**有器就用她的，没有就用回退值**。"""
+        return float(_rp.get(name, fallback))
+
+    wear_met = rp("wear_met", WEAR_MET)
+    cal_epochs = round(rp("cal_epochs", float(CAL_EPOCHS)))
+    persist_k = round(rp("persist_k", float(PERSIST_K)))
+
     # 损伤的派生键：**只由出生基因组决定** ⇒ `replay` 不需要额外信息就能重算
     dkey = (
         __import__("hashlib")
@@ -548,8 +571,11 @@ def main() -> int:
         recovery = MET_R * budget
         # 损伤进表型：错配欠账越多，膜时间常数越散 ⇒ **电流再高也跟不上**
         hetero_eff = (
-            0.02 + 0.60 * aging + 0.030 * lesions + 0.004 * debt  # law=rate
-        )  # law=rate 最承重的一行（未测量）
+            rp("hetero_base", HETERO_BASE)
+            + rp("hetero_aging", HETERO_AGING) * aging
+            + rp("hetero_lesion", HETERO_LESION) * lesions
+            + rp("hetero_debt", HETERO_DEBT) * debt
+        )  # law=genome 组织健康：四个系数由器 11–14 给
         # **自我模型 → 她自己的动作**：负反馈增益由她自己的误差打开。
         # `g_local` 是基因组给的（`ORGAN_MAP` 下界恰好 0）⇒ g_local=0 的个体**没有这条通道**。
         g_local_eff = smod.autonomy_gain(sig_p["g_local"], prev_signal if args.selfmodel else 0.0)
@@ -614,12 +640,12 @@ def main() -> int:
         share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
         top_share = float(share.max(1).values.median())
         d_now = expand_dim(rates)
-        if len(cal) < CAL_EPOCHS:
+        if len(cal) < cal_epochs:
             # **发育**：界心不是独立抽出来的第三个器官，是她自己前几个纪元的驻留处。
             # 抽出来的 `D_center` ∈ [5,9]，而实测表型 D 在 1–3.4 ⇒ 她**生来就在界外**。
             # 那不是"她失衡了"，那是我们把参照点设错了。**校准参照点不是移门槛。**
             cal.append(d_now)
-            if len(cal) == CAL_EPOCHS:
+            if len(cal) == cal_epochs:
                 sm.bound["D_center"] = sorted(cal)[len(cal) // 2]
                 sm.d_hist = [float(d_now)]
                 sm.abs_dd_sum = 0.0
@@ -645,19 +671,19 @@ def main() -> int:
         last_e = metabolic_state(snaps, recovery=recovery)
 
         # ---- 损伤（三个源，全是她会真遇到的）----
-        new_lesions = KAPPA_LESION * dtheta
-        new_lesions += smod.metabolic_lesions(last_e, MET_F_EQ, KAPPA_METAB)
-        cap = CAP0_REPAIR * budget
+        new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta
+        new_lesions += smod.metabolic_lesions(last_e, MET_F_EQ, rp("kappa_metab", KAPPA_METAB))
+        cap = rp("cap0_repair", CAP0_REPAIR) * budget
         lesions = lesions + new_lesions - min(lesions + new_lesions, cap)
 
         # 小数累积：损伤率低于 1 位/纪元是常态，直接 `round` 会把机制抹掉
-        dmg_acc += KAPPA_BASE * dtheta if args.damage else 0.0
+        dmg_acc += rp("kappa_base", KAPPA_BASE) * dtheta if args.damage else 0.0
         n_subs = int(dmg_acc) if args.damage else 0
         dmg_acc -= n_subs
         n_base_lesions += n_subs
         genome, dmg = smod.genome_damage(genome, dkey, absep, n_subs, double_frac=DOUBLE_FRAC)
         n_double += dmg["double"]
-        rep_budget = int(REPAIR_PER_EPOCH * budget)
+        rep_budget = int(rp("repair_per_epoch", REPAIR_PER_EPOCH) * budget)
         genome, n_bad, n_fixed = smod.repair_partial(genome, rep_budget)
         n_repairs += n_fixed
         debt = smod.mismatches(genome)
@@ -735,7 +761,7 @@ def main() -> int:
             "intron": bases,
         }
         # **端粒磨损 = 量子时间 + 代谢做功**。后者是 102 那一类个体的死因。
-        h.append(obs, dtheta=dtheta + WEAR_MET * last_firing)
+        h.append(obs, dtheta=dtheta + wear_met * last_firing)
         dmg_log.append({"epoch": absep, "dmg": n_subs, "rep": rep_budget})
 
         # ---- 历史写回（定向、受控、有致死判定）----
@@ -782,9 +808,10 @@ def main() -> int:
             nonviable_streak,
             repair_failing_streak,
             out_of_bound_streak,
+            k=persist_k,
         ):
             h.telomere.decide_to_end(True)
-            if out_of_bound_streak >= 3 and repair_failing_streak >= 3:  # law=rate
+            if out_of_bound_streak >= persist_k and repair_failing_streak >= persist_k:
                 ended_why = (
                     f"持续越界 {out_of_bound_streak} 纪元且修复跟不上 "
                     f"{repair_failing_streak} 纪元（端粒还剩 {h.telomere.remaining:.2f}）"
@@ -833,7 +860,7 @@ def main() -> int:
     final_top = float(log[-1]["top_share"]) if log else 0.0
     final_D = float(log[-1]["D"]) if log else 0.0
     final_drift = float(log[-1]["drift"]) if log else 0.0
-    lost_self_end = bool(out_of_bound_streak >= 3 and repair_failing_streak >= 3)  # law=rate
+    lost_self_end = bool(out_of_bound_streak >= persist_k and repair_failing_streak >= persist_k)
     repair_failing_hit = bool(repair_failing_streak >= 1)
     b = sm.bound
 

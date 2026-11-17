@@ -21,9 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.audit_lawfulness import LAYER, offenders, summary
 
-#: 2026-11-17 首次审计的真实计数。**只许降，不许升。**
-#: 想加一个新的未测量常数 ⇒ 必须先把这条数改大，而那是一次显式的决定。
-RATE_BUDGET = 44
+#: 未测量常数的预算。**想加就得显式改大这里，而改大是一次有记录的决定。**
+#:
+#: - 2026-11-17 首次审计：43
+#: - 2026-11-18 接线 `f_target/i_pace/p_pace` 后：42（**第一次下降**）
+#: - 2026-11-18 新增 `RATE_MAP` 12 个速率区间：54
+#:
+#: **那 12 个不是白加的**：区间中点等于原有常数 ⇒ 物种平均不变，
+#: 但**宽度仍是我们定的**。这 12 个数把"她活多久"从我们的常数换成了她的基因，
+#: 代价是同时承认了 12 个新的未测量量。**下一笔账是给它们找测量出处。**
+RATE_BUDGET = 54
 
 
 def test_every_number_has_an_owner() -> None:

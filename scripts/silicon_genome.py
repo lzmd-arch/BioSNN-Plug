@@ -303,7 +303,7 @@ def _draw_code(g, codons: int) -> str:
 
 def birth(
     seed: int,
-    n_organs: int = 10,  # law=instrument 基因组构造参数
+    n_organs: int = 22,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
     telomere_repeats: int = 60,  # law=instrument 基因组构造参数
     code_codons: int = 8,  # law=instrument 基因组构造参数
     hetero_loci: int = 2,
@@ -545,4 +545,51 @@ def carrier_trace(segment: str, basis: tuple[str, ...]) -> list[dict]:
     for org in split_segment(segment)["rail_a"]:
         if org.get("carrier"):
             out.append(decode_reading(org["carrier"], basis))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# 速率表：**她活多久，由她的基因组说**
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-18：「设计寿命应当是千年甚至亿年，但那个跨度要等她真正存活之后再谈。」
+# 而"真正存活"的第一条是：**不死于我们的常数**。
+#
+# 定律性审计查出 43 个 `law=rate`，其中这几组直接决定她的寿命：
+# 组织健康、端粒磨损、损伤速率、修复配额、终局持久阈值、发育长度。
+# 这一组器把它们搬进基因组——**新个体的寿命由她自己带，不由我们设。**
+#
+# **取值范围对称地套在现行值上**（例如 `wear_met` 现为 6.0，区间 [3,9]）——
+# 物种平均不变，个体差异出现。这不是"调参"，是**把我们的常数换成她的基因**。
+#
+# **向后兼容**：这些是器 10 以后。只有 10 个器的老个体读不到 ⇒ `rate_params` 返回空
+# ⇒ 调用方用模块常数 ⇒ **老个体逐位不变**。
+RATE_MAP = (
+    ("wear_met", 3.0, 9.0),  # law=rate 器→区间（中点=现行常数）
+    ("hetero_base", 0.010, 0.030),  # law=rate 器→区间（中点=现行常数）
+    ("hetero_aging", 0.35, 0.85),  # law=rate 器→区间（中点=现行常数）
+    ("hetero_lesion", 0.015, 0.045),  # law=rate 器→区间（中点=现行常数）
+    ("hetero_debt", 0.002, 0.006),  # law=rate 器→区间（中点=现行常数）
+    ("kappa_lesion", 1.0, 3.0),  # law=rate 器→区间（中点=现行常数）
+    ("kappa_metab", 1.0, 5.0),  # law=rate 器→区间（中点=现行常数）
+    ("kappa_base", 0.3, 1.7),  # law=rate 器→区间（中点=现行常数）
+    ("cap0_repair", 0.8, 2.2),  # law=rate 器→区间（中点=现行常数）
+    ("repair_per_epoch", 4.0, 20.0),  # law=rate 器→区间（中点=现行常数）
+    ("persist_k", 2.0, 4.0),  # law=rate 器→区间（中点=现行常数）
+    ("cal_epochs", 2.0, 6.0),  # law=rate 器→区间（中点=现行常数）
+)
+#: 器 8 = 读法，器 9 = 基 ⇒ 速率器从 **10** 开始
+RATE_BASE = len(ORGAN_MAP) + len(BOUND_MAP) + 2
+
+
+def rate_params(segment: str) -> dict[str, float]:
+    """**速率器 → 运行参数**。没有这些器的个体返回空字典（调用方用回退值）。"""
+    vals = express(segment)
+    out: dict[str, float] = {}
+    for i, (name, lo, hi) in enumerate(RATE_MAP):
+        j = RATE_BASE + i
+        if j >= len(vals):
+            break
+        v = max(0.0, min(1.0, vals[j]))
+        out[name] = lo + (hi - lo) * v
     return out
