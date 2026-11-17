@@ -198,7 +198,9 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     written = []
     short = rec["individual"][:16]
-    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / f"{short}.json"):
+    # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
+    gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
+    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / f"{short}.json"):
         try:
             t.parent.mkdir(parents=True, exist_ok=True)
             t.write_text(text, encoding="utf-8", newline="\n")
