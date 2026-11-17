@@ -173,6 +173,7 @@ K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 EPS_TARGET = 1e-9  # law=instrument 数值守卫
+SAMPLE_CAP = 1024  # law=instrument 维数估计的抽样上限
 
 
 def metabolic_state(
@@ -282,8 +283,8 @@ def expand_dim_time(snaps: torch.Tensor) -> float:
     """
     z = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
     # 抽样上限：时刻太多时随机抽，保证成本可控
-    if z.shape[0] > 1024:
-        idx = torch.randperm(z.shape[0])[:1024]
+    if z.shape[0] > SAMPLE_CAP:
+        idx = torch.randperm(z.shape[0])[:SAMPLE_CAP]
         z = z[idx]
     return expand_dim(z)
 
