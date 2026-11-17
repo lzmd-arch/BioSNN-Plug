@@ -81,7 +81,12 @@ def cell(sd: int, n_pool: int, g_inh: float, g_field: float, per_fam: int, dev: 
         P.append(pool_rates(rates, net[3], n_pool).cpu())
     pr = torch.cat(P)
     share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)
-    eps = 0.5
+    # **eps 必须按数据自校准**：`support_structure._normalize` 用的是整个矩阵的
+    # Frobenius 范数，所以点间距随样本数 B 缩放（B=32 时单纯形顶点间距 0.25）。
+    # 绝对 eps 会随 B 变化含义 —— 2026-11-17 实测踩过：4 个顶点被判成 1 簇。
+    pn = pr / pr.norm().clamp(min=1e-24)
+    med = float(torch.cdist(pn, pn).median())
+    eps = 1.0 * med
     st = structure(pr, eps) if n_pool > 1 else {"b0": 1, "n_cluster": 1}
     return {
         "K": n_pool,
@@ -91,6 +96,8 @@ def cell(sd: int, n_pool: int, g_inh: float, g_field: float, per_fam: int, dev: 
         "D_centered": expand_dim(pr - pr.mean(0, keepdim=True)),
         "max_share": float(share.max(1).values.median()),
         "b0": st["b0"],
+        "eps": eps,
+        "med_dist": med,
         "n_cluster": st["n_cluster"],
     }
 

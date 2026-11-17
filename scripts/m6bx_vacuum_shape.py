@@ -49,7 +49,7 @@ OUT = _pathlib.Path("sweep_results/m6bx_vacuum_shape")
 K = 4
 T_HIST, T_SPONT = 1024, 2048
 FAMS = list(range(8))
-EPS = (0.1, 0.3, 0.5, 0.9)
+EPS_MULT = (0.5, 1.0, 1.5, 3.0)  # × 中位两两距离（自校准，见 m6bq）
 
 
 def expand_dim(z: torch.Tensor) -> float:
@@ -91,10 +91,15 @@ def cell(sd: int, g_inh: float, g_field: float, per_fam: int, dev: str) -> dict:
     r = torch.cat(R)
     am = pr.argmax(1)
 
-    # X-1 拓扑（池率系综）
-    topo_low = {f"eps{e}": structure(pr, e) for e in EPS}
-    # X-1 拓扑（全维率）
-    topo_full = {f"eps{e}": structure(r, e * 4.0) for e in EPS}
+    # X-1 拓扑（池率系综）—— eps 按中位两两距离自校准。
+    # `support_structure._normalize` 用整个矩阵的 Frobenius 范数 ⇒ 点间距随 B 缩放，
+    # 绝对 eps 会随样本数改变含义（2026-11-17：4 个单纯形顶点被判成 1 簇）。
+    pn = pr / pr.norm().clamp(min=1e-24)
+    med = float(torch.cdist(pn, pn).median())
+    topo_low = {f"m{m}": structure(pr, m * med) for m in EPS_MULT}
+    rn = r / r.norm().clamp(min=1e-24)
+    med_full = float(torch.cdist(rn, rn).median())
+    topo_full = {f"m{m}": structure(r, m * med_full) for m in EPS_MULT}
 
     # X-2 家族→池一致性
     consist = {}
@@ -126,8 +131,9 @@ def cell(sd: int, g_inh: float, g_field: float, per_fam: int, dev: str) -> dict:
         "max_share_median": float(max_share.median()),
         "frac_corner": float((max_share > 0.8).float().mean()),
         "firing": float(r.mean()),
-        "b0_pool": topo_low["eps0.5"]["b0"],
-        "n_cluster_pool": topo_low["eps0.5"]["n_cluster"],
+        "b0_pool": topo_low["m1.0"]["b0"],
+        "n_cluster_pool": topo_low["m1.0"]["n_cluster"],
+        "med_dist": med,
         "topo_pool": topo_low,
         "topo_full": topo_full,
         "pool_entropy": float(
