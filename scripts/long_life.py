@@ -81,7 +81,11 @@ def run(tag: str, extra: list[str], epochs: int) -> dict:
 def generation(tag: str, n: int, parents: list[_pathlib.Path] | None, epochs: int) -> list[dict]:
     jobs = []
     for i in range(n):
-        extra = ["--parent", str(parents[i])] if parents and i < len(parents) else []
+        extra = (
+            ["--parent", str(parents[i]), "--inherit", str(parents[i])]
+            if parents and i < len(parents)
+            else []
+        )
         jobs.append((f"{tag}/{i:02d}", extra))
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
         return list(ex.map(lambda j: run(j[0], j[1], epochs), jobs))

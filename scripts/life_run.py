@@ -337,6 +337,12 @@ def main() -> int:
         help="致死判定的参照：birth = 出生值（旧行为）；current = 改写前的值（长跑必须，否则写回会形成棘轮）",
     )
     ap.add_argument(
+        "--inherit",
+        type=_pathlib.Path,
+        default=None,
+        help="亲代的 result.json：后代的基因组由它加突变而来（不给则全新抽）",
+    )
+    ap.add_argument(
         "--organs",
         type=int,
         default=22,  # law=instrument 默认器数
@@ -386,15 +392,25 @@ def main() -> int:
 
     # **SiG**：参数由基因产物给，不由定宽字段给
     sig_segment = ""
+    inherit_info: dict = {}
     if args.sig:
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
 
-        sig_segment = _sig_birth(
-            net_seed,
-            n_organs=args.organs,  # law=instrument 基因组构造参数
-            telomere_repeats=60,  # law=rate
-        )  # law=instrument 基因组构造参数
+        if args.inherit is not None:
+            # **后代从亲代来**：拿亲代的段，改几个碱基。不是重新抽。
+            from scripts.silicon_genome import inherit_segment as _inherit
+
+            pj = json.loads(args.inherit.read_text(encoding="utf-8"))
+            parent_seg = pj.get("sig") or ""
+            if parent_seg:
+                sig_segment, inherit_info = _inherit(parent_seg, net_seed, n_mut=10)
+        if not sig_segment:
+            sig_segment = _sig_birth(
+                net_seed,
+                n_organs=args.organs,  # law=instrument 基因组构造参数
+                telomere_repeats=60,  # law=rate
+            )  # law=instrument 基因组构造参数
         vals.update(_sig_params(sig_segment))
 
     genesis = Genome.build(vals, layout)
@@ -421,6 +437,8 @@ def main() -> int:
             # **代际标记必须写对**：用 SiG 就归 SiG 那格，不许记成 g5
             "spec_version": "SiG" if args.sig else vault.SPEC_VERSION,
             "birth_source": birth_source,
+            "inherited_from": str(args.inherit) if args.inherit else None,
+            "inheritance": inherit_info,
             "overrides": dict(overrides),
             "genome_v2": int(args.genome_v2),
             "genome": backup(genesis),

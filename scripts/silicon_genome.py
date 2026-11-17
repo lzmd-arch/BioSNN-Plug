@@ -593,3 +593,55 @@ def rate_params(segment: str) -> dict[str, float]:
         v = max(0.0, min(1.0, vals[j]))
         out[name] = lo + (hi - lo) * v
     return out
+
+
+# --------------------------------------------------------------------------- #
+# 遗传：**后代从亲代来，不是重新抽的**
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-18：「无论哪一种进化都没写进基因的机制」。
+#
+# 核对结果：`--parent` 只写了一个**链头指针**，后代的基因组由 `_sig_birth(net_seed)`
+# **重新抽**——**一点遗传都没有**。有变异、有死亡，但没有遗传、没有选择
+# ⇒ 那不是演化，那是**每次重开一局**。
+#
+# 这一节补上第一半：**后代 = 亲代的基因组 + 少量突变**。
+# 第二半（差异繁殖）在跑手那一层：**活到最后的才有后代**。
+def inherit_segment(parent: str, seed: int, n_mut: int = 3) -> tuple[str, dict]:
+    """亲代的段 → 后代的段。**只改码体，不改结构**，且不许引入内部终止子。
+
+    返回 `(后代的段, 账)`。`账` 里写清改了几个、改在哪个器、是同义/错义/无义。
+    """
+    import random as _random
+
+    info = split_segment(parent)
+    a = [dict(o) for o in info["rail_a"]]
+    b = [dict(o) for o in info["rail_b"]]
+    g = _random.Random(seed)
+    applied, skipped, kinds = 0, 0, []
+    for _ in range(max(0, int(n_mut))):
+        rail = a if g.random() < 0.5 else b
+        if not rail:
+            break
+        i = g.randrange(len(rail))
+        code = list(rail[i].get("code") or "")
+        if not code:
+            continue
+        j = g.randrange(len(code))
+        old = code[j]
+        code[j] = g.choice([c for c in ALPHABET if c != old])
+        new_code = "".join(code)
+        if "*" in translate(new_code):
+            skipped += 1  # **不许引入内部终止子**：那会让整个器不表达
+            continue
+        kinds.append(classify_edit(rail[i]["code"], new_code))
+        rail[i]["code"] = new_code
+        applied += 1
+    out = build_segment(
+        [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in a],
+        [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in b],
+        info["telomere_units"],
+        info["head"]["species"],
+        layout=info["head"]["layout"],
+    )
+    return out, {"applied": applied, "skipped": skipped, "kinds": kinds}
