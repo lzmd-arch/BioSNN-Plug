@@ -328,9 +328,12 @@ def birth(
     # `promoter_strength` 对所有个体恒为 0.25，设计里说的"取启动子更强的那个"
     # 从来没有强弱的差别。**器 22 的启动子由基因组抽**，它决定效价通道。
     prom = [PROMOTER_CORE + _draw(g, 0) for _ in range(n_organs)]
-    if n_organs > RATE_BASE + len(RATE_MAP):
-        j = RATE_BASE + len(RATE_MAP)
-        prom[j] = GC_BOX if int.from_bytes(g.randbytes(1), "big") & 1 else PROMOTER_CORE
+    # **器 22（效价）和器 23（温标）的启动子由基因组抽**：
+    # 它们的表达值都集中在低端（0.03–0.16），离散映射因此恒为 0（实测 0/40）。
+    # 启动子的 GC 含量（0.25 / 1.0）给出 4 倍跨度，那才测得出东西。
+    for j in (RATE_BASE + len(RATE_MAP),):
+        if j < n_organs:
+            prom[j] = GC_BOX if int.from_bytes(g.randbytes(1), "big") & 1 else PROMOTER_CORE
     rail_a, rail_b = [], []
     for i in range(n_organs):
         code_a = _draw_code(g, code_codons)
@@ -777,10 +780,21 @@ def extended_basis(segment: str) -> tuple[str, ...]:
 
 
 def temperature(segment: str) -> float:
-    """**温标**：器 23 的表达值映射到 `T_RANGE`。没有器 23 ⇒ 回退到区间中点。"""
+    """**温标**：器 23 的表达值按**观测范围分成 4 档** ⇒ `T` 的跨度 4 倍。
+
+    两次踩过的坑：
+    - 直接用表达值 ⇒ 它集中在 0.03–0.16，跨度只有 1.2×，**检验没有分辨力**；
+    - 改用启动子 ⇒ `promoter_strength` 是**二值**的（有 TATA 0.25，没有 0），
+      而启动子只有 6 位，放不下 TATA 与 GC 盒两者 ⇒ 渐变映射两端都落在 0。
+
+    ⇒ 唯一可行的做法：**把表达值在它的实测范围内等分**。`D* = T/K_DIM` 因此跨 2–8。
+    """
     vals = express(segment)
     j = RATE_BASE + len(RATE_MAP) + 1  # 器 22 = 效价，器 23 = 温标
     lo, hi = T_RANGE
     if j >= len(vals):
         return 0.5 * (lo + hi)
-    return lo + (hi - lo) * max(0.0, min(1.0, vals[j]))
+    # 实测范围 0.02–0.18（疏水残基占比），等分 4 档
+    frac = max(0.0, min(1.0, (vals[j] - 0.02) / 0.16))
+    level = round(frac * 3.0)
+    return lo + (hi - lo) * level / 3.0

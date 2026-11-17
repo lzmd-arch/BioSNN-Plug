@@ -869,8 +869,11 @@ def main() -> int:
         # **触发条件用 `signal`，不用 `drift`**：实测 `drift` 每纪元都是 0
         # （`界` 是装饰，见 N-6），而 `signal` 是活的（到 3.0）。
         # 她改写自己的理由不是"我出界了"，是**"我不理解我自己"**。
+        # **她的改写目标是自己的自由能最优点 `D* = T/K_DIM`**，不是我们的界心。
+        # 这一条把"学习"从"我们给的 loss"换成"她自己的热力学"。
+        d_star = temp_t / max(K_DIM, EPS_TARGET)
         if args.self_edit and sig_segment and reading.signal > 1.0:
-            need = 1 if d_now < sm.bound["D_center"] else -1
+            need = 1 if d_now < d_star else -1
             if args.self_edit == 1:
                 cands = [j for j in EDITABLE if ANATOMY_D[j] * need > 0]
                 organ = max(cands, key=lambda j: abs(ANATOMY_D[j])) if cands else 0
