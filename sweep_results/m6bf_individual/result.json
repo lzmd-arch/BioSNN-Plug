@@ -3,68 +3,68 @@
   {
    "seed": 0,
    "A_same": 1.0,
-   "Q_newborn": 0.5,
-   "C_genome": 1.0,
+   "Q_newborn": 0.9418305708847933,
+   "C_genome": 0.9726765668290177,
    "D_eps": 1.0,
-   "birth_commit": "b01cb61b990bd4e7",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "8011838f75fd824d",
+   "ent_a": 0.029528476297855377,
+   "n_sym": 4
   },
   {
    "seed": 1,
    "A_same": 1.0,
-   "Q_newborn": 0.0,
-   "C_genome": 0.5,
+   "Q_newborn": 0.9713147317349553,
+   "C_genome": 0.9553176746830688,
    "D_eps": 1.0,
-   "birth_commit": "b0e1bebc83b955d4",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "9657f36fa8249389",
+   "ent_a": 0.023622779175639153,
+   "n_sym": 3
   },
   {
    "seed": 2,
    "A_same": 1.0,
-   "Q_newborn": 0.5,
-   "C_genome": 0.0,
+   "Q_newborn": 0.9800890934677621,
+   "C_genome": 0.9284583593434548,
    "D_eps": 1.0,
-   "birth_commit": "da7315f467f58e49",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "07cc468cf4b6a229",
+   "ent_a": 0.027559909969568253,
+   "n_sym": 4
   },
   {
    "seed": 3,
    "A_same": 1.0,
-   "Q_newborn": 1.0,
-   "C_genome": 0.0,
+   "Q_newborn": 0.9479602855830135,
+   "C_genome": 0.9055070668032532,
    "D_eps": 1.0,
-   "birth_commit": "6f66482fecc0f1b5",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "83ae8b38989fd950",
+   "ent_a": 0.05708838254213333,
+   "n_sym": 4
   },
   {
    "seed": 4,
    "A_same": 1.0,
-   "Q_newborn": 0.0,
-   "C_genome": 0.5,
+   "Q_newborn": 0.9718453749346342,
+   "C_genome": 0.9432941239436654,
    "D_eps": 1.0,
-   "birth_commit": "aa0f817ca4cad760",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "4bb19d7b15c3e74c",
+   "ent_a": 0.025591343641281128,
+   "n_sym": 4
   },
   {
    "seed": 5,
    "A_same": 1.0,
-   "Q_newborn": 0.5,
-   "C_genome": 0.5,
+   "Q_newborn": 0.9702678916937929,
+   "C_genome": 0.9364711724022692,
    "D_eps": 1.0,
-   "birth_commit": "5f6117efca94109b",
-   "ent_a": 0.6931471824645996,
-   "n_sym": 2
+   "birth_commit": "588825f4f7618e0a",
+   "ent_a": 0.03543417155742645,
+   "n_sym": 3
   }
  ],
  "mean": {
   "A_same": 1.0,
-  "Q_newborn": 0.4166666666666667,
-  "C_genome": 0.4166666666666667,
+  "Q_newborn": 0.9638846580498251,
+  "C_genome": 0.9402874940007883,
   "D_eps": 1.0
  },
  "sources": [

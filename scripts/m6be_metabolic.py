@@ -66,7 +66,9 @@ def occupancy_entropy(blocks: list[torch.Tensor]) -> tuple[float, list[float]]:
     hs: list[float] = []
     for c in coarse:
         # 每个空间桶用自己的分位数（bucketize 只收 1-D 边界，只能逐桶做）
-        idx = torch.stack([torch.bucketize(c[:, b], qs[:, b]) for b in range(c.shape[1])], 1)
+        idx = torch.stack(
+            [torch.bucketize(c[:, b].contiguous(), qs[:, b]) for b in range(c.shape[1])], 1
+        )
         h_bins = []
         for b in range(idx.shape[1]):
             cnt = torch.bincount(idx[:, b].reshape(-1), minlength=N_LEVEL).float()
