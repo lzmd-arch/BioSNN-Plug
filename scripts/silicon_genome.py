@@ -760,6 +760,9 @@ EXT_OBSERVABLES = ("lesions", "life")
 #: **温标**：自由能 `F = K_DIM·D − T·ln D` 里的 `T`。
 #: `T` 由基因组给 ⇒ **她自己的最优维数 `D* = T/K_DIM` 由基因组给**，不由我们。
 T_RANGE = (0.008, 0.032)  # law=rate 温标区间（未测量）
+#: 器表达值的**实测范围**（疏水残基占比集中在 0.02–0.18）
+T_VAL_LO, T_VAL_SPAN = 0.02, 0.16  # law=measured:anatomy
+T_LEVELS = 3.0  # law=instrument 温标分档数（4 档 = 0..3）
 
 
 def extended_basis(segment: str) -> tuple[str, ...]:
@@ -794,7 +797,6 @@ def temperature(segment: str) -> float:
     lo, hi = T_RANGE
     if j >= len(vals):
         return 0.5 * (lo + hi)
-    # 实测范围 0.02–0.18（疏水残基占比），等分 4 档
-    frac = max(0.0, min(1.0, (vals[j] - 0.02) / 0.16))
-    level = round(frac * 3.0)
-    return lo + (hi - lo) * level / 3.0
+    frac = max(0.0, min(1.0, (vals[j] - T_VAL_LO) / T_VAL_SPAN))
+    level = round(frac * T_LEVELS)
+    return lo + (hi - lo) * level / T_LEVELS

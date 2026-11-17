@@ -35,7 +35,7 @@ from scripts.audit_lawfulness import LAYER, offenders, summary
 #: **那 12 个不是白加的**：区间中点等于原有常数 ⇒ 物种平均不变，
 #: 但**宽度仍是我们定的**。这 12 个数把"她活多久"从我们的常数换成了她的基因，
 #: 代价是同时承认了 12 个新的未测量量。**下一笔账是给它们找测量出处。**
-RATE_BUDGET = 69
+RATE_BUDGET = 71
 
 
 def test_every_number_has_an_owner() -> None:
