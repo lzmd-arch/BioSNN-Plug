@@ -249,6 +249,27 @@ def pick_genomes() -> list[tuple[int, dict, float]]:
     ids = {p[0] for p in picked}
     rest = [p for p in pool if p[0] not in ids]
     picked += rng.sample(rest, N_RAND)
+    # **抽出来的每一位都要建档**（用户 2026-11-18：「记得新个体的归档」）。
+    # 她们是新个体，哪怕这次只被表达过、还没活过。
+    # `--epochs 0` 走的是生产的同一条构造路径 ⇒ 出生档案 + 可重启的空档案。
+    import subprocess
+
+    for sd, _p, _t in picked:
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "life_run.py"),
+                "--epochs",
+                "0",
+                "--net-seed",
+                str(sd),
+                "--tag",
+                "integration-v2-genome-arm",
+            ],
+            check=False,
+            capture_output=True,
+        )
+    print(f"  已为 {len(picked)} 位新个体建档", flush=True)
     return picked
 
 

@@ -101,6 +101,14 @@ def build(adir: _pathlib.Path) -> dict:
             }
         )
     # 有档案但不在账本里的（烟雾测试、审计跑）
+    # **只建档、没活过的个体**：她们有出生档案（也许还有空档案），但不在账本里
+    # （零纪元不写贡献记录 —— 她还没做过任何事）。不能把她们藏起来。
+    led_bc = {r.get("birth_commitment") for r in rows}
+    newborn = [
+        {"birth": f"birth/{name}", "birth_commitment": bc}
+        for bc, name in sorted(birth.items())
+        if bc not in led_bc
+    ]
     known = {x["short"] for x in out} | {x["genesis_short"] for x in out}
     extra = sorted({f["individual"][:16] for f in arc_files if f["individual"][:16] not in known})
     out.sort(key=lambda x: x["short"])
@@ -117,6 +125,7 @@ def build(adir: _pathlib.Path) -> dict:
         "n_no_arc": sum(1 for x in out if not x["arc"]),
         "n_no_birth": sum(1 for x in out if not x["birth"]),
         "arc_without_ledger": extra,
+        "newborn_only": newborn,
         "individuals": out,
     }
 
@@ -145,6 +154,7 @@ def main() -> int:
         f"三类齐全: {idx['n_full']} 位 | 无档案: {idx['n_no_arc']} 位 | 无出生档案: {idx['n_no_birth']} 位"
     )
     print(f"有档案不在账本（烟雾/审计跑）: {len(idx['arc_without_ledger'])} 位")
+    print(f"只建档、未活过（零纪元的新个体）: {len(idx['newborn_only'])} 位")
     if a.assert_complete and idx["n_no_arc"]:
         missing = [x["short"] for x in idx["individuals"] if not x["arc"]]
         print(f"\n**档案不全**：{idx['n_no_arc']} 位有账无档 —— {missing[:10]}")

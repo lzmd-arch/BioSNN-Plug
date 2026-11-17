@@ -453,8 +453,10 @@ def main() -> int:
     ap.add_argument(
         "--organs",
         type=int,
-        default=22,  # law=instrument 默认器数
-        help="器数：10 = 只有结构器（速率常数用回退值）；22 = 加上 12 个速率器",
+        default=24,  # law=instrument 默认器数
+        help="器数：10 = 只有结构器；22 = 加 12 个速率器；"
+        "**24 = 再加效价通道（器 22）与温标（器 23）**。"
+        "22 及以下**读不到自己、也没有温标**——那不是完整个体。",
     )
     ap.add_argument(
         "--stdp",
@@ -666,6 +668,10 @@ def main() -> int:
     nonviable_streak = 0
     repair_failing_streak = 0
     lesions = 0.0
+    # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
+    # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
+    free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
+    prev_H = None
     debt = 0  # 错配欠账（可修的那部分）
     prev_debt = 0
     out_of_bound_streak = 0
@@ -1475,6 +1481,13 @@ def main() -> int:
             json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )
         # ---- 贡献记录：**她留下的不能只有一段基因组**（用户 2026-11-17）----
+        # 但**没活过的个体没有贡献**：`--epochs 0` 只建档（出生档案 + 可重启的空档案），
+        # 不进账本。否则她会去刷"活得最短"这类纪录，把真活过的个体挤下去。
+        if lived == 0:
+            print("  零纪元：只建档，不写贡献记录（她还没有做过任何事）")
+            # law=instrument 切片（链头只报前 12 位）
+            print(f"  档案馆: {arc_path} (链头 {h.head[:12]}..., 可 --restore 重启)")
+            return 0
         from scripts import contribution as _contrib
 
         entry = {
