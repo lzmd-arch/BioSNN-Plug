@@ -134,6 +134,8 @@ def run_spont(
     stoch_hold: int = 0,
     amp_gate: float = 0.0,
     return_state: bool = False,
+    stdp_norm_every: int = 1,
+    stdp_spont: bool = False,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -258,7 +260,11 @@ def run_spont(
                 z.unsqueeze(2) * nz[:, pre]
             ).mean(0)
             upd = (wrec + stdp * e).clamp(min=0.0)
-            wrec.copy_(upd * (1.2 / upd.sum(1, keepdim=True).clamp(min=1e-9)))
+            # **归一化是稳态突触缩放**：生物里是小时到天级，这里原来是**每毫秒**。
+            # `stdp_norm_every=1` 与旧行为逐位相同。
+            if stdp_norm_every > 0 and t % stdp_norm_every == 0:
+                upd = upd * (1.2 / upd.sum(1, keepdim=True).clamp(min=1e-9))
+            wrec.copy_(upd)
         if eta_hist >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if t % 4 == 3:
@@ -326,6 +332,19 @@ def run_spont(
         nv = leak * v + cur + rec - z * 0.5
         fresh = ((nv - 0.5) / 0.5 > 0).float()
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
+        if stdp_spont and stdp > 0.0:
+            # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
+            # ⇒ **后果对权重没有直接通道**。默认关 ⇒ 旧行为逐位不变。
+            from scripts.m7_history import a_minus as _am
+            from scripts.m7_history import a_plus as _ap
+
+            es = _ap * (nz.unsqueeze(2) * z[:, pre]).mean(0) - _am * (
+                z.unsqueeze(2) * nz[:, pre]
+            ).mean(0)
+            upd = (wrec + stdp * es).clamp(min=0.0)
+            if stdp_norm_every > 0 and step % stdp_norm_every == 0:
+                upd = upd * (1.2 / upd.sum(1, keepdim=True).clamp(min=1e-9))
+            wrec.copy_(upd)
         ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
         v, z = nv, nz
         if eta_gain >= 0.0:

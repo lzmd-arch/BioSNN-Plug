@@ -310,7 +310,7 @@ def _draw_code(g, codons: int) -> str:
 
 def birth(
     seed: int,
-    n_organs: int = 22,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
+    n_organs: int = 23,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
     telomere_repeats: int = 60,  # law=instrument 基因组构造参数
     code_codons: int = 8,  # law=instrument 基因组构造参数
     hetero_loci: int = 2,
@@ -324,7 +324,13 @@ def birth(
     import random
 
     g = random.Random(seed)
+    # **启动子必须真的可以不同**：原来全部写死 `TATAAA`（GC=0）⇒
+    # `promoter_strength` 对所有个体恒为 0.25，设计里说的"取启动子更强的那个"
+    # 从来没有强弱的差别。**器 22 的启动子由基因组抽**，它决定效价通道。
     prom = [PROMOTER_CORE + _draw(g, 0) for _ in range(n_organs)]
+    if n_organs > RATE_BASE + len(RATE_MAP):
+        j = RATE_BASE + len(RATE_MAP)
+        prom[j] = GC_BOX if int.from_bytes(g.randbytes(1), "big") & 1 else PROMOTER_CORE
     rail_a, rail_b = [], []
     for i in range(n_organs):
         code_a = _draw_code(g, code_codons)
@@ -735,3 +741,33 @@ def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, b
             return out, True
         rail[idx]["code"] = new_code  # 还原由下一轮覆盖
     return segment, False
+
+
+# --------------------------------------------------------------------------- #
+# 效价：**她读不读得到自己的身体在坏**
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-18：「让一个后果由她自己的动作产生，并且她读得到。」
+# 而 `dtheta` 一直在磨她的端粒——**那是她的状态造成的自身后果**。
+# 它开环，只因为她读不到。
+#
+# **不动旧个体**：`basis_of`（器 9）仍然只覆盖前四个量；
+# 这两项由**器 22** 决定——22 器的个体读不到（这就是天然 A/B）。
+EXT_OBSERVABLES = ("lesions", "life")
+
+
+def extended_basis(segment: str) -> tuple[str, ...]:
+    """**效价通道**：器 22 的两位决定她读不读得到 `lesions` / `life`。
+
+    没有器 22 的个体（≤22 个器）⇒ 返回空 ⇒ **她看不见自己在坏**。
+    那不是 bug，是**她基因组给她的盲目**。
+    """
+    info = split_segment(segment)
+    j = RATE_BASE + len(RATE_MAP)  # 器 22
+    if j >= len(info["rail_a"]):
+        return ()
+    # **不能用疏水残基占比**：实测它落在 0.03–0.16，`int(v*4)` 恒为 0 ⇒ 0/40 个体读得到。
+    # 改用**启动子强度**（GC 含量，0.25–1.0，分布宽得多）。
+    p = promoter_strength(info["rail_a"][j]["promoter"])
+    mask = round(min(3.0, (p - 0.25) / 0.75 * 3.99))  # law=rate 通道选择的分档（未测量）
+    return tuple(o for k, o in enumerate(EXT_OBSERVABLES) if mask >> k & 1)

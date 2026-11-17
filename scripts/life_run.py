@@ -579,7 +579,15 @@ def main() -> int:
         from scripts.silicon_genome import rate_params as _rate_params
 
         _rp = _rate_params(sig_segment)
-        sm = smod.SelfModel(bound=_bound(sig_segment), visible=_basis(sig_segment))
+        from scripts.silicon_genome import extended_basis as _ext
+
+        # **效价通道**：器 22 决定她读不读得到自己的损伤与剩余预算。
+        # 读不到的个体**看不见自己在坏**——那是她基因组给的盲目，不是 bug。
+        sm = smod.SelfModel(
+            bound=_bound(sig_segment),
+            visible=_basis(sig_segment),
+            vital=_ext(sig_segment),
+        )
     else:
         sig_p = {k: float(consts[k]) for k in ("field_radius", "g_field", "g_local", "p_long")}
         _rp = {}
@@ -823,7 +831,13 @@ def main() -> int:
                 print(f"  发育完成：界心 D_center = {sm.bound['D_center']:.3f}（由她自己定）")
             reading = smod.Reading(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         else:
-            reading = sm.observe(d_now, top_share)
+            reading = sm.observe(
+                d_now,
+                top_share,
+                lesions,
+                h.telomere.remaining / max(h.telomere.t0, 1e-9),  # law=instrument 数值守卫
+                rp("cap0_repair", CAP0_REPAIR),
+            )
         prev_signal = reading.signal
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
 
@@ -997,7 +1011,8 @@ def main() -> int:
             "gloc": round(g_local_eff, 4),  # law=rate
             "sep": round(sep, 5) if sep == sep else -1.0,
             "fam": fam,
-            "famskill": round(fam_skill.get(fam, 0.0), 4),
+            "vital": ",".join(sm.vital),
+            "famskill": round(fam_skill.get(fam, 0.0), 4),  # law=instrument 打印精度
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
@@ -1212,6 +1227,7 @@ def main() -> int:
         "visible": list(sm.visible),
         "prune": args.prune,
         "dim_mode": args.dim_mode,
+        "vital": list(sm.vital),
         "metab_v2": int(args.metab_v2),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),

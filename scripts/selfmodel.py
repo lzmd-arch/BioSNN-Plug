@@ -75,6 +75,8 @@ class SelfModel:
 
     bound: dict[str, float]
     visible: tuple[str, ...]
+    #: **效价通道**：她能不能读到自己的损伤与剩余预算（器 22 决定）
+    vital: tuple[str, ...] = ()
     d_hist: list[float] = field(default_factory=list)
     e_hist: list[float] = field(default_factory=list)
     abs_dd_sum: float = 0.0
@@ -84,7 +86,14 @@ class SelfModel:
         """`基` 决定她能不能看见这一项。看不见 ⇒ 不能拿它做自评。"""
         return name in self.visible
 
-    def drift(self, d_val: float, top_share: float) -> float:
+    def drift(
+        self,
+        d_val: float,
+        top_share: float,
+        lesions: float = 0.0,
+        life: float = 1.0,
+        lesion_scale: float = 1.0,
+    ) -> float:
         """**只在可见的量上算越界**。
 
         一个 `基` 里没有 `D` 的个体，`D` 跑出允许区她也不知道——
@@ -97,9 +106,24 @@ class SelfModel:
         d_t = 0.0
         if self.sees("top_share"):
             d_t = max(0.0, top_share - b["top_max"])
-        return d_d + d_t
+        # **效价项**：只在她读得到时计入。容差和标度**都来自基因组已有的量**：
+        # 预算容差 = `D_half / 10`；损伤标度 = 她的修复能力。
+        d_v = 0.0
+        if "life" in self.vital:
+            tol_life = b["D_half"] / 10.0  # law=genome 容差来自界的半宽
+            d_v += max(0.0, (1.0 - life) - tol_life)
+        if "lesions" in self.vital:
+            d_v += max(0.0, lesions / max(lesion_scale, 1e-9) - 1.0)
+        return d_d + d_t + d_v
 
-    def observe(self, d_now: float, top_share: float) -> Reading:
+    def observe(
+        self,
+        d_now: float,
+        top_share: float,
+        lesions: float = 0.0,
+        life: float = 1.0,
+        lesion_scale: float = 1.0,
+    ) -> Reading:
         """吃进**这一刻**的读数，返回她对自己的判断（预测是给**下一步**的）。"""
         h = self.d_hist
         if len(h) >= 2:
@@ -114,7 +138,7 @@ class SelfModel:
             self.abs_dd_sum += step
             self.n_dd += 1
 
-        dr = self.drift(d_now, top_share)
+        dr = self.drift(d_now, top_share, lesions, life, lesion_scale)
         dr_n = dr / max(self.bound["D_half"], 1e-9)  # law=instrument 数值守卫
         scale = self.abs_dd_sum / max(self.n_dd, 1)
         pe_n = err / max(scale, 0.02)  # 0.02 是地板：绝对值小于它没意义  # law=rate
