@@ -1,0 +1,14 @@
+{
+ "cells": {
+  "sigma=0": {
+   "vortices": 0.0,
+   "signed_sum": 0.0,
+   "total": 0.0,
+   "signed_ok": 1.0,
+   "parity_ok": 1.0,
+   "condensate": 0.7565057476361593,
+   "fragmentation": 2.0,
+   "n_modes": 2.0
+  }
+ }
+}

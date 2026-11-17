@@ -116,6 +116,8 @@ def dominant_mode(psi: torch.Tensor, side: int = SIDE) -> torch.Tensor:
     """主凝聚模的空间波函数 `(S, S)`。`psi` 为 `(B, N)`。"""
     p = psi / psi.norm(dim=1, keepdim=True).clamp(min=1e-24)
     R = p.conj().T @ p / p.shape[0]
-    _ev, evec = torch.linalg.eigh(R)
-    v = evec[:, -1]
+    # **用 SVD 不用 eigh**：2026-11-17 第三次遇到 eigh 不收敛（重复本征值太多）。
+    # 对厄米半正定矩阵，右奇异向量就是本征向量，且 SVD 数值稳得多。
+    _U, _S, Vh = torch.linalg.svd(R)
+    v = Vh[0].conj()
     return v.reshape(side, side)

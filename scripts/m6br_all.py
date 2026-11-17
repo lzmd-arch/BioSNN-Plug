@@ -41,6 +41,7 @@ _sys.path.insert(0, _pathlib.Path(__file__).resolve().parents[1].as_posix())
 
 import torch
 
+from scripts.condensate import occupation
 from scripts.hist_families import make_family_hist
 from scripts.m6_pools import build_pools, run_spont
 from scripts.support_structure import structure
@@ -104,6 +105,7 @@ def run_cfg(sd: int, cfg: dict, per_fam: int, dev: str) -> dict:
     iu = torch.triu_indices(pw.shape[0], pw.shape[0], offset=1)
     med = float(pw[iu[0], iu[1]].median())
     st = structure(z, max(med * 0.5, 1e-6))
+    occ = occupation(z)
     return {
         "D": expand_dim(z),
         "scales": scales,
@@ -111,6 +113,7 @@ def run_cfg(sd: int, cfg: dict, per_fam: int, dev: str) -> dict:
         "cluster": st["n_cluster"],
         "b1": st["b1"],
         "condensate": st["top_share"],
+        "fragmentation": occ["fragmentation"],
     }
 
 
@@ -137,7 +140,8 @@ def main() -> int:
         flag = " **<-- D≥3**" if v["D"] >= 3 else ""
         print(
             f"  hetero_tau={ht:<4g} p={p:<5g} g_field={gf:<4g} | D {v['D']:6.3f}"
-            f"  簇 {v['cluster']:3d}  β1 {v['b1']:4d}  凝聚 {v['condensate']:.3f}"
+            f"  簇 {v['cluster']:5.1f}  β1 {v['b1']:6.1f}  凝聚 {v['condensate']:.3f}"
+            f"  碎片化 {v['fragmentation']:.1f}"
             f"  发放 {v['firing']:.4f} | 尺度 {v['scales']['bs1']:.2f}/"
             f"{v['scales']['bs2']:.2f}/{v['scales']['bs4']:.2f}/{v['scales']['bs8']:.2f}{flag}",
             flush=True,
