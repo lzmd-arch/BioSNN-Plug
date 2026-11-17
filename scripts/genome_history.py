@@ -58,19 +58,19 @@ from scripts.selfmodel import genome_damage, repair_partial  # noqa: E402
 
 #: 每个纪元的字段：`(名字, 碱基数, 是否有符号)`
 FIELDS = (
-    ("epoch", 16, False),
-    ("D", 12, False),
-    ("S", 12, False),
-    ("Q", 12, True),
-    ("C", 12, False),
-    ("T", 12, False),
-    ("telomere", 12, False),  # **磨损计数器**：单调，累积经历
-    ("prev", 16, False),
+    ("epoch", 16, False),  # law=instrument 字段宽度
+    ("D", 12, False),  # law=instrument 字段宽度
+    ("S", 12, False),  # law=instrument 字段宽度
+    ("Q", 12, True),  # law=instrument 字段宽度
+    ("C", 12, False),  # law=instrument 字段宽度
+    ("T", 12, False),  # law=instrument 字段宽度
+    ("telomere", 12, False),  # **磨损计数器**：单调，累积经历  # law=instrument 字段宽度
+    ("prev", 16, False),  # law=instrument 字段宽度
 )
 #: 定点标度（与双螺旋一致）
-SCALE = 1000
+SCALE = 1000  # law=instrument 编码定点
 #: 有符号量的偏移（12 碱基 = 24 bit，半量程）
-SIGNED_BIAS = 1 << 23
+SIGNED_BIAS = 1 << 23  # law=instrument 编码定点
 
 
 def _enc(x: float, width: int, signed: bool) -> str:
@@ -89,7 +89,7 @@ def _dec(seq: str, signed: bool) -> float:
 
 def record_bases(epoch: int, vals: dict[str, float], prev: str) -> str:
     """一个纪元 → 碱基串。`prev` 是上一记录的哈希前缀（16 碱基）。"""
-    parts = [_enc(epoch, 16, False)]
+    parts = [_enc(epoch, 16, False)]  # law=instrument 格式/长度
     for name, width, signed in FIELDS[1:-1]:
         parts.append(_enc(vals.get(name, 0.0), width, signed))
     parts.append(prev)
@@ -98,8 +98,10 @@ def record_bases(epoch: int, vals: dict[str, float], prev: str) -> str:
 
 def record_digest(bases: str) -> str:
     """记录哈希的前 16 碱基（= 32 bit），供下一条记录引用。"""
-    h = hashlib.sha256(bases.encode()).digest()[:4]
-    return "".join(ALPHABET[(b >> (6 - 2 * k)) & 3] for b in h for k in range(4))
+    h = hashlib.sha256(bases.encode()).digest()[:4]  # law=instrument 切片
+    return "".join(
+        ALPHABET[(b >> (6 - 2 * k)) & 3] for b in h for k in range(4)
+    )  # law=instrument 格式/长度
 
 
 def decode_record(bases: str) -> dict[str, float | str]:
@@ -117,8 +119,8 @@ def fubini_study(a, b) -> float:
     """相邻两态之间的 **Fubini–Study 角** `θ = arccos|⟨ψ_a|ψ_b⟩|`（先归一化）。"""
     import torch
 
-    x = a / a.norm().clamp(min=1e-24)
-    y = b / b.norm().clamp(min=1e-24)
+    x = a / a.norm().clamp(min=1e-24)  # law=instrument 数值守卫
+    y = b / b.norm().clamp(min=1e-24)  # law=instrument 数值守卫
     return float(torch.acos((x.conj() @ y).abs().clamp(max=1.0)))
 
 
@@ -207,7 +209,7 @@ class HistoryAxis:
         self.records: list[str] = []
         self.quantities: list[dict[str, float]] = []
         self.telomere = Telomere(telomere_t0)
-        self.parent_head = parent_head or ("A" * 16)
+        self.parent_head = parent_head or ("A" * 16)  # law=instrument 格式/长度
         self.events: list[dict] = []
 
     @property
@@ -225,14 +227,14 @@ class HistoryAxis:
         self.quantities.append(v)
         return bases
 
-    def should_append(self, vals: dict[str, float], tol: float = 0.02) -> bool:
+    def should_append(self, vals: dict[str, float], tol: float = 0.02) -> bool:  # law=rate
         """**事件触发**：任一分量相对上一纪元变化超过 `tol` 才开新纪元。"""
         if not self.quantities:
             return True
         prev = self.quantities[-1]
         for k, v in vals.items():
             p = prev.get(k, 0.0)
-            if abs(v - p) > tol * max(abs(p), 1e-9):
+            if abs(v - p) > tol * max(abs(p), 1e-9):  # law=instrument 数值守卫
                 return True
         return False
 
@@ -253,7 +255,7 @@ class HistoryAxis:
         return hashlib.sha256(head.encode()).digest()
 
     @staticmethod
-    def edit_of(genome: Genome, ref: dict, head: str, *, tol: float = 0.10):
+    def edit_of(genome: Genome, ref: dict, head: str, *, tol: float = 0.10):  # law=rate
         """从**链头**推导这一次写回。纯函数：给定 `(基因组, 链头)` 结果唯一。
 
         约束（写死）：
@@ -265,9 +267,9 @@ class HistoryAxis:
         3. **意图致死就放弃**，基因组原样返回。
         """
         h = HistoryAxis._edit_head(head)
-        rng = random.Random(int.from_bytes(h[:8], "big"))
-        kind = REGULATORY if h[8] % 3 else CODING
-        which = "a" if h[9] % 2 else "b"
+        rng = random.Random(int.from_bytes(h[:8], "big"))  # law=instrument 切片
+        kind = REGULATORY if h[8] % 3 else CODING  # law=instrument 派生/取模
+        which = "a" if h[9] % 2 else "b"  # law=instrument 派生/取模
         chrom = genome.homolog_a if which == "a" else genome.homolog_b
 
         # **经验驱动的改写是微调，不是随机损伤。**
@@ -294,7 +296,14 @@ class HistoryAxis:
         )
         return heir, {"applied": True, "why": verdict.why, "kind": kind, "which": which}
 
-    def writeback(self, genome: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):
+    def writeback(
+        self,
+        genome: Genome,
+        ref: dict,
+        *,
+        every: int = 4,  # law=instrument 写回调度，不参与动力学
+        tol: float = 0.10,  # law=rate
+    ):  # law=rate
         """**历史改写基因组**：只增不减、只朝一个方向。
 
         每 `every` 个纪元写一次。写哪里、写成什么，完全由**链头**决定 ⇒
@@ -308,7 +317,7 @@ class HistoryAxis:
             return genome, {"applied": False, "why": "未到写回纪元"}
         return HistoryAxis.edit_of(genome, ref, self.head, tol=tol)
 
-    def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):
+    def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):  # law=rate
         """从**出生基因组**重放整条链，返回她*此刻*应有的基因组。
 
         这是"链决定基因组"的**可执行定义**：
@@ -320,7 +329,11 @@ class HistoryAxis:
         # **损伤也必须重放**（2026-11-17 补）。不然链只覆盖"受控改写"，
         # 而基因组的另一半变化来自"世界对她做了什么"——那部分同样必须是可重算的。
         # 损伤键**只由出生基因组决定** ⇒ 重放不需要任何额外信息。
-        dkey = hashlib.sha256(genesis.homolog_a.plus.encode()).hexdigest()[:16]
+        dkey = hashlib.sha256(
+            genesis.homolog_a.plus.encode()
+        ).hexdigest()[
+            :16  # law=rate
+        ]  # law=instrument 切片
         for n in range(1, len(self.records) + 1):
             q = self.quantities[n - 1] if n - 1 < len(self.quantities) else {}
             # **顺序必须与运行环逐字相同**：损伤 → 修复 → 增长 → 写回
@@ -342,7 +355,13 @@ class HistoryAxis:
         return g
 
     def verify_genome(
-        self, genesis: Genome, genome: Genome, ref: dict, *, every: int = 4, tol: float = 0.10
+        self,
+        genesis: Genome,
+        genome: Genome,
+        ref: dict,
+        *,
+        every: int = 4,  # law=rate
+        tol: float = 0.10,  # law=rate
     ) -> tuple[bool, str]:
         """**链与基因组是否一致**：重放到此刻，和手里的基因组逐位比对。"""
         want = self.replay(genesis, ref, every=every, tol=tol)
@@ -445,17 +464,17 @@ def main() -> int:
     from scripts.m6bj_distinguish import coherence, purity
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    net = build_pools(0, dev, 4, 0.0, p_long=0.5)
+    net = build_pools(0, dev, 4, 0.0, p_long=0.5)  # law=instrument 演示块
     h = HistoryAxis()
-    for sigma in (0.0, 0.02, 0.1, 0.3):
+    for sigma in (0.0, 0.02, 0.1, 0.3):  # law=instrument 演示块
         zs = []
         for fam in range(2):
-            toks = make_family_hist(fam, 21 + fam * 43, 1024, 8, dev)
+            toks = make_family_hist(fam, 21 + fam * 43, 1024, 8, dev)  # law=instrument 演示块
             _, _, zseq = run_complex(0, dev, toks, sigma_omega=sigma, net=net, return_seq=True)
             zs.append(zseq)
         seq = torch.cat(zs).to(torch.complex128)
         psi = seq.mean(2)
-        psi = psi / psi.norm().clamp(min=1e-24)
+        psi = psi / psi.norm().clamp(min=1e-24)  # law=instrument 数值守卫
         vals = {
             "D": expand_dim(psi),
             "S": entangle_entropy(psi),
@@ -476,7 +495,10 @@ def main() -> int:
     print(f"  追加链自检 {h.verify()}")
     print(f"  链长 {sum(len(r) for r in h.records)} bp（{len(h.records)} 个纪元）")
     print(f"  **个体身份 (端粒起点, 当前)** = {h.telomere.identity()}")
-    sig = topological_signature(h.quantities, [0.1, 0.5, 1.0, 2.0, 5.0, 10.0])
+    sig = topological_signature(
+        h.quantities,
+        [0.1, 0.5, 1.0, 2.0, 5.0, 10.0],  # law=instrument 演示块
+    )  # law=instrument 演示块
     print("  拓扑签名（1 维持续同调）：")
     for row in sig:
         print(f"    eps={row['eps']:<5g} β0={row['b0']}  β1={row['b1']}")
@@ -484,7 +506,9 @@ def main() -> int:
     print("  **事件触发**检验：量子量不变时不应开新纪元")
     last = h.quantities[-1]
     print(f"    同一组量再问一次 should_append = {h.should_append(dict(last))}")
-    print(f"    D 改动 5% 再问一次 = {h.should_append({**last, 'D': last['D'] * 1.05})}")
+    print(
+        f"    D 改动 5% 再问一次 = {h.should_append({**last, 'D': last['D'] * 1.05})}"  # law=instrument 演示块
+    )  # law=instrument 演示块
     return 0
 
 

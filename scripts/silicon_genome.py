@@ -28,20 +28,20 @@
 from __future__ import annotations
 
 ALPHABET = "ACGT"  #: **记号**，非化学
-CODON = 3
+CODON = 3  # law=instrument 编码格式
 
 
 def _n(seq: str) -> int:
     v = 0
     for ch in seq:
-        v = v * 4 + ALPHABET.index(ch)
+        v = v * 4 + ALPHABET.index(ch)  # law=instrument 编码格式
     return v
 
 
 def _bases(n: int, width: int) -> str:
     out = []
     for _ in range(width):
-        out.append(ALPHABET[n & 3])
+        out.append(ALPHABET[n & 3])  # law=instrument 编码格式
         n >>= 2
     return "".join(reversed(out))
 
@@ -53,7 +53,7 @@ def _bases(n: int, width: int) -> str:
 _ORDER = "TCAG"
 _AA = "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG"
 CODON_TABLE = {
-    a + b + c: _AA[i * 16 + j * 4 + k]
+    a + b + c: _AA[i * 16 + j * 4 + k]  # law=instrument 格式/长度
     for i, a in enumerate(_ORDER)
     for j, b in enumerate(_ORDER)
     for k, c in enumerate(_ORDER)
@@ -114,7 +114,7 @@ def promoter_strength(seq: str) -> float:
         return 0.0
     n_gc = seq.count(GC_BOX)
     # TATA 本身给一个基底强度；GC box 往上加
-    return min(1.0, 0.25 + n_gc / 4.0)
+    return min(1.0, 0.25 + n_gc / 4.0)  # law=rate 启动子强度映射（未测量）
 
 
 # --------------------------------------------------------------------------- #
@@ -132,9 +132,9 @@ def telomere(units: int) -> str:
 def telomere_units(seq: str) -> int:
     """数端粒重复。不是 TTAGGG 的尾巴一律不算。"""
     n, i = 0, 0
-    while seq[i : i + 6] == TELOMERE_UNIT:
+    while seq[i : i + 6] == TELOMERE_UNIT:  # law=instrument 编码格式
         n += 1
-        i += 6
+        i += 6  # law=instrument 编码格式
     return n
 
 
@@ -174,42 +174,45 @@ def _dec(seq: str) -> int:
 def _checksum(seq: str) -> str:
     import hashlib as _h
 
-    return _bases(int.from_bytes(_h.sha256(seq.encode()).digest()[:4], "big"), 8)
+    return _bases(
+        int.from_bytes(_h.sha256(seq.encode()).digest()[:4], "big"),  # law=instrument 派生
+        8,  # law=instrument 编码格式
+    )  # law=instrument 切片
 
 
 def build_organ(promoter: str, code: str, carrier: str = "") -> str:
     """造一个器：启 + 码体 + 载。"""
-    if len(promoter) != 6:
+    if len(promoter) != 6:  # law=instrument 格式/长度
         raise ValueError("启动子必须是 6 个碱基")
     if len(code) % CODON:
         raise ValueError("码体长度必须是密码子的整数倍")
     body = promoter + code + carrier
-    return _enc(len(body), 8) + _enc(len(carrier), 8) + body
+    return _enc(len(body), 8) + _enc(len(carrier), 8) + body  # law=instrument 格式/长度
 
 
 def read_organs(seq: str, start: int) -> tuple[list[dict], int]:
     """从 `start` 起读器串，返回 `(器列表, 结束位置)`。"""
     out, i = [], start
     while True:  # 解析到读不出合法器为止
-        if i + 16 > len(seq):
+        if i + 16 > len(seq):  # law=instrument 格式/长度
             break
-        body_len = _dec(seq[i : i + 8])
-        c_len = _dec(seq[i + 8 : i + 16])
-        if body_len <= 0 or i + 16 + body_len > len(seq):
+        body_len = _dec(seq[i : i + 8])  # law=instrument 格式/长度
+        c_len = _dec(seq[i + 8 : i + 16])  # law=instrument 格式/长度
+        if body_len <= 0 or i + 16 + body_len > len(seq):  # law=instrument 格式/长度
             break
-        body = seq[i + 16 : i + 16 + body_len]
-        code_len = body_len - 6 - c_len
+        body = seq[i + 16 : i + 16 + body_len]  # law=instrument 段头格式
+        code_len = body_len - 6 - c_len  # law=instrument 编码格式
         if code_len < 0 or code_len % CODON:
             break
         out.append(
             {
-                "promoter": body[:6],
-                "code": body[6 : 6 + code_len],
-                "carrier": body[6 + code_len :],
+                "promoter": body[:6],  # law=instrument 切片
+                "code": body[6 : 6 + code_len],  # law=instrument 编码格式
+                "carrier": body[6 + code_len :],  # law=instrument 编码格式
                 "start": i,
             }
         )
-        i += 16 + body_len
+        i += 16 + body_len  # law=instrument 段头格式
     return out, i
 
 
@@ -233,10 +236,10 @@ def build_segment(
 
 def split_segment(seq: str) -> dict:
     """拆开：头、程、两条轨、尾。"""
-    head = {"magic": seq[0:8], "species": seq[8:24], "layout": seq[24:32]}
-    rest = seq[32:]
+    head = {"magic": seq[0:8], "species": seq[8:24], "layout": seq[24:32]}  # law=instrument 切片
+    rest = seq[32:]  # law=instrument 段头格式
     k = telomere_units(rest)
-    rail_start = 32 + 6 * k
+    rail_start = 32 + 6 * k  # law=instrument 段头格式
     ra, end_a = read_organs(seq, rail_start)
     end_a2 = end_a + len(RAIL_SEP) if seq[end_a : end_a + len(RAIL_SEP)] == RAIL_SEP else end_a
     rb, end_b = read_organs(seq, end_a2)
@@ -246,8 +249,8 @@ def split_segment(seq: str) -> dict:
         "rail_a": ra,
         "rail_b": rb,
         "end_of_rails": end_b,
-        "tail": seq[-8:],
-        "checksum_ok": seq[-8:] == _checksum(seq[:-8]),
+        "tail": seq[-8:],  # law=instrument 切片
+        "checksum_ok": seq[-8:] == _checksum(seq[:-8]),  # law=instrument 切片
     }
 
 
@@ -258,13 +261,15 @@ def append_to_carrier(seq: str, rail: str, idx: int, bases: str) -> str:
     if not 0 <= idx < len(organs):
         raise IndexError("器下标越界")
     org = organs[idx]
-    at = org["start"] + 16 + 6 + len(org["code"])
+    at = org["start"] + 16 + 6 + len(org["code"])  # law=instrument 格式/长度
     # **LEN 与 CLEN 也必须跟着长大** —— 否则读回时长度对不上，多出来的碱基会错位
     st = org["start"]
-    body_len = _dec(seq[st : st + 8]) + len(bases)
-    c_len = _dec(seq[st + 8 : st + 16]) + len(bases)
-    out = seq[:st] + _enc(body_len, 8) + _enc(c_len, 8) + seq[st + 16 : at]
-    out += bases + seq[at:-8]
+    body_len = _dec(seq[st : st + 8]) + len(bases)  # law=instrument 格式/长度
+    c_len = _dec(seq[st + 8 : st + 16]) + len(bases)  # law=instrument 格式/长度
+    out = (
+        seq[:st] + _enc(body_len, 8) + _enc(c_len, 8) + seq[st + 16 : at]
+    )  # law=instrument 格式/长度
+    out += bases + seq[at:-8]  # law=instrument 编码格式
     return out + _checksum(out)
 
 
@@ -273,7 +278,11 @@ def append_to_carrier(seq: str, rail: str, idx: int, bases: str) -> str:
 # --------------------------------------------------------------------------- #
 def _draw(g, n: int) -> str:
     return "".join(
-        ALPHABET[int(b)] for b in (int.from_bytes(g.randbytes(1), "big") & 3 for _ in range(n))
+        ALPHABET[int(b)]
+        for b in (
+            int.from_bytes(g.randbytes(1), "big") & 3  # law=instrument 四元抽取
+            for _ in range(n)  # law=instrument 编码格式
+        )  # law=instrument 派生/取模
     )
 
 
@@ -283,18 +292,20 @@ def _draw_code(g, codons: int) -> str:
     真实基因不含内部终止子；随机序列几乎必然撞上（3/64），
     直接 `_draw` 会让绝大多数器不表达。**这里重抽到干净为止。**
     """
-    for _ in range(200):
+    for _ in range(200):  # law=instrument 格式/长度
         seq = _draw(g, codons * CODON)
-        if not any(seq[i : i + 3] in _STOPS for i in range(0, len(seq) - 2, 3)):
+        if not any(
+            seq[i : i + 3] in _STOPS for i in range(0, len(seq) - 2, 3)
+        ):  # law=instrument 格式/长度
             return seq
     return "GTT" * codons
 
 
 def birth(
     seed: int,
-    n_organs: int = 10,
-    telomere_repeats: int = 60,
-    code_codons: int = 8,
+    n_organs: int = 10,  # law=instrument 基因组构造参数
+    telomere_repeats: int = 60,  # law=instrument 基因组构造参数
+    code_codons: int = 8,  # law=instrument 基因组构造参数
     hetero_loci: int = 2,
 ) -> str:
     """**造一个初生个体**：一个种子 → 两条轨。
@@ -320,7 +331,10 @@ def birth(
 def _digest_species(seed: int) -> str:
     import hashlib as _h
 
-    return _bases(int.from_bytes(_h.sha256(str(seed).encode()).digest()[:4], "big"), 16)
+    return _bases(
+        int.from_bytes(_h.sha256(str(seed).encode()).digest()[:4], "big"),  # law=instrument 派生
+        16,  # law=instrument 编码格式
+    )  # law=instrument 切片
 
 
 def express(segment: str) -> list[float]:
@@ -354,7 +368,7 @@ def kernel_seed(segment: str) -> int:
     """
     import hashlib as _h
 
-    return int.from_bytes(_h.sha256(segment.encode()).digest()[:8], "big")
+    return int.from_bytes(_h.sha256(segment.encode()).digest()[:8], "big")  # law=instrument 切片
 
 
 # --------------------------------------------------------------------------- #
@@ -362,11 +376,11 @@ def kernel_seed(segment: str) -> int:
 # --------------------------------------------------------------------------- #
 #: 前几个器固定映射到引擎参数。**参数由基因产物给，不由定宽字段给。**
 ORGAN_MAP = (
-    ("field_radius", 8.0, 22.0),
-    ("g_field", 0.05, 1.0),
-    ("g_local", 0.0, 8.0),
+    ("field_radius", 8.0, 22.0),  # law=rate 器→参数的映射范围（未测量）
+    ("g_field", 0.05, 1.0),  # law=rate 器→参数的映射范围（未测量）
+    ("g_local", 0.0, 8.0),  # law=rate
     ("p_long", 0.0, 0.5),
-    ("telomere_t0", 30.0, 90.0),
+    ("telomere_t0", 30.0, 90.0),  # law=rate
 )
 
 
@@ -390,9 +404,9 @@ def engine_params(segment: str) -> dict[str, float]:
 # 用户 2026-11-17：「状态空间的基本物理导致」——这是那条损伤源在基因组里的落点。
 # `D ≈ 1` 时坏了就是坏了；`D ≈ 6.7` 时她可以漂到另一个构型而序列完全没变。
 BOUND_MAP = (
-    ("D_center", 5.0, 9.0),
-    ("D_half", 1.0, 3.5),
-    ("top_max", 0.40, 1.00),
+    ("D_center", 5.0, 9.0),  # law=rate 器→参数的映射范围（未测量）
+    ("D_half", 1.0, 3.5),  # law=rate 器→参数的映射范围（未测量）
+    ("top_max", 0.40, 1.00),  # law=rate 器→参数的映射范围（未测量）
 )
 
 
@@ -461,7 +475,7 @@ def organ_param_under(org: dict, mode: str) -> float:
     if not aa:
         return 0.0
     if mode == "length":
-        return min(1.0, len(aa) / 20.0)
+        return min(1.0, len(aa) / 20.0)  # law=instrument 格式/长度
     group = _GROUPS[mode]
     return sum(1 for c in aa if c in group) / len(aa)
 
@@ -479,6 +493,6 @@ def basis_of(segment: str) -> tuple[str, ...]:
     vals = express(segment)
     j = len(ORGAN_MAP) + len(BOUND_MAP) + 1
     v = vals[j] if j < len(vals) else 0.0
-    mask = int(v * 16) % 16
+    mask = int(v * 16) % 16  # law=instrument 格式/长度
     picked = tuple(o for k, o in enumerate(OBSERVABLES) if mask >> k & 1)
     return picked or (OBSERVABLES[0],)  # 空集合 → 兜底，不致死

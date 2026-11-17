@@ -46,7 +46,7 @@ _BASES = "ACGT"
 #: 2026-11-17 试跑踩过：重放用了默认 0.25 而运行环用了 0.05，
 #: 于是从第一次损伤起逐位分叉，`L-1/L-2` 直接变红。
 #: **规则：凡是决定基因组怎么变的参数，都必须被链带着，或者只存在一个来源。**
-DEFAULT_DOUBLE_FRAC = 0.05
+DEFAULT_DOUBLE_FRAC = 0.05  # law=rate 结构性标定（未测量）
 _COMP = {"A": "T", "T": "A", "C": "G", "G": "C"}
 
 
@@ -115,17 +115,17 @@ class SelfModel:
             self.n_dd += 1
 
         dr = self.drift(d_now, top_share)
-        dr_n = dr / max(self.bound["D_half"], 1e-9)
+        dr_n = dr / max(self.bound["D_half"], 1e-9)  # law=instrument 数值守卫
         scale = self.abs_dd_sum / max(self.n_dd, 1)
-        pe_n = err / max(scale, 0.02)  # 0.02 是地板：绝对值小于它没意义
+        pe_n = err / max(scale, 0.02)  # 0.02 是地板：绝对值小于它没意义  # law=rate
         # **技能分**：1 = 全对；0 = 与"什么都不变"一样；<0 = 比不动还差
         # 分母要设地板：`D` 停住时 `step → 0`，比值会炸成 −1198。
         # 这正是「技能分对卡死的个体是免费的」的另一面——**卡死时它没有定义**。
-        skill = 1.0 - (err / max(step, 0.02)) if len(h) >= 1 else 0.0
+        skill = 1.0 - (err / max(step, 0.02)) if len(h) >= 1 else 0.0  # law=instrument 格式/长度
 
         self.d_hist.append(float(d_now))
-        if len(self.d_hist) > 64:
-            self.d_hist = self.d_hist[-64:]
+        if len(self.d_hist) > 64:  # law=instrument 格式/长度
+            self.d_hist = self.d_hist[-64:]  # law=instrument 切片
         return Reading(
             pred_d=pred,
             pred_err=err,
@@ -153,7 +153,7 @@ def autonomy_gain(g_local: float, signal: float) -> float:
 def _u(key: str, epoch: int, i: int, slot: int) -> int:
     """确定性派生：同一个 `(链头, 纪元, 序号)` 永远给同一个数。"""
     h = hashlib.sha256(f"{key}|{epoch}|{i}|{slot}".encode()).digest()
-    return int.from_bytes(h[:8], "big")
+    return int.from_bytes(h[:8], "big")  # law=instrument 切片
 
 
 def genome_damage(
@@ -189,26 +189,30 @@ def genome_damage(
     for i in range(max(0, int(n_subs))):
         chrom = _u(key, epoch, i, 0) % 2  # 0 = 同源体 a，1 = 同源体 b
         pos = _u(key, epoch, i, 1) % n
-        for _ in range(8):  # 落在保守区就重抽；8 次抽不到就跳过这次损伤
+        for _ in range(8):  # 落在保守区就重抽；8 次抽不到就跳过这次损伤  # law=instrument 格式/长度
             if pos not in protected:
                 break
-            pos = (pos + 7919) % n
+            pos = (pos + 7919) % n  # law=rate
         if pos in protected:
             continue
-        is_double = (_u(key, epoch, i, 2) % 1000) < int(double_frac * 1000)
+        is_double = (_u(key, epoch, i, 2) % 1000) < int(
+            double_frac * 1000  # law=rate
+        )  # law=instrument 派生/取模
         if chrom == 0:
             plus, minus = ra, rb
         else:
             plus, minus = qa, qb
         cur = plus[pos]
-        alt = _BASES[(_BASES.index(cur) + 1 + _u(key, epoch, i, 3) % 3) % 4]
+        alt = _BASES[
+            (_BASES.index(cur) + 1 + _u(key, epoch, i, 3) % 3) % 4  # law=rate
+        ]  # law=instrument 派生/取模
         if is_double:
             # 两条链一起换 ⇒ 自洽 ⇒ 错配修复看不见它
             plus[pos] = alt
             minus[n - 1 - pos] = _COMP[alt]
             n_double += 1
         else:
-            if _u(key, epoch, i, 4) % 2:
+            if _u(key, epoch, i, 4) % 2:  # law=instrument 派生/取模
                 plus[pos] = alt
             else:
                 minus[n - 1 - pos] = _COMP[alt]
@@ -315,7 +319,7 @@ def her_decision(
     nonviable_streak: int,
     repair_failing_streak: int = 0,
     out_of_bound_streak: int = 0,
-    k: int = 3,
+    k: int = 3,  # law=rate 最承重的一行（未测量）
 ) -> bool:
     """**她的终局判定**：只读**她自己**的读数。
 

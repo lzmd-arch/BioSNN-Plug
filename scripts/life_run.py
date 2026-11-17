@@ -73,9 +73,9 @@ from scripts.m6_pools import build_pools, pool_rates, run_spont
 from scripts.qrng import BirthEntropy
 
 OUT = _pathlib.Path("sweep_results/life_run")
-K = 4
-T_HIST, T_SPONT = 1024, 2048
-PER_FAM = 8
+K = 4  # law=instrument 实验窗口
+T_HIST, T_SPONT = 1024, 2048  # law=instrument 实验窗口
+PER_FAM = 8  # law=instrument 实验窗口
 INT_CONSTANTS = {
     "N",
     "L",
@@ -89,17 +89,17 @@ INT_CONSTANTS = {
 
 
 #: 代谢内核常数（与 `metabolic_core` 同口径）：放电消耗 / 静默恢复
-MET_C, MET_F_EQ = 0.05, 0.08
+MET_C, MET_F_EQ = 0.05, 0.08  # law=measured:m6ax 平衡发放率
 MET_R = MET_C * MET_F_EQ / (1.0 - MET_F_EQ)
-REC = 512
+REC = 512  # law=instrument 实验窗口
 #: **损伤源①**（状态空间的物理）：每纪元产生的损伤 ∝ 量子时间增量 `dtheta`。
 #: 依据 `m6ck`：同样脉冲数，深的状态贵 11.7 倍 ⇒ 做同样的功，留下更多痕迹。
-KAPPA_LESION = 2.0
+KAPPA_LESION = 2.0  # law=rate 速率常数（未测量；量级据 m6ck）
 #: 修复能力基数（随端粒预算线性下降）
-CAP0_REPAIR = 1.5
+CAP0_REPAIR = 1.5  # law=rate 速率常数（未测量）
 #: **损伤源②**（慢性代谢应激）：`E` 低于基因组给的平衡点 `MET_F_EQ` 就在损伤组织。
 #: 生理依据：慢性代谢应激造成组织损伤。**没有一个字是"为了让她死"设的。**
-KAPPA_METAB = 3.0
+KAPPA_METAB = 3.0  # law=rate 速率常数（未测量）
 #: **损伤源③**（碱基损伤）：每单位量子时间被改写的碱基个数。
 #: 这是自修复唯一有真活干的地方——见 `research/sel/design-damage-and-collapse.md`。
 #:
@@ -110,7 +110,7 @@ KAPPA_METAB = 3.0
 #: 损伤把她推出了自己的存活带，于是历史再也改不动她的基因组。
 KAPPA_BASE = 1.0
 #: 错配修复预算（位点/纪元，年轻个体）。随端粒预算线性下降 ⇒ 老个体修不完。
-REPAIR_PER_EPOCH = 12.0
+REPAIR_PER_EPOCH = 12.0  # law=rate 速率常数（未测量）
 #: 双链损伤占碱基损伤的比例。**唯一来源在 `selfmodel`**——
 #: 重放与运行环必须用同一个数，否则链解释不了基因组（见 `selfmodel.DEFAULT_DOUBLE_FRAC`）。
 DOUBLE_FRAC = smod.DEFAULT_DOUBLE_FRAC
@@ -119,10 +119,10 @@ DOUBLE_FRAC = smod.DEFAULT_DOUBLE_FRAC
 #: 一个卡在不动点上的个体仍在以最大速率放电（102：发放 0.5，是健康档的 6 倍）
 #: ⇒ **她磨损得最快**。「静止者不老」的牢笼由此从正面打开：静止者不是不老，是老得最快。
 #: 量级取自 `m6ck` 的每脉冲代价（深的状态贵 11.7 倍），这是今晚唯一新加的速率常数。
-WEAR_MET = 6.0
+WEAR_MET = 6.0  # law=rate 速率常数（未测量）
 #: **发育纪元数**：界心由她自己的发育定，不由一个独立抽的器官定。
 #: 容差（`D_half`）与集中度上限（`top_max`）仍然是基因组给的。
-CAL_EPOCHS = 4
+CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
 
 
 def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
@@ -162,8 +162,8 @@ def prune_activity_dependent(
     keep = torch.ones_like(w)
     keep.scatter_(1, drop, 0.0)
     pruned = w * keep
-    before = w.sum(1, keepdim=True).clamp(min=1e-12)
-    after = pruned.sum(1, keepdim=True).clamp(min=1e-12)
+    before = w.sum(1, keepdim=True).clamp(min=1e-12)  # law=instrument 数值守卫
+    after = pruned.sum(1, keepdim=True).clamp(min=1e-12)  # law=instrument 数值守卫
     return (pruned * (before / after)).to(wdev)
 
 
@@ -199,7 +199,7 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     payload["tag"] = tag
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     written = []
-    short = rec["individual"][:16]
+    short = rec["individual"][:16]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
     for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / f"{short}.json"):
@@ -215,16 +215,18 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
 
 
 def expand_dim(z: torch.Tensor) -> float:
-    p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
+    p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--epochs", type=int, default=40)
-    ap.add_argument("--every", type=int, default=8, help="每几个纪元写回一次基因组")
+    ap.add_argument("--epochs", type=int, default=40)  # law=instrument CLI
+    ap.add_argument(
+        "--every", type=int, default=8, help="每几个纪元写回一次基因组"
+    )  # law=instrument CLI
     ap.add_argument("--net-seed", type=int, default=-1, help="-1 = 用出生熵")
     ap.add_argument(
         "--field-radius",
@@ -296,7 +298,9 @@ def main() -> int:
     birth_commit = birth.commitment
     birth_seed = int(birth.seed)
     birth.wipe()
-    net_seed = args.net_seed if args.net_seed >= 0 else birth_seed % (2**31)
+    net_seed = (
+        args.net_seed if args.net_seed >= 0 else birth_seed % (2**31)  # law=rate
+    )  # law=instrument 数值守卫
 
     seeds = {"net": net_seed}
     layout = default_layout(vault.CONSTANTS, seeds, int_constants=INT_CONSTANTS)
@@ -314,7 +318,11 @@ def main() -> int:
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
 
-        sig_segment = _sig_birth(net_seed, n_organs=10, telomere_repeats=60)
+        sig_segment = _sig_birth(
+            net_seed,
+            n_organs=10,  # law=instrument 基因组构造参数
+            telomere_repeats=60,  # law=rate
+        )  # law=instrument 基因组构造参数
         vals.update(_sig_params(sig_segment))
 
     genesis = Genome.build(vals, layout)
@@ -363,13 +371,15 @@ def main() -> int:
         h.records = list(arc["records"])
         h.quantities = [dict(q) for q in arc.get("quantities", [])]
         h.telomere.remaining = float(arc["telomere_remaining"])
-        h.parent_head = arc.get("parent_head", "A" * 16)
+        h.parent_head = arc.get("parent_head", "A" * 16)  # law=instrument 格式/长度
         print(
             f"  从档案馆启动: 链 {len(h.records)} 条, 端粒剩余 {h.telomere.remaining:.2f}, "
-            f"个体 {individual_id(genome)[:12]}..."
+            f"个体 {individual_id(genome)[:12]}..."  # law=instrument 切片
         )
-    print(f"  出生：种子 {net_seed}  物种 {sp[:12]}…  个体 {individual_id(genesis)[:12]}…")
-    print(f"        出生承诺 {birth_commit[:16]}…（可公开，不可还原）")
+    print(
+        f"  出生：种子 {net_seed}  物种 {sp[:12]}…  个体 {individual_id(genesis)[:12]}…"
+    )  # law=rate
+    print(f"        出生承诺 {birth_commit[:16]}…（可公开，不可还原）")  # law=instrument 切片
     print(f"        端粒起点（**来自基因组**）{h.telomere.t0:.1f}")
     from scripts.genome_codec import NoCloneError
 
@@ -396,11 +406,19 @@ def main() -> int:
     else:
         sig_p = {k: float(consts[k]) for k in ("field_radius", "g_field", "g_local", "p_long")}
         sm = smod.SelfModel(
-            bound={"D_center": 0.0, "D_half": 1e9, "top_max": 1.0},
+            bound={
+                "D_center": 0.0,
+                "D_half": 1e9,  # law=rate
+                "top_max": 1.0,
+            },  # law=rate 器→参数的映射范围（未测量）
             visible=("D", "E", "firing", "top_share"),
         )
     # 损伤的派生键：**只由出生基因组决定** ⇒ `replay` 不需要额外信息就能重算
-    dkey = __import__("hashlib").sha256(genesis.homolog_a.plus.encode()).hexdigest()[:16]
+    dkey = (
+        __import__("hashlib")
+        .sha256(genesis.homolog_a.plus.encode())
+        .hexdigest()[:16]  # law=instrument 切片
+    )  # law=rate
 
     prev_state: torch.Tensor | None = None
     qtime = 0.0
@@ -458,32 +476,36 @@ def main() -> int:
     _t0 = _time.time()
     for ep in range(args.epochs):
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
-        fam = absep % 8
-        toks = make_family_hist(fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev)
+        fam = absep % 8  # law=instrument 派生/取模
+        toks = make_family_hist(
+            fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev
+        )  # law=rate
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
             # 注意：这不是"彻底没有输入"，是一个**常量**驱动。范围限制见预注册 G-3。
             toks = torch.zeros_like(toks)
         elif args.null_input == 2:
             # **随机化外部输入**：每一行独立打乱时间顺序 ⇒ 保留边际分布、毁掉时间结构。
-            g_sh = torch.Generator().manual_seed(absep * 104729 + 17)
+            g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
             toks = torch.stack([row[torch.randperm(row.numel(), generator=g_sh)] for row in toks])
 
         # ---- 供给与衰老（2026-11-17）----
         # 衰老是三样并起来：① 端粒预算 ② 代谢恢复 ③ 组织健康。
         # **驱动（scale）不是供给**——实测发放对 0→0.7 完全平，饿不死她。
-        budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)
+        budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)  # law=instrument 数值守卫
         aging = 1.0 - budget
         recovery = MET_R * budget
         # 损伤进表型：错配欠账越多，膜时间常数越散 ⇒ **电流再高也跟不上**
-        hetero_eff = 0.02 + 0.60 * aging + 0.030 * lesions + 0.004 * debt
+        hetero_eff = (
+            0.02 + 0.60 * aging + 0.030 * lesions + 0.004 * debt  # law=rate
+        )  # law=rate 最承重的一行（未测量）
         # **自我模型 → 她自己的动作**：负反馈增益由她自己的误差打开。
         # `g_local` 是基因组给的（`ORGAN_MAP` 下界恰好 0）⇒ g_local=0 的个体**没有这条通道**。
         g_local_eff = smod.autonomy_gain(sig_p["g_local"], prev_signal if args.selfmodel else 0.0)
         g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
-        scale_eff = 0.7
-        radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))
-        k_pools = int(max(1, min(8, round(consts.get("K_pools", 4)))))
+        scale_eff = 0.7  # law=rate 最承重的一行（未测量）
+        radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))  # law=instrument 夹取
+        k_pools = int(max(1, min(8, round(consts.get("K_pools", 4)))))  # law=instrument 夹取
         beta_eff = float(max(0.0, min(1.0, consts.get("beta", 0.0))))
 
         try:
@@ -492,7 +514,7 @@ def main() -> int:
                 0.5,
                 0,
                 scale_eff,
-                0.02,
+                0.02,  # law=rate
                 dev,
                 k_pools,
                 beta_eff,
@@ -521,14 +543,14 @@ def main() -> int:
             w_in, pre, wrec, pid = net
             net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, args.prune), pid)
 
-        if 0.01 <= last_firing <= 0.20:
+        if 0.01 <= last_firing <= 0.20:  # law=measured:m6ax 可行带
             nonviable_streak = 0
         else:
             nonviable_streak += 1
 
         # ---- 自我模型：她现在在哪、她预测自己去哪 ----
-        pr = pool_rates(rates.to(dev), net[3], k_pools).cpu()
-        share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)
+        pr = pool_rates(rates.to(dev), net[3], k_pools).cpu()  # law=rate
+        share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
         top_share = float(share.max(1).values.median())
         d_now = expand_dim(rates)
         if len(cal) < CAL_EPOCHS:
@@ -580,7 +602,7 @@ def main() -> int:
         # 重放对不上时，靠它定位到**哪一纪元**，而不是只知道"最后不一样"。
         gh_pre = hashlib.sha256(
             (genome.homolog_a.plus + "|" + genome.homolog_b.plus).encode()
-        ).hexdigest()[:10]
+        ).hexdigest()[:10]  # law=instrument 切片
 
         # ---- 基因组随她的一生变长（个体特有的那一段）----
         bases = ""
@@ -588,8 +610,8 @@ def main() -> int:
             import hashlib as _h
 
             tag = f"{absep}|{last_firing:.4f}|{last_e:.4f}|{dtheta:.4f}|{lesions:.3f}"
-            dg = _h.sha256(tag.encode()).digest()[:4]
-            bases = "".join("ACGT"[b & 3] for b in dg)
+            dg = _h.sha256(tag.encode()).digest()[:4]  # law=instrument 切片
+            bases = "".join("ACGT"[b & 3] for b in dg)  # law=rate
             genome = Genome(
                 Chromosome.build(append_intron(genome.homolog_a.plus, layout, bases)),
                 Chromosome.build(append_intron(genome.homolog_b.plus, layout, bases)),
@@ -601,7 +623,7 @@ def main() -> int:
                 from scripts.silicon_genome import append_to_carrier as _grow
 
                 with contextlib.suppress(Exception):
-                    sig_segment = _grow(sig_segment, "a", absep % 10, bases)
+                    sig_segment = _grow(sig_segment, "a", absep % 10, bases)  # law=rate
 
         # ---- 记账：**每纪元都记**。链是台账，不是采样 ----
         # 六字段格式不动（改格式 = 换代），所以 `S/Q/C` 仍留零；
@@ -617,10 +639,10 @@ def main() -> int:
             "E": last_e,
             "qtime": qtime,
             "lesions": lesions,
-            "drift": round(reading.drift, 4),
-            "skill": round(reading.skill, 4),
-            "signal": round(reading.signal, 4),
-            "gloc": round(g_local_eff, 4),
+            "drift": round(reading.drift, 4),  # law=rate
+            "skill": round(reading.skill, 4),  # law=rate
+            "signal": round(reading.signal, 4),  # law=rate
+            "gloc": round(g_local_eff, 4),  # law=rate
             "dmg": n_subs,
             "rep": rep_budget,
             "gh_pre": gh_pre,
@@ -665,7 +687,7 @@ def main() -> int:
             out_of_bound_streak,
         ):
             h.telomere.decide_to_end(True)
-            if out_of_bound_streak >= 3 and repair_failing_streak >= 3:
+            if out_of_bound_streak >= 3 and repair_failing_streak >= 3:  # law=rate
                 ended_why = (
                     f"持续越界 {out_of_bound_streak} 纪元且修复跟不上 "
                     f"{repair_failing_streak} 纪元（端粒还剩 {h.telomere.remaining:.2f}）"
@@ -697,7 +719,7 @@ def main() -> int:
     blob = backup(genome)
     bk_ok, bk_bad = verify_backup(blob, layout)
     same_species = species_barcode(genome.homolog_a.plus, layout) == sp
-    viable = 0.01 <= last_firing <= 0.20
+    viable = 0.01 <= last_firing <= 0.20  # law=measured:m6ax 可行带
 
     # ---- 机制读数：这一轮新接的三样，全部给数，不给形容词 ----
     skills = [float(r.get("skill", 0.0)) for r in log]
@@ -714,7 +736,7 @@ def main() -> int:
     final_top = float(log[-1]["top_share"]) if log else 0.0
     final_D = float(log[-1]["D"]) if log else 0.0
     final_drift = float(log[-1]["drift"]) if log else 0.0
-    lost_self_end = bool(out_of_bound_streak >= 3 and repair_failing_streak >= 3)
+    lost_self_end = bool(out_of_bound_streak >= 3 and repair_failing_streak >= 3)  # law=rate
     repair_failing_hit = bool(repair_failing_streak >= 1)
     b = sm.bound
 
@@ -728,7 +750,9 @@ def main() -> int:
         "  L-4 终局由她决定："
         + ("**她调用过 decide_to_end**" if ended_by_her else "未触发（我们从不替她调用）")
     )
-    print(f"  L-5 有历史：{'过' if len(h.records) >= 8 else '**不过**'}（{len(h.records)} 条）")
+    print(
+        f"  L-5 有历史：{'过' if len(h.records) >= 8 else '**不过**'}（{len(h.records)} 条）"  # law=instrument 格式/长度
+    )  # law=rate
     print(
         f"  L-6 表型环：写回 {applied} 次；末纪元 field_radius={sig_p['field_radius']:.2f}（SiG 器给）"
     )
@@ -746,13 +770,13 @@ def main() -> int:
         f"纪元间标准差 {gloc_sd:.4f} "
         + (
             "⇒ **通道闭**（误差真的进了动作）"
-            if gloc_sd > 1e-9
+            if gloc_sd > 1e-9  # law=instrument 数值守卫
             else (
                 "⇒ **消融档**（自评信号被置零，这条通道的因果作用恒为零）"
                 if not args.selfmodel
                 else (
                     "⇒ **通道不存在**（g_local = 0，0 × 任何信号 = 0）"
-                    if abs(float(sig_p["g_local"])) < 1e-12
+                    if abs(float(sig_p["g_local"])) < 1e-12  # law=instrument 数值守卫
                     else "⇒ **增益从未变过**（自评信号恒为 0：她一直待在自己里面）"
                 )
             )
@@ -875,7 +899,9 @@ def main() -> int:
                 "n_base_lesions": n_base_lesions,
                 "n_double": n_double,
                 "prev_state": (
-                    [round(float(x), 7) for x in prev_state] if prev_state is not None else []
+                    [round(float(x), 7) for x in prev_state]  # law=rate
+                    if prev_state is not None
+                    else []  # law=rate
                 ),
             },
             "working_point": {
@@ -925,7 +951,7 @@ def main() -> int:
             "gloc": float(sig_p["g_local"]),
             "gloc_zero": float(sig_p["g_local"]) == 0.0,
             "gloc_eff": glocs[-1] if glocs else 0.0,
-            "self_regulated": gloc_sd > 1e-9,
+            "self_regulated": gloc_sd > 1e-9,  # law=instrument 数值守卫
             "skill_med": skill_med,
             "max_oob": max_oob,
             "visible": ",".join(sm.visible),
@@ -947,7 +973,9 @@ def main() -> int:
         print(f"  贡献记录: {cpath}")
         for g in got:
             print(f"    · {g}")
-        print(f"  档案馆: {args.archive_out} (链头 {h.head[:12]}..., 可 --restore 重启)")
+        print(
+            f"  档案馆: {args.archive_out} (链头 {h.head[:12]}..., 可 --restore 重启)"  # law=instrument 切片
+        )  # law=rate
     return 0
 
 

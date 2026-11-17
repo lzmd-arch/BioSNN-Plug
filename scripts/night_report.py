@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 import json
+import os as _os
 import pathlib as _pathlib
 import statistics as st
 
-OUT = _pathlib.Path("sweep_results/night_2026-11-17")
+OUT = _pathlib.Path(_os.environ.get("NIGHT_OUT", "sweep_results/night_2026-11-17"))
 ARMS = ("A", "B", "C", "C2", "D")
 
 
