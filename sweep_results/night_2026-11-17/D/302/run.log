@@ -1,0 +1,95 @@
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [80,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [81,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [82,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [83,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [84,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [85,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [86,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [87,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [88,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [89,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [90,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [91,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [92,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [93,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [94,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [95,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [112,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [113,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [114,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [115,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [116,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [117,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [118,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [119,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [120,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [121,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [122,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [123,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [124,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [125,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [126,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [127,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [16,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [17,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [18,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [19,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [20,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [21,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [22,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [23,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [24,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [25,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [26,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [27,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [28,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [29,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [30,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [31,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [48,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [49,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [50,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [51,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [52,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [53,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [54,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [55,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [56,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [57,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [58,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [59,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [60,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [61,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [62,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\native\cuda\IndexKernel.cu:111: block: [1,0,0], thread: [63,0,0] Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+  出生档案已落盘：D:\Projects\BioSNN-Plug\sweep_results\night_2026-11-17\D\302\BIRTH-RECORD.json
+  出生档案已落盘：C:\Users\离中梦蝶\Desktop\千岁档案馆\SiG\6d8c80066cf33d66.json
+  出生：种子 302  物种 e9f357608c70…  个体 6d8c80066cf3…
+        出生承诺 f608b806d1de3114…（可公开，不可还原）
+        端粒起点（**来自基因组**）37.5
+  发育：物化校验 通过（ok）
+  发育完成：界心 D_center = 1.962（由她自己定）
+  纪元 68：动力学失败（CUDA error: device-side assert triggered
+Search for `cudaErrorAssert' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+The CUDA driver logged these messages, which may provide useful details:
+Returning 710 (CUDA_ERROR_ASSERT) from cuStreamSynchronize
+
+），沿用上一纪元的窗口
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\life_run.py", line 1037, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\life_run.py", line 579, in main
+    pr = pool_rates(rates.to(dev), net[3], k_pools).cpu()  # law=rate
+                    ^^^^^^^^^^^^^
+torch.AcceleratorError: CUDA error: device-side assert triggered
+Search for `cudaErrorAssert' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+The CUDA driver logged these messages, which may provide useful details:
+Sticky error detected
+Returning 710 (CUDA_ERROR_ASSERT) from cuStreamIsCapturing
+
+
