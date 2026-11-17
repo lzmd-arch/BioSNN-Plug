@@ -692,14 +692,14 @@ def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, b
     def attempt(rail: list[dict], salt: int) -> str | None:
         rng = _random.Random(seed + salt)
         code = rail[idx].get("code") or ""
-        codons = [code[i : i + 3] for i in range(0, len(code) - 2, 3)]
+        codons = [code[i : i + CODON] for i in range(0, len(code) - CODON + 1, CODON)]
         order = list(range(len(codons)))
         rng.shuffle(order)
         for j in order:
             aa = translate(codons[j])
             if (up and aa in _GROUPS["hydrophobic"]) or ((not up) and aa in _GROUPS["polar"]):
                 continue
-            for _ in range(8):
+            for _ in range(8):  # law=instrument 重试次数
                 trial = list(codons)
                 trial[j] = rng.choice(_AA_CODONS[rng.choice(names)])
                 new_code = "".join(trial)
@@ -712,7 +712,7 @@ def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, b
                 rail[idx]["code"] = code
         return None
 
-    for salt, rail in ((0, rail_a), (97, rail_b)):
+    for salt, rail in ((0, rail_a), (97, rail_b)):  # law=instrument 两条轨依次试
         new_code = attempt(rail, salt)
         if new_code is None:
             continue

@@ -168,6 +168,10 @@ K_DEV = 0.06  # law=rate 偏离工作点的代价（未测量）
 K_DIM = 0.004  # law=rate 维度维持成本（未测量）
 #: 维度变化的一次性成本：**展开与坍缩都要付**
 K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
+#: **稳态回路的增益**：`E` 调的是回路的**强度**，不是抑制的**方向**。
+#: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
+K_FB = 0.40  # law=rate 稳态回路增益（未测量）
+F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 
 
 def metabolic_state(
@@ -691,7 +695,23 @@ def main() -> int:
         # **自我模型 → 她自己的动作**：负反馈增益由她自己的误差打开。
         # `g_local` 是基因组给的（`ORGAN_MAP` 下界恰好 0）⇒ g_local=0 的个体**没有这条通道**。
         g_local_eff = smod.autonomy_gain(sig_p["g_local"], prev_signal if args.selfmodel else 0.0)
-        g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        if args.metab_v2:
+            # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
+            # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
+            # **不能叫 `dev`**：那是设备名，会被遮蔽成浮点（当场炸过一次）。
+            fb_dev = max(
+                -1.0,
+                min(
+                    2.0,
+                    (last_firing - float(consts.get("f_target", F_TARGET_FALLBACK)))
+                    / max(
+                        float(consts.get("f_target", F_TARGET_FALLBACK)), 1e-9
+                    ),  # law=instrument 数值守卫
+                ),
+            )
+            g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
+        else:
+            g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
         scale_eff = 0.7  # law=rate 最承重的一行（未测量）
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
@@ -723,7 +743,7 @@ def main() -> int:
                 hetero_tau=hetero_eff,
                 stdp=stdp_eff,
                 i_pace=float(consts.get("i_pace", 0.5)),
-                f_target=float(consts.get("f_target", 0.08)),  # law=measured:m6ax 回退值
+                f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
                 # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                 # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                 # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
@@ -841,7 +861,7 @@ def main() -> int:
         last_e = metabolic_state(
             snaps,
             recovery=recovery,
-            f_target=float(consts.get("f_target", 0.08)),
+            f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
             k_dev=K_DEV if args.metab_v2 else 0.0,
         )
         if args.metab_v2:
