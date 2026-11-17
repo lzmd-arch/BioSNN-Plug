@@ -187,8 +187,7 @@ K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
 # ---- 收成（`--metab-income`，默认关）----
 # 见 `research/sel/design-metabolic-income.md`：没有收入项时，沉默最便宜、
 # 坍缩比保持结构便宜 3.4 倍 ⇒ 环境在奖励坍缩。
-K_HARVEST = 20.0  # law=rate 收成增益（未测量，待标定）
-I0_HARVEST = 0.05  # law=rate 基线收成（未测量，待标定）
+K_HARVEST = 40.0  # law=rate 收成增益（M-2 标定：偏差 0.21–0.35）
 T0_REF = 60.0  # law=rate 端粒维持成本的参考预算（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 EPS_TARGET = 1e-9  # law=instrument 数值守卫
@@ -1113,9 +1112,17 @@ def main() -> int:
         # 而最优处就是**她自己的** `D* = T/K_DIM`——不是我们另设的数。
         # 方括号那一项在 `D = D*` 取最大值 0，离它越远越负。
         if args.metab_income:
+            # **收成在她自己的 `D*` 处恰好抵消她的维持成本**，离开就亏。
+            # 这样**没有一个自由常数** `I0`：每个基因组都有自己能活的那一点，
+            # 环境对所有人一样好（用户：「我们的环境是可以提供好环境的」）。
             d_star_e = temp_t / max(K_DIM, EPS_TARGET)
             g_star = temp_t * math.log(max(d_star_e, 1.0)) - K_DIM * d_star_e
-            harvest = I0_HARVEST + K_HARVEST * ((temp_t * h_now - K_DIM * d_now) - g_star)
+            upkeep_star = (
+                K_DIM * d_star_e
+                + K_READ * math.log(max(d_star_e, 1.0))
+                + K_TELO * (h.telomere.t0 / T0_REF)
+            )
+            harvest = upkeep_star + K_HARVEST * ((temp_t * h_now - K_DIM * d_now) - g_star)
             last_e = min(1.0, max(0.0, last_e + harvest))
         prev_D = d_now
         prev_H = h_now

@@ -34,11 +34,14 @@ import sys
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 OUT = ROOT / "sweep_results" / "population"
+#: 由 `main()` 从命令行填：收成项开关（0 = 旧世界，1 = 要挣能量的世界）
+METAB_INCOME = 0
+ARM = "control"
 LIFE = ROOT / "scripts" / "life_run.py"
 
 N = 16  # law=instrument 群体规模（探针，不是族群）
-EPOCHS = 30  # law=instrument 每代预算
-GENS = 3  # law=instrument 代数
+EPOCHS = 30  # law=instrument 每代预算（命令行可改）
+GENS = 3  # law=instrument 代数（命令行可改）
 SELF_EDIT = 1
 _ARC = re.compile(r"档案馆:\s*(\S+?)\s*\(链头")
 
@@ -56,6 +59,8 @@ def _run(extra: list[str], work: _pathlib.Path) -> tuple[dict | None, dict | Non
         str(SELF_EDIT),
         "--adjudicate",
         "current",
+        "--metab-income",
+        str(METAB_INCOME),
         "--out",
         str(work),
         *extra,
@@ -114,6 +119,17 @@ def _organs(arc: dict | None) -> list[float]:
 
 
 def main() -> int:
+    global N, EPOCHS, GENS, METAB_INCOME, ARM, OUT
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arm", default="control", help="输出子目录名（对照=control，收成=income）")
+    ap.add_argument("--metab-income", type=int, default=0, help="1 = 给她一份要挣的能量")
+    ap.add_argument("--gens", type=int, default=3)
+    ap.add_argument("--epochs", type=int, default=30)
+    a = ap.parse_args()
+    ARM, METAB_INCOME, GENS, EPOCHS = a.arm, a.metab_income, a.gens, a.epochs
+    OUT = ROOT / "sweep_results" / "population" / ARM
     OUT.mkdir(parents=True, exist_ok=True)
     rng = random.Random(20261118)
     rows: list[dict] = []
