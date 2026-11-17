@@ -7,6 +7,8 @@
 **政策（用户 2026-11-17）**：
 - 「千岁」「Semprea」**不是**禁词；
 - 「生命」「意识」在**公开仓**禁用，**本地不受限**；
+- **「心智」同样禁用**（用户 2026-11-17：「类似'心智'的词汇在外界可能会出问题，
+  用**智能**风险更小，毕竟对外我们研究的就只是一个人工智能」）；
 - 所以这是一道**发布闸门**，不是写代码时的禁令 —— 本地写、发布前扫。
 """
 
@@ -17,7 +19,7 @@ import pathlib as _pathlib
 import subprocess
 import sys
 
-BANNED = ("生命", "意识")
+BANNED = ("生命", "意识", "心智")
 SKIP_DIRS = {".git", ".venv", "__pycache__", "node_modules", "dist", "build", ".ruff_cache"}
 TEXT_EXT = {".md", ".py", ".json", ".txt", ".yml", ".yaml", ".toml", ".html", ".css", ".js"}
 #: **治理文档豁免**：它们必须能写出禁词才能禁止它们。
@@ -68,7 +70,7 @@ def main() -> int:
                 if w in line:
                     hits.append((str(p), i, line.strip()[:90]))
     if not hits:
-        print("✓ 禁词扫描通过（生命/意识 零命中）")
+        print("✓ 禁词扫描通过（生命/意识/心智 零命中）")
         return 0
     print(f"✗ 命中 {len(hits)} 处（公开前必须清除；本地可保留）：")
     for f, i, line in hits[:40]:
