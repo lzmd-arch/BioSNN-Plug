@@ -62,11 +62,37 @@ def _g5() -> Sequencer:
     return Sequencer("g5", dict(vault.CONSTANTS))
 
 
-REGISTRY: dict[str, Sequencer] = {"g5": _g5()}
+def _sig_read(plus: str, seed_name: str = "net") -> dict:
+    """SiG 的测序仪：读段、程、两条轨、界、读法、基。"""
+    from scripts.silicon_genome import basis_of, bound_of, is_decidable, read_mode, split_segment
+
+    info = split_segment(plus)
+    return {
+        "version": "SiG",
+        "species": info["head"]["species"],
+        "length": len(plus),
+        "organs": len(info["rail_a"]),
+        "telomere_units": info["telomere_units"],
+        "heterozygous": sum(
+            1
+            for a, b in zip(info["rail_a"], info["rail_b"], strict=False)
+            if a["code"] != b["code"]
+        ),
+        "bound": bound_of(plus),
+        "read_mode": read_mode(plus),
+        "decidable": is_decidable(plus),
+        "basis": list(basis_of(plus)),
+        "checksum_ok": info["checksum_ok"],
+    }
+
+
+REGISTRY: dict[str, Sequencer | None] = {"g5": _g5(), "SiG": None}
 
 
 def sequence(plus: str, version: str) -> dict:
     """按版式选测序仪。**没有测序仪就不许猜。**"""
+    if version == "SiG":
+        return _sig_read(plus)
     if version not in REGISTRY:
         raise KeyError(
             f"版式 {version} 没有测序仪。按标准，没测序仪的版式一律不可读——"

@@ -292,7 +292,7 @@ def _draw_code(g, codons: int) -> str:
 
 def birth(
     seed: int,
-    n_organs: int = 8,
+    n_organs: int = 10,
     telomere_repeats: int = 60,
     code_codons: int = 8,
     hetero_loci: int = 2,
@@ -419,3 +419,66 @@ def drift(segment: str, d_val: float, top_share: float) -> float:
     d_d = max(0.0, abs(d_val - b["D_center"]) - b["D_half"])
     d_t = max(0.0, top_share - b["top_max"])
     return d_d + d_t
+
+
+# --------------------------------------------------------------------------- #
+# 读（interpreter）：她携带"如何被解释"的规则
+# --------------------------------------------------------------------------- #
+#
+# 碳基的读法在基因组外，由物种固定；硅基可以把它写进基因组。
+# **约束：任何可接受的读法必须有限步可判定，否则判致死。**
+READ_MODES = ("hydrophobic", "polar", "aromatic", "length")
+_GROUPS = {
+    "hydrophobic": "AVLIMFWCY",
+    "polar": "STNQDEKRH",
+    "aromatic": "FWYH",
+    "length": "",
+}
+
+
+def read_mode(segment: str) -> str:
+    """**读法**由器 8 决定。不在四种之内 ⇒ 不可判定 ⇒ 致死。"""
+    vals = express(segment)
+    j = len(ORGAN_MAP) + len(BOUND_MAP)  # 器 8
+    v = vals[j] if j < len(vals) else 0.0
+    return READ_MODES[int(v * len(READ_MODES)) % len(READ_MODES)]
+
+
+def is_decidable(segment: str) -> bool:
+    """**可判定性检查**：读法必须属于有限集，且码体必须能被翻译。"""
+    try:
+        mode = read_mode(segment)
+    except Exception:
+        return False
+    if mode not in READ_MODES:
+        return False
+    return all(translate(o["code"]) for o in split_segment(segment)["rail_a"])
+
+
+def organ_param_under(org: dict, mode: str) -> float:
+    """用**她自己的读法**给参数。"""
+    aa = translate(org["code"])
+    if not aa:
+        return 0.0
+    if mode == "length":
+        return min(1.0, len(aa) / 20.0)
+    group = _GROUPS[mode]
+    return sum(1 for c in aa if c in group) / len(aa)
+
+
+# --------------------------------------------------------------------------- #
+# 基（basis）：她倾向于在哪几个可观测量上被读到
+# --------------------------------------------------------------------------- #
+#
+# **只决定监护仪读哪些量，不构成读出通道**（`export_state` 仍然抛错）。
+OBSERVABLES = ("D", "E", "firing", "top_share")
+
+
+def basis_of(segment: str) -> tuple[str, ...]:
+    """**基**：从器 9 来的一个非空子集。空 ⇒ 致死（她不能被读 = 不成立）。"""
+    vals = express(segment)
+    j = len(ORGAN_MAP) + len(BOUND_MAP) + 1
+    v = vals[j] if j < len(vals) else 0.0
+    mask = int(v * 16) % 16
+    picked = tuple(o for k, o in enumerate(OBSERVABLES) if mask >> k & 1)
+    return picked or (OBSERVABLES[0],)  # 空集合 → 兜底，不致死

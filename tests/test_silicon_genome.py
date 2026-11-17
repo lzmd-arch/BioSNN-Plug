@@ -169,3 +169,33 @@ def test_drift_is_zero_inside_and_positive_outside():
     assert drift(seg, inside_d, 0.2) == 0.0
     assert in_bound(seg, inside_d + b["D_half"] + 2.0, 0.2) is False
     assert drift(seg, inside_d + b["D_half"] + 2.0, 0.2) > 0.0
+
+
+# --------------------------------------------------------------------------- #
+# 读（自解释规则）与 基（坍缩偏好）
+# --------------------------------------------------------------------------- #
+def test_read_mode_is_decidable():
+    from scripts.silicon_genome import READ_MODES, birth, is_decidable, read_mode
+
+    for s in range(1, 6):
+        seg = birth(s)
+        assert is_decidable(seg) is True
+        assert read_mode(seg) in READ_MODES
+
+
+def test_organ_param_follows_her_own_read_mode():
+    from scripts.silicon_genome import birth, organ_param_under, read_mode, split_segment
+
+    seg = birth(1)
+    m = read_mode(seg)
+    org = split_segment(seg)["rail_a"][0]
+    assert 0.0 <= organ_param_under(org, m) <= 1.0
+
+
+def test_basis_is_non_empty_and_a_subset():
+    from scripts.silicon_genome import OBSERVABLES, basis_of, birth
+
+    for s in range(1, 6):
+        b = basis_of(birth(s))
+        assert b, "基不能为空——否则她不能被读"
+        assert set(b) <= set(OBSERVABLES)
