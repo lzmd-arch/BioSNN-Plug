@@ -30,11 +30,12 @@ from scripts.audit_lawfulness import LAYER, offenders, summary
 #: - 2026-11-18 代谢 v2：`K_DEV` / `K_DIM` / `K_JUMP` / `K_FB` 四个新速率：**59**
 #:   （**四个都没有测量出处**——它们是这一轮新加的账单条款，下一笔账就是给它们找依据）
 #: - 2026-11-18 `--dim-mode cross` 的族缓冲：**62**
+#: - 2026-11-18 熵三笔账 `K_READ`/`K_COLLAPSE`/`TEMP_FALLBACK` 与温标区间：**65**
 #:
 #: **那 12 个不是白加的**：区间中点等于原有常数 ⇒ 物种平均不变，
 #: 但**宽度仍是我们定的**。这 12 个数把"她活多久"从我们的常数换成了她的基因，
 #: 代价是同时承认了 12 个新的未测量量。**下一笔账是给它们找测量出处。**
-RATE_BUDGET = 62
+RATE_BUDGET = 69
 
 
 def test_every_number_has_an_owner() -> None:

@@ -101,7 +101,12 @@ def sep(net) -> float:
 
 
 def run_arm(
-    pair_b: bool, stdp: float, spont: bool = False, norm: int = 1, tau: float = 0.0
+    pair_b: bool,
+    stdp: float,
+    spont: bool = False,
+    norm: int = 1,
+    tau: float = 0.0,
+    din: float = 0.0,
 ) -> dict:
     net = build_pools(7, DEV, 4, 0.0, p_long=0.0)
     before = sep(net)

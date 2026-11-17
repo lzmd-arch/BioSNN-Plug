@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import pathlib as _pathlib
 import sys as _sys
 
@@ -171,6 +172,19 @@ K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 #: **稳态回路的增益**：`E` 调的是回路的**强度**，不是抑制的**方向**。
 #: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
+#: **读出的代价**（Landauer 的粗糙对应）：每纪元被读一次，按她的熵计费。
+#: 她本来就每纪元被读一次（我们算可观测量）⇒ 这一项是**常流水**，∝ `log D`。
+K_READ = 0.026  # law=rate 读出成本（未测量）
+#: **坍缩的一次性代价**：熵的下降量（`Δlog D`）按这个系数计费。
+#: 坍缩不可逆 ⇒ 这笔钱**只出不进**。
+K_COLLAPSE = 0.16  # law=rate 坍缩成本（未测量）
+TEMP_FALLBACK = 0.02  # law=rate 温标回退值（未测量）
+ROUND_H, ROUND_F = 4, 5  # law=instrument 打印精度
+#: **端粒维持成本**：端粒由端粒酶维持，**端粒酶要能量**。
+#: 没有这一项，抬高 `T0` 是免费的 ⇒ **"她可以决定活多久"是一句空话**
+#: （她只会把它推到最大）。这一项让寿命也有内部最优。
+K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
+T0_REF = 60.0  # law=rate 端粒维持成本的参考预算（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 EPS_TARGET = 1e-9  # law=instrument 数值守卫
 SAMPLE_CAP = 1024  # law=instrument 维数估计的抽样上限
@@ -453,13 +467,6 @@ def main() -> int:
     vals = dict(vault.CONSTANTS)
     # **命令行覆盖会留痕**：改她的基因组常数不许是静默的。
     overrides: dict[str, float] = {}
-    if args.field_radius >= 0:
-        # ⚠️ 改常数 = 换物种。只用于把她跑到 D≈6.7 的工作点上做探索。
-        vals["field_radius"] = args.field_radius
-        overrides["field_radius"] = float(args.field_radius)
-    if args.t0 > 0:
-        vals["telomere_t0"] = args.t0
-        overrides["telomere_t0"] = float(args.t0)
     vals.update(seeds)
 
     # **SiG**：参数由基因产物给，不由定宽字段给
@@ -486,6 +493,14 @@ def main() -> int:
                 telomere_repeats=60,  # law=rate
             )  # law=instrument 基因组构造参数
         vals.update(_sig_params(sig_segment))
+    # **命令行覆盖必须在 SiG 之后**：否则 `--sig 1`（默认）会把它们覆盖回去，
+    # 旋钮看着在、实际是死的（2026-11-18 实测：`--t0 30/60/90` 三档逐位相同）。
+    if args.field_radius >= 0:
+        vals["field_radius"] = args.field_radius
+        overrides["field_radius"] = float(args.field_radius)
+    if args.t0 > 0:
+        vals["telomere_t0"] = args.t0
+        overrides["telomere_t0"] = float(args.t0)
 
     genesis = Genome.build(vals, layout)
     ref = dict(vals)
@@ -583,14 +598,19 @@ def main() -> int:
 
         # **效价通道**：器 22 决定她读不读得到自己的损伤与剩余预算。
         # 读不到的个体**看不见自己在坏**——那是她基因组给的盲目，不是 bug。
+        from scripts.silicon_genome import temperature as _temp
+
         sm = smod.SelfModel(
             bound=_bound(sig_segment),
             visible=_basis(sig_segment),
             vital=_ext(sig_segment),
         )
+        # **温标由基因组给** ⇒ 她自己的最优维数 `D* = T/K_DIM` 是她带的。
+        temp_t = _temp(sig_segment)
     else:
         sig_p = {k: float(consts[k]) for k in ("field_radius", "g_field", "g_local", "p_long")}
         _rp = {}
+        temp_t = TEMP_FALLBACK
         sm = smod.SelfModel(
             bound={
                 "D_center": 0.0,
@@ -643,6 +663,7 @@ def main() -> int:
     ending_epoch = -1
     prev_rates = None
     prev_D: float | None = None
+    prev_H: float | None = None
     edits: list = []
     prev_snaps = None
     ep0 = len(h.quantities)  # 续跑时接着数纪元
@@ -916,15 +937,30 @@ def main() -> int:
             f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
             k_dev=K_DEV if args.metab_v2 else 0.0,
         )
+        # **熵的三笔账**（`--metab-v2`）：
+        #   ① 维持：`K_DIM·D`    ② 读出：`K_READ·log D`    ③ 坍缩：`K_COLLAPSE·ΔH⁺`
+        h_now = math.log(max(d_now, 1.0))
+        # **自由能**：`F = K_DIM·D − T·ln D`。她自己的量，`T` 来自基因组。
+        # 最优 `D* = T/K_DIM` ⇒ **她的"词表容量"有一个自由能上的最优**。
+        free_energy = K_DIM * d_now - temp_t * h_now
         if args.metab_v2:
-            # 维持信息要付钱；**维度变化（展开或坍缩）另付一次性**。
+            read_cost = K_READ * h_now
+            collapse_cost = K_COLLAPSE * max(0.0, (prev_H if prev_H is not None else h_now) - h_now)
+            # **端粒维持**：预算越长，每纪元维持越贵。
+            telo_cost = K_TELO * (h.telomere.t0 / T0_REF)
             last_e = max(
                 0.0,
                 last_e
                 - K_DIM * d_now
-                - K_JUMP * abs(d_now - (prev_D if prev_D is not None else d_now)),
+                - K_JUMP * abs(d_now - (prev_D if prev_D is not None else d_now))
+                - read_cost
+                - collapse_cost
+                - telo_cost,
             )
+        else:
+            read_cost = collapse_cost = telo_cost = 0.0
         prev_D = d_now
+        prev_H = h_now
 
         # ---- 损伤（三个源，全是她会真遇到的）----
         new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta
@@ -1012,6 +1048,12 @@ def main() -> int:
             "sep": round(sep, 5) if sep == sep else -1.0,
             "fam": fam,
             "vital": ",".join(sm.vital),
+            "H": round(h_now, ROUND_H),
+            "F": round(free_energy, ROUND_F),
+            "temp": round(temp_t, ROUND_F),
+            "ec_read": round(read_cost, ROUND_F),
+            "ec_collapse": round(collapse_cost, ROUND_F),
+            "ec_telo": round(telo_cost, ROUND_F),
             "famskill": round(fam_skill.get(fam, 0.0), 4),  # law=instrument 打印精度
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
@@ -1228,6 +1270,10 @@ def main() -> int:
         "prune": args.prune,
         "dim_mode": args.dim_mode,
         "vital": list(sm.vital),
+        "H_final": round(prev_H if prev_H is not None else 0.0, ROUND_H),
+        "T": round(temp_t, ROUND_F),
+        "D_star": round(temp_t / max(K_DIM, EPS_TARGET), ROUND_H - 1),
+        "F_final": round(free_energy, ROUND_F),
         "metab_v2": int(args.metab_v2),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),

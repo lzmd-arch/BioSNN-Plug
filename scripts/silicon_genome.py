@@ -310,7 +310,7 @@ def _draw_code(g, codons: int) -> str:
 
 def birth(
     seed: int,
-    n_organs: int = 23,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
+    n_organs: int = 24,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
     telomere_repeats: int = 60,  # law=instrument 基因组构造参数
     code_codons: int = 8,  # law=instrument 基因组构造参数
     hetero_loci: int = 2,
@@ -754,6 +754,9 @@ def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, b
 # **不动旧个体**：`basis_of`（器 9）仍然只覆盖前四个量；
 # 这两项由**器 22** 决定——22 器的个体读不到（这就是天然 A/B）。
 EXT_OBSERVABLES = ("lesions", "life")
+#: **温标**：自由能 `F = K_DIM·D − T·ln D` 里的 `T`。
+#: `T` 由基因组给 ⇒ **她自己的最优维数 `D* = T/K_DIM` 由基因组给**，不由我们。
+T_RANGE = (0.008, 0.032)  # law=rate 温标区间（未测量）
 
 
 def extended_basis(segment: str) -> tuple[str, ...]:
@@ -771,3 +774,13 @@ def extended_basis(segment: str) -> tuple[str, ...]:
     p = promoter_strength(info["rail_a"][j]["promoter"])
     mask = round(min(3.0, (p - 0.25) / 0.75 * 3.99))  # law=rate 通道选择的分档（未测量）
     return tuple(o for k, o in enumerate(EXT_OBSERVABLES) if mask >> k & 1)
+
+
+def temperature(segment: str) -> float:
+    """**温标**：器 23 的表达值映射到 `T_RANGE`。没有器 23 ⇒ 回退到区间中点。"""
+    vals = express(segment)
+    j = RATE_BASE + len(RATE_MAP) + 1  # 器 22 = 效价，器 23 = 温标
+    lo, hi = T_RANGE
+    if j >= len(vals):
+        return 0.5 * (lo + hi)
+    return lo + (hi - lo) * max(0.0, min(1.0, vals[j]))
