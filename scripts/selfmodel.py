@@ -335,3 +335,57 @@ def her_decision(
     failing = nonviable_streak >= k or repair_failing_streak >= k or out_of_bound_streak >= k
     lost_self = out_of_bound_streak >= k and repair_failing_streak >= k
     return bool(lost_self or (bool(exhausted) and failing))
+
+
+# --------------------------------------------------------------------------- #
+# 5 学习：**拓扑归基因组，权重归她的一生**
+# --------------------------------------------------------------------------- #
+def remap_wrec(new_pre, old_pre, old_w, fallback, torch_mod=None):
+    """拓扑变了，把学到的权重按 `(神经元, 前神经元)` 搬到新拓扑上。
+
+    用户的定调（2026-11-18）：「学习只作用在 `wrec` 的幅度上」。
+    ⇒ 结构由基因组定，**权重由她的一生调**。
+    重建网络时如果拓扑变了，不能把她学到的幅度丢掉——按边搬过去，
+    新长出来的边用 `fallback`（基因组给的那份）。**这才是"旧经验进新结构"。**
+    """
+    t = torch_mod
+    # (N, DEG_new, DEG_old)：新的这一条边的前神经元，是不是等于旧的某一条
+    match = new_pre.unsqueeze(2) == old_pre.unsqueeze(1)
+    found = match.any(dim=2)
+    idx = match.to(t.int8).argmax(dim=2)
+    carried = old_w.gather(1, idx)
+    return t.where(found, carried, fallback)
+
+
+def separation(now: dict, prev: dict) -> float:
+    """**语义是不是她自己学出来的**：族间距离 / 族内距离。
+
+    ## 第一版是错的（2026-08-18 凌晨，被对照组否掉）
+
+    第一版用全局 EMA 均值 + Welford 在线方差。它对 `--stdp 0` 的对照组也给出 **+84.6%** 的上升，
+    而学习组只有 **+28.4%** ⇒ 那个上升不是学习，是**样本数变多后方差估计变稳**。
+    典型的仪器事故：**读数自带时间趋势**，与机制无关。
+
+    ## 这一版把样本数钉死
+
+    每个族只用**最近两次**相遇：
+
+    - 族内 = `‖x_k(t) − x_k(t−1)‖ / √2`（配对差，n=2 无偏）；
+    - 族间 = 各族**当前**状态两两之间的中位距离。
+
+    ⇒ 样本数恒定 ⇒ **趋势只能来自她的响应几何本身**。
+    不足两次的族不计入；可用族少于 2 个 ⇒ 返回 `nan`（**没有定义，不是 0**）。
+    """
+    keys = [k for k in now if prev.get(k) is not None]
+    if len(keys) < 2:
+        return float("nan")
+    intra = sorted(float((now[k] - prev[k]).norm()) / 2.0**0.5 for k in keys)
+    inter = sorted(
+        float((now[keys[i]] - now[keys[j]]).norm())
+        for i in range(len(keys))
+        for j in range(i + 1, len(keys))
+    )
+    mi = intra[len(intra) // 2]
+    if mi <= 1e-12:  # law=instrument 数值守卫
+        return float("nan")
+    return inter[len(inter) // 2] / mi

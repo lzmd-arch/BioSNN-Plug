@@ -312,6 +312,12 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--stdp",
+        type=int,
+        default=0,
+        help="1 = 接上可塑性（幅度由她的一生调，拓扑仍由基因组定）",
+    )
+    ap.add_argument(
         "--genome-v2",
         type=int,
         default=0,
@@ -479,6 +485,8 @@ def main() -> int:
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
+    fam_means: dict[int, torch.Tensor] = {}  # 她**最近一次**在这个家族上的响应
+    fam_prev: dict[int, torch.Tensor] = {}  # **上一次**在这个家族上的响应（算族内差用）
     dmg_acc = 0.0  # 碱基损伤的小数累积（损伤率 < 1 位/纪元时的正确做法）
     n_repairs = 0
     n_base_lesions = 0
@@ -547,6 +555,11 @@ def main() -> int:
         g_local_eff = smod.autonomy_gain(sig_p["g_local"], prev_signal if args.selfmodel else 0.0)
         g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
         scale_eff = 0.7  # law=rate 最承重的一行（未测量）
+        # **学会学习**：她自己的自评信号调她自己的可塑性增益。
+        # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
+        stdp_eff = (
+            float(consts.get("stdp_eta", 0.0)) * (1.0 + max(prev_signal, 0.0)) if args.stdp else 0.0
+        )
         radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))  # law=instrument 夹取
         k_pools, beta_eff = clamp_engine(consts)
 
@@ -570,6 +583,7 @@ def main() -> int:
                 g_field=g_field_eff,
                 g_local=g_local_eff,
                 hetero_tau=hetero_eff,
+                stdp=stdp_eff,
                 i_pace=float(consts.get("i_pace", 0.5)),
                 f_target=float(consts.get("f_target", 0.08)),  # law=measured:m6ax 回退值
                 # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
@@ -619,6 +633,12 @@ def main() -> int:
 
         # ---- 量子时间与代谢 ----
         state = rates.mean(0)
+        # **语义是不是她自己学出来的**：族间距离 / 族内距离。
+        # 她没有被告知任何族的标签——这个比值只由她自己的响应几何决定。
+        x = state.detach().cpu()
+        sep = smod.separation(fam_means, fam_prev)  # 样本数钉死：每族只用最近两次
+        fam_prev[fam] = fam_means.get(fam)
+        fam_means[fam] = x
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
         qtime += dtheta
         prev_state = state
@@ -707,6 +727,8 @@ def main() -> int:
             "skill": round(reading.skill, 4),  # law=rate
             "signal": round(reading.signal, 4),  # law=rate
             "gloc": round(g_local_eff, 4),  # law=rate
+            "sep": round(sep, 5) if sep == sep else -1.0,
+            "stdp": round(stdp_eff, 6),
             "dmg": n_subs,
             "rep": rep_budget,
             "gh_pre": gh_pre,
@@ -722,9 +744,18 @@ def main() -> int:
             if info.get("applied"):
                 applied += 1
                 consts = decode_genome(genome.homolog_a.plus, layout)
-                net = build_pools(
+                old_pre, old_w = net[1], net[2]
+                new_net = build_pools(
                     net_seed, dev, k_pools, beta_eff, p_long=clamp_p_long(sig_p["p_long"])
                 )
+                # **拓扑换了，学到的幅度不能丢**（用户 2026-11-18：学习只作用在幅度上）。
+                # 按 `(神经元, 前神经元)` 把权重搬到新拓扑；新边用基因组给的那份。
+                kept = (
+                    smod.remap_wrec(new_net[1], old_pre, old_w, new_net[2], torch)
+                    if stdp_eff > 0.0
+                    else new_net[2]
+                )
+                net = (new_net[0], new_net[1], kept, new_net[3])  # law=instrument 打包
             else:
                 rejected += 1
 
