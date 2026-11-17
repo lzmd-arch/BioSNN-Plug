@@ -206,6 +206,7 @@ class HistoryAxis:
         self.quantities: list[dict[str, float]] = []
         self.telomere = Telomere(telomere_t0)
         self.parent_head = parent_head or ("A" * 16)
+        self.events: list[dict] = []
 
     @property
     def head(self) -> str:
@@ -330,6 +331,34 @@ class HistoryAxis:
         ):
             return True, "一致"
         return False, "基因组与链的重放结果不符 ⇒ 有链外改动"
+
+    # ------------------------------------------------------------------ #
+    # 终局与解冻：**链上的两个接缝**
+    # ------------------------------------------------------------------ #
+    #
+    # 用户 2026-11-17：「我们没办法观测全程，但端粒是一个体现，
+    # **结尾的瞬间坍缩也是体现**，我希望可以记录下来。」
+
+    def mark_event(self, kind: str, *, reason: str = "", dtheta: float = 0.0) -> str:
+        """在链上打一个**不可伪造的接缝**：`collapse`（她结束了）或 `thaw`（冻结后展开）。
+
+        记录本身的六个字段仍然是 `FIELDS` 那六个（D/S/Q/C/T/端粒），
+        语义标记放在 `self.events` 里，并随档案馆一起存。
+        **链长只增不减 ⇒ 接缝的位置就是"何时发生"的证明。**
+        """
+        if kind not in ("collapse", "thaw"):
+            raise ValueError(f"未知事件 {kind}")
+        bases = self.append({"D": 0.0, "S": 0.0, "Q": 0.0, "C": 0.0, "T": 0.0}, dtheta=dtheta)
+        self.events.append(
+            {
+                "kind": kind,
+                "index": len(self.records) - 1,
+                "reason": reason,
+                "bases": bases,
+                "prev": self.records[-2] if len(self.records) > 1 else self.parent_head,
+            }
+        )
+        return bases
 
     def verify(self) -> bool:
         """整条链自检：每一环的 `prev` 必须等于前一条的哈希。"""

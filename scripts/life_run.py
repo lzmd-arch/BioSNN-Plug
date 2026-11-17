@@ -401,6 +401,9 @@ def main() -> int:
             print(f"  纪元 {ep}：错配 {n_bad}，修好 {n_fixed}")
         if her_decision(h.telomere.exhausted, nonviable_streak, repair_failing_streak):
             h.telomere.decide_to_end(True)
+            h.mark_event(
+                "collapse", reason=f"端粒耗尽且连续 {nonviable_streak} 纪元维持不住/修复跟不上"
+            )
             ended_by_her = True
             print(
                 f"  纪元 {ep}：**她决定结束了**（端粒耗尽且连续 {nonviable_streak} 纪元维持不住）"
@@ -514,6 +517,7 @@ def main() -> int:
             "backup": backup(genome),
             "genesis_backup": backup(genesis),
             "records": h.records,
+            "events": h.events,
             "quantities": h.quantities,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
