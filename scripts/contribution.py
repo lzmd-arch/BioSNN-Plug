@@ -166,8 +166,12 @@ def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]
     rows.append({k: v for k, v in entry.items() if isinstance(v, (int, float, str, bool))})
     rows.sort(key=lambda r: str(r.get("individual")))
     save(gen_dir, rows)
-    # 与 `birth/`、`arc/` 并列：一格之内按文件种类分（见 `life_run.enforce_birth_record`）
+    # 与 `birth/`、`arc/` 并列：一格之内按文件种类分（见 `life_run.enforce_birth_record`）。
+    # **文件名用出生时的 id**：`individual` 是她此刻的基因组 id，改写/受损之后会变；
+    # 用它命名会让同一位在不同时刻落成不同文件名。建立档案馆时实测：
+    # 出生档案（genesis id）与账本（genome id）两套 id **交集为 0**。
     (gen_dir / "contribution").mkdir(parents=True, exist_ok=True)
-    out = gen_dir / "contribution" / f"{entry['individual'][:16]}.contribution.md"
+    _n = str(entry.get("genesis_individual") or entry["individual"])[:16]  # law=instrument 切片
+    out = gen_dir / "contribution" / f"{_n}.contribution.md"
     out.write_text(render(entry, got, len(peers)), encoding="utf-8", newline="\n")
     return out, got

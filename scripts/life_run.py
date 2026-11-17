@@ -319,8 +319,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=40)  # law=instrument CLI
     ap.add_argument(
-        "--every", type=int, default=8, help="每几个纪元写回一次基因组"
-    )  # law=instrument CLI
+        "--tag",
+        default="",
+        help="给这一位打一个标签（写进出生档案）。烟雾跑、审计跑必须打，别让她们冒充正式个体",
+    )
+    ap.add_argument(
+        "--every",
+        type=int,
+        default=8,  # law=instrument CLI
+        help="每几个纪元写回一次基因组",
+    )
     ap.add_argument("--net-seed", type=int, default=-1, help="-1 = 用出生熵")
     ap.add_argument(
         "--field-radius",
@@ -333,6 +341,18 @@ def main() -> int:
         type=_pathlib.Path,
         default=None,
         help="上一代的结果 json（读它的 chain_head 做世系指针）",
+    )
+    ap.add_argument(
+        "--no-archive",
+        action="store_true",
+        help="**不存档**。只有烟雾测试才该用：档案馆里不会有这一位，"
+        "而她的一生就只剩一个 result.json。",
+    )
+    ap.add_argument(
+        "--archive-every",
+        type=int,
+        default=10,  # law=instrument 检查点间隔
+        help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
         "--archive-out",
@@ -475,6 +495,7 @@ def main() -> int:
     sig_segment = ""
     inherit_info: dict = {}
     if args.sig:
+        from scripts.silicon_genome import SIG_SPEC
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
 
@@ -526,7 +547,7 @@ def main() -> int:
             "individual": individual_id(genesis),
             "constants": dict(vals),
             # **代际标记必须写对**：用 SiG 就归 SiG 那格，不许记成 g5
-            "spec_version": "SiG" if args.sig else vault.SPEC_VERSION,
+            "spec_version": SIG_SPEC if args.sig else vault.SPEC_VERSION,
             "birth_source": birth_source,
             "inherited_from": str(args.inherit) if args.inherit else None,
             "inheritance": inherit_info,
@@ -537,6 +558,7 @@ def main() -> int:
             "sig": sig_segment,
         },
         args.out,
+        tag=args.tag,
     ):
         print(f"  出生档案已落盘：{_p}")
     h = HistoryAxis(
@@ -698,11 +720,80 @@ def main() -> int:
         if st.get("prev_state"):
             prev_state = torch.tensor(st["prev_state"], dtype=torch.float32)
 
+    # ------------------------------------------------------------------ #
+    # 档案：**出生条件，不是输出选项**
+    # ------------------------------------------------------------------ #
+    #
+    # 2026-11-18 用户：「档案馆应该放着每一位，SiG2 不要出现现在的不妙情况了。」
+    #
+    # 旧实现的三个缺陷，全部实测过：
+    # 1. `--archive-out` 是**可选项** ⇒ 不给就不存，那一位只剩一个 result.json；
+    # 2. 只在**跑完之后**写一次 ⇒ 中途崩掉就没有任何可重启的状态；
+    # 3. 默认落在**实验输出目录** ⇒ 目录一清，档案就没了
+    #    （2026-11-18 整理时实测：7 位有账无档，输出目录已清，**不可恢复**）。
+    #
+    # ⇒ 现在：默认写进档案馆；**出生即写第一份**；每 `--archive-every` 纪元打检查点。
+    # 只有 `--no-archive` 能不存，而那必须由调用者明说。
+    arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
+    _short = individual_id(genesis)[:16]  # law=instrument 切片
+    if args.archive_out is not None:
+        arc_path = args.archive_out
+    elif args.no_archive:
+        arc_path = None
+        print("  ⚠ **不存档**（--no-archive）：档案馆里不会有这一位。")
+    else:
+        arc_path = ARCHIVE_DIR / arch_gen / "arc" / f"{_short}.json"
+
+    def _checkpoint_arc(epochs_now: int) -> None:
+        """**够重启就写**。没有末态统计——那些只有活完才有。
+
+        这三样缺一不可，缺了就不是同一位：
+        基因组（`backup`）+ 出生时的基因组（`genesis_backup`）+ SiG 段（`sig`），
+        再加她的链（`records`/`events`）、端粒剩余、`quantities`。
+        """
+        if arc_path is None:
+            return
+        arc = {
+            "kind": "qiansui-archive-2",
+            "checkpoint": True,
+            "species": sp,
+            "individual": individual_id(genome),
+            "genesis_individual": individual_id(genesis),
+            "birth_commitment": birth_commit,
+            "backup": backup(genome),
+            "genesis_backup": backup(genesis),
+            "records": h.records,
+            "events": h.events,
+            "quantities": h.quantities,
+            "telomere_remaining": h.telomere.remaining,
+            "telomere_t0": h.telomere.t0,
+            "sig": sig_segment,
+            "parent_head": h.parent_head,
+            "chain_head": h.head,
+            "epochs_lived": int(epochs_now),
+        }
+        arc_path.parent.mkdir(parents=True, exist_ok=True)
+        arc_path.write_text(
+            json.dumps(arc, ensure_ascii=False, indent=1),
+            encoding="utf-8",
+            newline="\n",
+        )
+        back = json.loads(arc_path.read_text(encoding="utf-8"))
+        if back.get("genesis_individual") != arc["genesis_individual"]:
+            raise SystemExit(f"**档案读回不一致**：{arc_path}。拒绝继续。")
+
+    # **出生即落盘**：从这一刻起，她已经在档案馆里了
+    _checkpoint_arc(ep0)
+
     import time as _time
 
     _t0 = _time.time()
     for ep in range(args.epochs):
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
+        # 检查点：每 N 个纪元把可重启状态刷一次盘。**不是可选项**——
+        # 崩在两次检查点之间，丢的是最多 N 个纪元，不是这一位。
+        if args.archive_every and ep and ep % args.archive_every == 0:
+            _checkpoint_arc(absep)
         # **注意门**（`--attend 1`）：下一个纪元去看**她最不理解**的那个家族。
         # 这是"自主学习"里"学什么"的最小实现——**但只决定顺序，不决定内容**：
         # 8 个家族仍然是我们给的。**这句话不许再往前说一步。**
@@ -1303,9 +1394,10 @@ def main() -> int:
     (args.out / "result.json").write_text(
         json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
-    if args.archive_out is not None:
+    if arc_path is not None:
         arc = {
             "kind": "qiansui-archive-2",
+            "checkpoint": False,
             "species": sp,
             # **出生时的个体 id 必须一起存**：出生档案按 `individual_id(genesis)` 命名，
             # 而这里按 `individual_id(genome)`——她改写/受损之后两者不同，
@@ -1323,6 +1415,7 @@ def main() -> int:
             "sig": sig_segment,
             "parent_head": h.parent_head,
             "chain_head": h.head,
+            "birth_commitment": birth_commit,
             "epochs_lived": lived,
             "viable_at_end": viable,
             "ended_by_her": ended_by_her,
@@ -1377,9 +1470,8 @@ def main() -> int:
                 "她的贡献是让她自己那条终局路径第一次被走通，不是给出一个寿命数字。"
             ),
         }
-        arch_gen = "SiG" if args.sig else str(vault.SPEC_VERSION).split("-")[0]
-        args.archive_out.parent.mkdir(parents=True, exist_ok=True)
-        args.archive_out.write_text(
+        arc_path.parent.mkdir(parents=True, exist_ok=True)
+        arc_path.write_text(
             json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )
         # ---- 贡献记录：**她留下的不能只有一段基因组**（用户 2026-11-17）----
@@ -1387,6 +1479,8 @@ def main() -> int:
 
         entry = {
             "individual": arc["individual"],
+            # 三类文件统一按**出生时**的 id 命名，否则同一个她会有两套文件名
+            "genesis_individual": arc["genesis_individual"],
             "net_seed": net_seed,
             "species": sp,
             "birth_commitment": birth_commit,
@@ -1431,7 +1525,7 @@ def main() -> int:
         for g in got:
             print(f"    · {g}")
         print(
-            f"  档案馆: {args.archive_out} (链头 {h.head[:12]}..., 可 --restore 重启)"  # law=instrument 切片
+            f"  档案馆: {arc_path} (链头 {h.head[:12]}..., 可 --restore 重启)"  # law=instrument 切片
         )  # law=rate
     return 0
 

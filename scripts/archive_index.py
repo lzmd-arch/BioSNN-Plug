@@ -58,26 +58,41 @@ def build(adir: _pathlib.Path) -> dict:
             birth[k] = p.name
     contrib = {p.name[:16]: p.name for p in (adir / "contribution").glob("*.contribution.md")}
     arc: dict[str, list[str]] = {}
+    arc_files: list[dict] = []
     for p in sorted((adir / "arc").glob("*.json")):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        arc.setdefault(d.get("individual", p.stem)[:16], []).append(p.name)
+        arc_files.append(
+            {
+                "name": p.name,
+                "individual": d.get("individual", p.stem),
+                "genesis_individual": d.get("genesis_individual", p.stem),
+            }
+        )
+        # **两个 id 都登记**：2026-11-18 起文件名用出生 id，更早的用当前 id。
+        for key in {d.get("individual", p.stem)[:16], d.get("genesis_individual", p.stem)[:16]}:
+            arc.setdefault(key, []).append(p.name)
 
     by_id = {r["individual"]: r for r in rows}
     # 以账本为主键，再把三类文件挂上去
     out = []
     for full, r in by_id.items():
         short = full[:16]
+        # 文件名用**出生 id**；老文件用当前 id ⇒ 两个都试
+        short_g = str(r.get("genesis_individual") or full)[:16]
         bc = r.get("birth_commitment")
+        cname = contrib.get(short_g) or contrib.get(short)
+        anames = arc.get(short_g) or arc.get(short) or []
         out.append(
             {
                 "individual": full,
                 "short": short,
+                "genesis_short": short_g,
                 "birth": f"birth/{birth[bc]}" if bc in birth else None,
-                "contribution": f"contribution/{contrib[short]}" if short in contrib else None,
-                "arc": [f"arc/{n}" for n in arc.get(short, [])],
+                "contribution": f"contribution/{cname}" if cname else None,
+                "arc": [f"arc/{n}" for n in anames],
                 "epochs_lived": r.get("epochs_lived"),
                 "qtime": r.get("qtime"),
                 "ending": r.get("ending_why"),
@@ -86,16 +101,18 @@ def build(adir: _pathlib.Path) -> dict:
             }
         )
     # 有档案但不在账本里的（烟雾测试、审计跑）
-    extra = sorted(set(arc) - {x["short"] for x in out})
+    known = {x["short"] for x in out} | {x["genesis_short"] for x in out}
+    extra = sorted({f["individual"][:16] for f in arc_files if f["individual"][:16] not in known})
     out.sort(key=lambda x: x["short"])
     return {
-        "generation": "SiG",
+        "generation": adir.name,
         "archive_dir": str(adir),
         "n_ledger": len(by_id),
         "n_birth": len(birth),
         "n_contribution": len(contrib),
-        "n_arc_files": sum(len(v) for v in arc.values()),
-        "n_arc_individuals": len(arc),
+        # **两个数分开**：同一体可以有 r1/r2 两份档案，合起来说"共 N 位"就是撒谎
+        "n_arc_files": len(arc_files),
+        "n_arc_individuals": len({f["individual"] for f in arc_files}),
         "n_full": sum(1 for x in out if x["birth"] and x["contribution"] and x["arc"]),
         "n_no_arc": sum(1 for x in out if not x["arc"]),
         "n_no_birth": sum(1 for x in out if not x["birth"]),
@@ -105,8 +122,18 @@ def build(adir: _pathlib.Path) -> dict:
 
 
 def main() -> int:
-    idx = build(DEFAULT_DIR)
-    (DEFAULT_DIR / "INDEX.json").write_text(
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--assert-complete",
+        action="store_true",
+        help="**任何一位有账无档就非零退出**。档案是出生条件，不是输出选项。",
+    )
+    ap.add_argument("--dir", type=_pathlib.Path, default=DEFAULT_DIR)
+    a = ap.parse_args()
+    idx = build(a.dir)
+    (a.dir / "INDEX.json").write_text(
         json.dumps(idx, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
     print(
@@ -118,6 +145,10 @@ def main() -> int:
         f"三类齐全: {idx['n_full']} 位 | 无档案: {idx['n_no_arc']} 位 | 无出生档案: {idx['n_no_birth']} 位"
     )
     print(f"有档案不在账本（烟雾/审计跑）: {len(idx['arc_without_ledger'])} 位")
+    if a.assert_complete and idx["n_no_arc"]:
+        missing = [x["short"] for x in idx["individuals"] if not x["arc"]]
+        print(f"\n**档案不全**：{idx['n_no_arc']} 位有账无档 —— {missing[:10]}")
+        return 1
     return 0
 
 
