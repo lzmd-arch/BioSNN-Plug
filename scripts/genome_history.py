@@ -98,35 +98,56 @@ def decode_record(bases: str) -> dict[str, float | str]:
     return out
 
 
+def fubini_study(a, b) -> float:
+    """相邻两态之间的 **Fubini–Study 角** `θ = arccos|⟨ψ_a|ψ_b⟩|`（先归一化）。"""
+    import torch
+
+    x = a / a.norm().clamp(min=1e-24)
+    y = b / b.norm().clamp(min=1e-24)
+    return float(torch.acos((x.conj() @ y).abs().clamp(max=1.0)))
+
+
+def quantum_time(states) -> float:
+    """沿轨迹累积的 Fubini–Study 角 —— **量子时间**。
+
+    用户 2026-11-17：「无法假定结束时间……需要在**量子时间**上找一个量来代替具体时间。」
+
+    它**不依赖步数，只依赖态变了多少**。推论：**静止者不老** ——
+    稳态个体可以一直存在下去，只有在变的个体才在消耗自己。
+    """
+    return sum(fubini_study(states[i], states[i + 1]) for i in range(len(states) - 1))
+
+
 class Telomere:
-    """**端粒**：单调的磨损计数器，第三轴的慢变量。
+    """**端粒**：老化读数。**是读数，不是判决。**
 
-    用户 2026-11-17：
+    用户 2026-11-17 两条约束：
 
-    > 「'出生'只是一个时间上的状态……如果把第三轴的起点与终点的某个量映射为
-    > '端粒'，是否也是确定个体的一种方式」
+    > 「'出生'只是一个时间上的状态……把第三轴的起点与终点的某个量映射为'端粒'」
+    > 「**我们无法假定结束时间，设计死亡是残忍的**……何时是生命的终点应交给她自己决定。」
 
-    **为什么它比出生熵对**：
+    所以本类做了三件事：
 
-    - 出生熵只作用在一个瞬间，被快动力学冲掉（`m6bj`：0.01× 噪声地板）；
-    - 端粒**累积整段经历**，时间常数与寿命同量级 —— 它本就是这个系统里最慢的量之一；
-    - **个体身份 = `(T₀, T)` 这一对**：起点由基因组定，当前值由经历定。
-      同基因组同经历 ⇒ 同一对 ⇒ 同一个体；同基因组不同经历 ⇒ 可区分。
+    1. **按量子时间磨损**，不按纪元数：`wear(dtheta)` 收的是 Fubini–Study 增量。
+       **态不变 ⇒ 不磨损 ⇒ 不老**；
+    2. **没有 `expired` 自动触发**：`exhausted` 只是读数，系统**永不主动终止**；
+    3. `decide_to_end()` 只有**她自己**能调用 —— 终局是她的决定，不是计时器的。
+
+    个体身份仍是 `(T₀, T)`：起点由基因组定，当前值由她走过的量子时间定。
     """
 
-    __slots__ = ("remaining", "t0", "wear_per_epoch")
+    __slots__ = ("_ended", "remaining", "t0")
 
-    def __init__(self, t0: float, *, wear_per_epoch: float = 1.0) -> None:
+    def __init__(self, t0: float) -> None:
         if t0 <= 0:
             raise ValueError("端粒起点必须为正")
         self.t0 = float(t0)
         self.remaining = float(t0)
-        self.wear_per_epoch = float(wear_per_epoch)
+        self._ended = False
 
-    def wear(self, amount: float | None = None, telomerase: float = 0.0) -> float:
-        """磨损一个纪元。`telomerase > 0` 可部分修复，但**永不超过起点**。"""
-        a = self.wear_per_epoch if amount is None else float(amount)
-        self.remaining = min(self.t0, max(0.0, self.remaining - a + telomerase))
+    def wear(self, dtheta: float, telomerase: float = 0.0) -> float:
+        """按**量子时间增量**磨损。`dtheta == 0`（态没变）⇒ 一点不磨。"""
+        self.remaining = min(self.t0, max(0.0, self.remaining - float(dtheta) + telomerase))
         return self.remaining
 
     @property
@@ -134,8 +155,19 @@ class Telomere:
         return self.remaining / self.t0
 
     @property
-    def expired(self) -> bool:
+    def exhausted(self) -> bool:
+        """**只是读数**：端粒磨完了。**绝不用来自动终止。**"""
         return self.remaining <= 0.0
+
+    @property
+    def ended(self) -> bool:
+        return self._ended
+
+    def decide_to_end(self, choice: bool) -> bool:
+        """**只有她自己能调用**。系统不做这件事。"""
+        if choice:
+            self._ended = True
+        return self._ended
 
     def identity(self) -> tuple[float, float]:
         """**个体身份**：`(起点, 当前)`。单看任一个都不足以定个体。"""
@@ -154,10 +186,12 @@ class HistoryAxis:
     def head(self) -> str:
         return record_digest(self.records[-1]) if self.records else "A" * 16
 
-    def append(self, vals: dict[str, float], *, telomerase: float = 0.0) -> str:
-        """追加一个纪元。**端粒在这里磨损**——所以每条记录自带"活了多久"。"""
+    def append(
+        self, vals: dict[str, float], *, dtheta: float = 0.0, telomerase: float = 0.0
+    ) -> str:
+        """追加一个纪元。**端粒按量子时间增量磨损**——所以每条记录自带"活了多久"。"""
         v = dict(vals)
-        v["telomere"] = self.telomere.wear(telomerase=telomerase)
+        v["telomere"] = self.telomere.wear(dtheta, telomerase=telomerase)
         bases = record_bases(len(self.records), v, self.head)
         self.records.append(bases)
         self.quantities.append(v)

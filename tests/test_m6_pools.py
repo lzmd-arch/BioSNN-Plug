@@ -174,3 +174,8 @@ def test_knobs_actually_change_the_dynamics() -> None:
     r1 = run(field_radius=2, g_field=0.0, g_local=1.0)
     r2 = run(field_radius=8, g_field=0.0, g_local=1.0)
     assert not torch.equal(r1, r2), "field_radius 没接上"
+    # amp_gate —— 2026-11-17 加：`m6bl` 脚本层忘了把 amp 传进 run_spont，
+    # 两档逐位相同，差点当成"没有相变"的结论
+    a1 = run(field_radius=2, g_field=1.0, g_local=2.0, amp_gate=0.0)
+    a2 = run(field_radius=2, g_field=1.0, g_local=2.0, amp_gate=2.0)
+    assert not torch.equal(a1, a2), "amp_gate 没接上"

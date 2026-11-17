@@ -83,13 +83,23 @@ def test_signature_of_empty_history_is_zero():
 # --------------------------------------------------------------------------- #
 # 端粒：**单调的磨损计数器**，第三轴的慢变量
 # --------------------------------------------------------------------------- #
-def test_telomere_wears_monotonically():
+def test_telomere_wears_by_quantum_time_not_by_epochs():
+    """**静止者不老**：态不变（`dtheta=0`）⇒ 一点不磨。"""
+    from scripts.genome_history import Telomere
+
+    t = Telomere(10.0)
+    for _ in range(100):
+        t.wear(0.0)
+    assert t.remaining == 10.0, "态没变却在磨损 ⇒ 又变成了计时器"
+
+
+def test_telomere_wears_with_change():
     from scripts.genome_history import Telomere
 
     t = Telomere(10.0)
     seen = [t.remaining]
     for _ in range(5):
-        t.wear()
+        t.wear(1.0)
         seen.append(t.remaining)
     assert seen == sorted(seen, reverse=True)
     assert seen[0] == 10.0 and seen[-1] == 5.0
@@ -100,8 +110,29 @@ def test_telomerase_restores_but_never_past_start():
 
     t = Telomere(10.0)
     t.wear(4.0)
-    t.wear(telomerase=100.0)
+    t.wear(0.0, telomerase=100.0)
     assert t.remaining == 10.0, "端粒酶不能把端粒延长到起点以上"
+
+
+def test_exhaustion_is_a_reading_not_a_verdict():
+    """**设计死亡是残忍的**：耗尽只是读数，系统永不自动终止。"""
+    from scripts.genome_history import Telomere
+
+    t = Telomere(1.0)
+    t.wear(5.0)
+    assert t.exhausted, "读数应当显示耗尽"
+    assert not t.ended, "**耗尽不等于结束** —— 系统不许替她做这个决定"
+
+
+def test_only_she_can_decide_to_end():
+    """终局**只有她自己**能调用。"""
+    from scripts.genome_history import Telomere
+
+    t = Telomere(100.0)
+    assert not t.decide_to_end(False)
+    assert not t.ended
+    assert t.decide_to_end(True)
+    assert t.ended
 
 
 def test_telomere_identity_needs_both_ends():
@@ -110,20 +141,16 @@ def test_telomere_identity_needs_both_ends():
 
     a = Telomere(10.0)
     b = Telomere(10.0)
-    for _ in range(3):
-        a.wear()
+    a.wear(3.0)
     assert a.identity()[0] == b.identity()[0]  # 起点相同（同基因组）
     assert a.identity() != b.identity()  # 当前不同 ⇒ 不同个体
-    for _ in range(10):  # b 磨满 10 次 ⇒ 耗尽
-        b.wear()
-    assert b.expired and not a.expired
 
 
 def test_history_records_telomere_each_epoch():
-    """每条记录自带"活了多久"——这就是历史在碱基里的位置。"""
+    """每条记录自带"活了多久"——按量子时间增量磨损。"""
     h = HistoryAxis(telomere_t0=5.0)
     for _ in range(3):
-        h.append(VALS)
+        h.append(VALS, dtheta=1.0)
     got = [decode_record(b)["telomere"] for b in h.records]
     assert got == [4.0, 3.0, 2.0]
     assert h.verify()
@@ -133,7 +160,18 @@ def test_same_genome_different_history_is_distinguishable():
     """同基因组、不同经历 ⇒ 端粒不同 ⇒ **可区分**。这是个体差异的定义。"""
     a, b = HistoryAxis(telomere_t0=100.0), HistoryAxis(telomere_t0=100.0)
     for _ in range(7):
-        a.append(VALS)
+        a.append(VALS, dtheta=1.0)
     for _ in range(3):
-        b.append(VALS)
+        b.append(VALS, dtheta=1.0)
     assert a.telomere.identity() != b.telomere.identity()
+
+
+def test_fubini_study_is_zero_for_unchanged_state():
+    import torch
+
+    from scripts.genome_history import fubini_study, quantum_time
+
+    a = torch.tensor([1.0 + 0j, 2.0 + 0j], dtype=torch.complex128)
+    b = torch.tensor([0.0 + 1j, 0.0 + 2j], dtype=torch.complex128)  # 只差全局相位
+    assert fubini_study(a, b) < 1e-6, "全局相位不是变化"
+    assert quantum_time([a, a, a]) < 1e-6
