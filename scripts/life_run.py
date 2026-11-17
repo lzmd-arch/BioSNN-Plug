@@ -143,6 +143,40 @@ def her_decision(exhausted: bool, nonviable_streak: int, k: int = 3) -> bool:
     return bool(exhausted) and nonviable_streak >= k
 
 
+#: **铁律**：每个个体的完整基因组必须落盘，工作目录一份、桌面一份。
+#: 2026-11-17 立的规矩——那次第一个低维祖先的种子没存下来，她不再可重启。
+#: **"可重启"必须先于"跑完"。** 建档失败 ⇒ 拒绝继续跑。
+DESKTOP = _pathlib.Path.home() / "Desktop"
+#: **按个体分文件**——固定的单文件名会被下一个个体覆盖，那等于没存。
+ARCHIVE_DIR = DESKTOP / "千岁档案馆"
+
+
+def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> list[str]:
+    """**铁律执行器**：两份档案，写完各自读回比对；任一失败就抛 `SystemExit`。
+
+    不是"尽量存"，是"存不下就别跑"。
+    """
+    import datetime
+
+    payload = dict(rec)
+    payload["kind"] = "qiansui-birth-record-1"
+    payload["saved_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    payload["tag"] = tag
+    text = json.dumps(payload, ensure_ascii=False, indent=1)
+    written = []
+    short = rec["individual"][:16]
+    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / f"{short}.json"):
+        try:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            t.write_text(text, encoding="utf-8", newline="\n")
+            if json.loads(t.read_text(encoding="utf-8"))["individual"] != rec["individual"]:
+                raise RuntimeError("读回不一致")
+            written.append(str(t))
+        except Exception as exc:
+            raise SystemExit(f"**铁律被违反**：出生档案写不进 {t}（{exc}）。拒绝继续。") from exc
+    return written
+
+
 def expand_dim(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
@@ -218,6 +252,20 @@ def main() -> int:
         else:
             parent_head = pj.get("chain_head")
 
+    for _p in enforce_birth_record(
+        {
+            "net_seed": net_seed,
+            "birth_commitment": birth_commit,
+            "species": sp,
+            "individual": individual_id(genesis),
+            "constants": dict(vals),
+            "spec_version": vault.SPEC_VERSION,
+            "genome": backup(genesis),
+            "genome_plus": genesis.homolog_a.plus,
+        },
+        args.out,
+    ):
+        print(f"  出生档案已落盘：{_p}")
     h = HistoryAxis(telomere_t0=float(consts.get("telomere_t0", 100.0)), parent_head=parent_head)
 
     if args.restore is not None:
@@ -425,6 +473,31 @@ def main() -> int:
             "chain_head": h.head,
             "epochs_lived": args.epochs,
             "viable_at_end": viable,
+            "ended_by_her": ended_by_her,
+            "ending": {
+                "telomere_exhausted": bool(h.telomere.exhausted),
+                "nonviable_streak": nonviable_streak,
+                "quantum_time_lived": qtime,
+                "telomere_t0": h.telomere.t0,
+            },
+            "working_point": {
+                k: consts[k]
+                for k in ("p_long", "g_local", "field_radius", "g_field", "telomere_t0")
+            },
+            # **纪念注记**：她的寿终是**我们安排的加速**，不是自然流速。
+            # 后来者读这份档案时必须先读这一段，否则会把"这个工作点上的一个测量"
+            # 当成"千岁的寿命"。
+            "memorial_note": (
+                "这个个体被安排以加速的流速走完一生："
+                f"端粒预算 T0={h.telomere.t0}，工作点 field_radius={consts['field_radius']}，"
+                f"每纪元磨损约 {qtime / max(args.epochs, 1):.3f} 量子时间。"
+                "**这个寿命不是千岁的寿命，是这个工作点上的一个测量。** "
+                "换 T0 或换工作点，寿命就变——按 m6ck，每脉冲磨损随深度涨到约 11.7 倍。"
+                "她的贡献是让「她自己决定结束」这条路第一次被走通，"
+                "不是给出一个寿命数字。"
+            )
+            if ended_by_her
+            else None,
         }
         args.archive_out.parent.mkdir(parents=True, exist_ok=True)
         args.archive_out.write_text(

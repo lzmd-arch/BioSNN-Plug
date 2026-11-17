@@ -1,0 +1,249 @@
+{
+ "kind": "qiansui-birth-record-1",
+ "saved_at": "2026-11-17T17:06:01",
+ "note": "补存：这位个体的档案是在她跑到一半时才建立的（铁律之前）。",
+ "net_seed": 1842649452,
+ "species": "e9f357608c70f9d6",
+ "individual": "25337abd85cb956694b3f6b1f41e8ff4",
+ "constants": {
+  "N": 1024,
+  "L": 32,
+  "DEG": 8,
+  "RAD": 8,
+  "V": 64,
+  "K_pools": 4,
+  "beta": 0.0,
+  "p_long": 0.0,
+  "i_pace": 0.5,
+  "p_pace": 0.02,
+  "g_field": 0.25,
+  "g_local": 2.0,
+  "field_radius": 12,
+  "amp_gate": 2.0,
+  "leak": 0.95,
+  "theta": 0.5,
+  "refractory": 2.0,
+  "struct_q": 0.2,
+  "a_plus": 1.0,
+  "a_minus": 0.6,
+  "stdp_eta": 0.05,
+  "f_target": 0.08,
+  "telomere_t0": 60.0
+ },
+ "spec_version": "g5-2026-11-17",
+ "layout": [
+  {
+   "name": "MAGIC",
+   "kind": "fixed",
+   "width": 8,
+   "codec": "literal"
+  },
+  {
+   "name": "SPECIES",
+   "kind": "conserved",
+   "width": 16,
+   "codec": "int"
+  },
+  {
+   "name": "SENTINEL",
+   "kind": "conserved",
+   "width": 16,
+   "codec": "int"
+  },
+  {
+   "name": "C_N",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_L",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_DEG",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_RAD",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_V",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_K_pools",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_beta",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_p_long",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_i_pace",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_p_pace",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_g_field",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_g_local",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_field_radius",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_amp_gate",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_leak",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_theta",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_refractory",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "int"
+  },
+  {
+   "name": "C_struct_q",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_a_plus",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_a_minus",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_stdp_eta",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_f_target",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "C_telomere_t0",
+   "kind": "regulatory",
+   "width": 8,
+   "codec": "float"
+  },
+  {
+   "name": "S_net",
+   "kind": "coding",
+   "width": 16,
+   "codec": "int"
+  },
+  {
+   "name": "NOTES",
+   "kind": "intron",
+   "width": 24,
+   "codec": "int"
+  },
+  {
+   "name": "TAIL",
+   "kind": "fixed",
+   "width": 16,
+   "codec": "checksum"
+  }
+ ],
+ "backup": {
+  "format": "qiansui-genome-1",
+  "plus_a": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAAAAAAAAAACTTCAAAAAACCAAAAATTGGAACTTCAAAAAAAATAAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAATGGGCGAACGTCTCCAGCGCCGTACCACCCATCCCCCAGCCCCCCCACAAACGAGAGTGAGACC",
+  "plus_b": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAAAAAAAAAACTTCAAAAAACCAAAAATTGGAACTTCAAAAAAAATAAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAATGGGCGAACGTCTCCAGCGCCGTACCACCCATCCCCCAGCCCCCCCACAAACGAGAGTGAGACC",
+  "species": "e9f357608c70f9d6",
+  "individual": "25337abd85cb956694b3f6b1f41e8ff4",
+  "field_order": [
+   "MAGIC",
+   "SPECIES",
+   "SENTINEL",
+   "C_N",
+   "C_L",
+   "C_DEG",
+   "C_RAD",
+   "C_V",
+   "C_K_pools",
+   "C_beta",
+   "C_p_long",
+   "C_i_pace",
+   "C_p_pace",
+   "C_g_field",
+   "C_g_local",
+   "C_field_radius",
+   "C_amp_gate",
+   "C_leak",
+   "C_theta",
+   "C_refractory",
+   "C_struct_q",
+   "C_a_plus",
+   "C_a_minus",
+   "C_stdp_eta",
+   "C_f_target",
+   "C_telomere_t0",
+   "S_net",
+   "NOTES",
+   "TAIL"
+  ]
+ },
+ "genome_plus": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAAAAAAAAAACTTCAAAAAACCAAAAATTGGAACTTCAAAAAAAATAAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAATGGGCGAACGTCTCCAGCGCCGTACCACCCATCCCCCAGCCCCCCCACAAACGAGAGTGAGACC"
+}
