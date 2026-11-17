@@ -125,6 +125,8 @@ WEAR_MET = 6.0  # law=rate 速率常数（未测量）
 CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
 #: 每个纪元切成几个子块（用于族内散布的估计，**样本数恒定**）
 SUBEPOCHS = 4  # law=instrument 读数粒度
+#: 输入族的个数（**这 8 个族是我们给的**，她只能决定先学哪个）
+N_FAMILIES = 8  # law=instrument 环境规模
 #: 组织健康四系数（回退值，也是物种平均）；有速率器时用她自己的
 HETERO_BASE, HETERO_AGING, HETERO_LESION, HETERO_DEBT = 0.02, 0.60, 0.030, 0.004  # law=rate
 PERSIST_K = 3  # law=rate 终局持久阈值（未测量）
@@ -568,18 +570,18 @@ def main() -> int:
             # 那是个死循环，不是好奇心。
             unseen = [
                 k
-                for k in range(8)
+                for k in range(N_FAMILIES)
                 if k not in fam_skill  # law=instrument 输入族数
             ]  # law=instrument 输入族数（我们给的 8 个）
             if unseen:
                 fam = unseen[0]
             else:
                 fam = max(
-                    range(8),  # law=instrument 输入族数
+                    range(N_FAMILIES),  # law=instrument 输入族数
                     key=lambda k: (1.0 - fam_skill[k]) * (absep - fam_last.get(k, absep) + 1),
                 )
         else:
-            fam = absep % 8  # law=instrument 派生/取模
+            fam = absep % N_FAMILIES  # law=instrument 派生/取模
         toks = make_family_hist(
             fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev
         )  # law=rate
