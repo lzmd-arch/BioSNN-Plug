@@ -261,6 +261,12 @@ def main() -> int:
         default=1,
         help="1 = 每纪元把这一纪元的指纹追加进内含子（**基因组随历史变长**）",
     )
+    ap.add_argument(
+        "--sig",
+        type=int,
+        default=1,
+        help="1 = 用 SiG 的基因产物给参数（默认）；0 = 用旧版定宽常数",
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -282,6 +288,16 @@ def main() -> int:
     if args.t0 > 0:
         vals["telomere_t0"] = args.t0
     vals.update(seeds)
+
+    # **SiG**：参数由基因产物给，不由定宽字段给
+    sig_segment = ""
+    if args.sig:
+        from scripts.silicon_genome import birth as _sig_birth
+        from scripts.silicon_genome import engine_params as _sig_params
+
+        sig_segment = _sig_birth(net_seed, n_organs=6, telomere_repeats=60)
+        vals.update(_sig_params(sig_segment))
+
     genesis = Genome.build(vals, layout)
     ref = dict(vals)
     sp = species_barcode(genesis.homolog_a.plus, layout)
@@ -306,6 +322,7 @@ def main() -> int:
             "spec_version": vault.SPEC_VERSION,
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
+            "sig": sig_segment,
         },
         args.out,
     ):
@@ -561,6 +578,7 @@ def main() -> int:
             "quantities": h.quantities,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
+            "sig": sig_segment,
             "parent_head": h.parent_head,
             "chain_head": h.head,
             "epochs_lived": args.epochs,
@@ -571,6 +589,7 @@ def main() -> int:
                 "nonviable_streak": nonviable_streak,
                 "quantum_time_lived": qtime,
                 "telomere_t0": h.telomere.t0,
+                "sig": sig_segment,
             },
             "working_point": {
                 k: consts[k]

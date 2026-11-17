@@ -277,6 +277,19 @@ def _draw(g, n: int) -> str:
     )
 
 
+def _draw_code(g, codons: int) -> str:
+    """抽一段**不含内部终止**的码体。
+
+    真实基因不含内部终止子；随机序列几乎必然撞上（3/64），
+    直接 `_draw` 会让绝大多数器不表达。**这里重抽到干净为止。**
+    """
+    for _ in range(200):
+        seq = _draw(g, codons * CODON)
+        if not any(seq[i : i + 3] in _STOPS for i in range(0, len(seq) - 2, 3)):
+            return seq
+    return "GTT" * codons
+
+
 def birth(
     seed: int,
     n_organs: int = 6,
@@ -296,9 +309,9 @@ def birth(
     prom = [PROMOTER_CORE + _draw(g, 0) for _ in range(n_organs)]
     rail_a, rail_b = [], []
     for i in range(n_organs):
-        code_a = _draw(g, code_codons * CODON)
+        code_a = _draw_code(g, code_codons)
         # 前 `hetero_loci` 个器上轨B 重抽一次 ⇒ **出生即杂合**
-        code_b = _draw(g, code_codons * CODON) if i < hetero_loci else code_a
+        code_b = _draw_code(g, code_codons) if i < hetero_loci else code_a
         rail_a.append(build_organ(prom[i], code_a, ""))
         rail_b.append(build_organ(prom[i], code_b, ""))
     return build_segment(rail_a, rail_b, telomere_repeats, _digest_species(seed))
@@ -342,3 +355,29 @@ def kernel_seed(segment: str) -> int:
     import hashlib as _h
 
     return int.from_bytes(_h.sha256(segment.encode()).digest()[:8], "big")
+
+
+# --------------------------------------------------------------------------- #
+# 器 → 引擎参数（器官映射）
+# --------------------------------------------------------------------------- #
+#: 前几个器固定映射到引擎参数。**参数由基因产物给，不由定宽字段给。**
+ORGAN_MAP = (
+    ("field_radius", 8.0, 22.0),
+    ("g_field", 0.05, 1.0),
+    ("g_local", 0.0, 8.0),
+    ("p_long", 0.0, 0.5),
+    ("telomere_t0", 30.0, 90.0),
+)
+
+
+def engine_params(segment: str) -> dict[str, float]:
+    """**从段到引擎参数**：每个器表达出一个 [0,1]，按 `ORGAN_MAP` 线性映射。
+
+    这是 SiG 接到动力学上的唯一接口。**没有定宽字段，只有产物。**
+    """
+    vals = express(segment)
+    out: dict[str, float] = {}
+    for i, (name, lo, hi) in enumerate(ORGAN_MAP):
+        v = vals[i] if i < len(vals) else 0.0
+        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+    return out
