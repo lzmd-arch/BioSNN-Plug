@@ -317,6 +317,12 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--attend",
+        type=int,
+        default=0,
+        help="1 = 注意门：下一个纪元去看她**最不理解**的那个输入族（顺序由她定）",
+    )
+    ap.add_argument(
         "--organs",
         type=int,
         default=22,  # law=instrument 默认器数
@@ -510,6 +516,8 @@ def main() -> int:
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
+    fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
+    fam_last: dict[int, int] = {}  # 上一次去看这个家族是哪个纪元（陈旧度的来源）
     fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
     dmg_acc = 0.0  # 碱基损伤的小数累积（损伤率 < 1 位/纪元时的正确做法）
     n_repairs = 0
@@ -551,7 +559,23 @@ def main() -> int:
     _t0 = _time.time()
     for ep in range(args.epochs):
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
-        fam = absep % 8  # law=instrument 派生/取模
+        # **注意门**（`--attend 1`）：下一个纪元去看**她最不理解**的那个家族。
+        # 这是"自主学习"里"学什么"的最小实现——**但只决定顺序，不决定内容**：
+        # 8 个家族仍然是我们给的。**这句话不许再往前说一步。**
+        if args.attend:
+            # **"最不理解" 必须乘上"多久没去看"**。
+            # 只按 `skill` 排会让她**停在一个家族上不动**（实测：8 个纪元后一直选 7）。
+            # 那是个死循环，不是好奇心。
+            unseen = [k for k in range(8) if k not in fam_skill]
+            if unseen:
+                fam = unseen[0]
+            else:
+                fam = max(
+                    range(8),
+                    key=lambda k: (1.0 - fam_skill[k]) * (absep - fam_last.get(k, absep) + 1),
+                )
+        else:
+            fam = absep % 8  # law=instrument 派生/取模
         toks = make_family_hist(
             fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev
         )  # law=rate
@@ -682,6 +706,11 @@ def main() -> int:
             else None
         )
         sep = smod.separation(within, fam_means, fam)
+        fam_last[fam] = absep
+        prev_k = fam_skill.get(fam)
+        fam_skill[fam] = (
+            float(reading.skill) if prev_k is None else 0.7 * prev_k + 0.3 * float(reading.skill)
+        )
         fam_means[fam] = state.detach().cpu()
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
         qtime += dtheta
@@ -772,6 +801,8 @@ def main() -> int:
             "signal": round(reading.signal, 4),  # law=rate
             "gloc": round(g_local_eff, 4),  # law=rate
             "sep": round(sep, 5) if sep == sep else -1.0,
+            "fam": fam,
+            "famskill": round(fam_skill.get(fam, 0.0), 4),
             "stdp": round(stdp_eff, 6),
             "dmg": n_subs,
             "rep": rep_budget,
