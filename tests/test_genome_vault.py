@@ -10,13 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
-import torch
 
-pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.genome_vault import (
+from scripts.genome_vault import (  # noqa: E402
     CONSTANTS,
     GATES,
     SPEC_VERSION,

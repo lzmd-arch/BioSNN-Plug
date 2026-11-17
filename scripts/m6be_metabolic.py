@@ -80,6 +80,36 @@ def occupancy_entropy(blocks: list[torch.Tensor]) -> tuple[float, list[float]]:
     return ep, hs
 
 
+def entropy_production(snaps: torch.Tensor, nb: int = 8, nlev: int = 8) -> float:
+    """**真正的熵产生** `σ = Σ π_i P_ij ln(P_ij / P_ji)`，从粗粒化轨迹的转移矩阵估。
+
+    与 `occupancy_entropy` 的差值口径不同：那个是"占用熵的变化"，可正可负；
+    这个对稳态系统**必然 ≥ 0**，是热力学意义上的代价。
+
+    用**逐步**符号（不是时间块），否则样本数不够估转移矩阵。
+    """
+    B, Nn, T = snaps.shape
+    step = max(T // 8, 8)
+    sub = snaps[:, :, ::step].permute(0, 2, 1)  # (B, T', N)
+    coarse = spatial_bins(sub.reshape(-1, Nn).contiguous()).reshape(B, -1, 64)
+    flat = coarse.reshape(-1, 64)  # (B*T', 64)
+    qs = torch.quantile(flat, torch.linspace(0, 1, nlev + 1)[1:-1], dim=0)
+    idx = torch.stack([torch.bucketize(flat[:, b].contiguous(), qs[:, b]) for b in range(64)], 1)
+    sym = idx.reshape(B, -1, 64)  # (B, T', 64)
+    trans = torch.zeros(nlev, nlev)
+    for b in range(64):
+        a = sym[:, :-1, b].reshape(-1)
+        c = sym[:, 1:, b].reshape(-1)
+        trans += torch.zeros(nlev, nlev).index_put_(
+            (a, c), torch.ones_like(a, dtype=torch.float32), accumulate=True
+        )
+    P = trans / trans.sum(1, keepdim=True).clamp(min=1.0)
+    pi = P.sum(1) / P.sum()
+    mask = (P > 0) & (P.t() > 0)
+    ratio = torch.where(mask, P / P.t().clamp(min=1e-12), torch.ones_like(P))
+    return float((pi.unsqueeze(1) * torch.where(mask, P * ratio.log(), torch.zeros_like(P))).sum())
+
+
 @torch.no_grad()
 def collect(seed: int, amp: float, per_fam: int, dev: str):
     net = build_pools(seed, dev, K, 0.0, p_long=P_LONG)
@@ -128,6 +158,7 @@ def main() -> int:
             snaps, Y, firing = collect(sd, amp, args.per_fam, dev)
             blocks = block_states(snaps)
             ep, hs = occupancy_entropy(blocks)
+            sigma = entropy_production(snaps)
             perm = torch.randperm(Y.shape[0], generator=torch.Generator().manual_seed(51 + sd))
             cut = int(Y.shape[0] * 0.75)
             per_block = [spatial_bins(b.contiguous()) for b in blocks]
@@ -136,6 +167,7 @@ def main() -> int:
                 {
                     "seed": sd,
                     "ep": ep,
+                    "sigma": sigma,
                     "h0": hs[0],
                     "h_last": hs[-1],
                     "firing": firing,
@@ -155,7 +187,7 @@ def main() -> int:
         v["amp"] = amp
         res["cells"][f"amp={amp:g}"] = v
         print(
-            f"  => amp={amp:g}: 熵生产 {v['ep']:+.4f} 个体性 {v['mlp']:.3f}"
+            f"  => amp={amp:g}: 熵差 {v['ep']:+.4f} σ {v['sigma']:+.4f} 个体性 {v['mlp']:.3f}"
             f"（首块 {v['mlp_first']:.3f}，底板 {v['floor']:.3f}）发放 {v['firing']:.4f}",
             flush=True,
         )
@@ -175,7 +207,12 @@ def main() -> int:
     if len(inwin) < 3:
         return 0
     eps = [(c[k]["amp"], c[k]["ep"]) for k in inwin]
-    print("  熵生产曲线：" + "  ".join(f"{a:g}:{e:+.3f}" for a, e in eps))
+    print("  熵差曲线：" + "  ".join(f"{a:g}:{e:+.3f}" for a, e in eps))
+    sig = [(c[k]["amp"], c[k]["sigma"]) for k in inwin]
+    print("  **σ（真熵产生）曲线**：" + "  ".join(f"{a:g}:{e:+.4f}" for a, e in sig))
+    print(
+        f"  MS-4 σ 全档非负：{'过（符合第二定律）' if all(e >= -1e-6 for _a, e in sig) else '**出现负值 ⇒ 估计器有问题**'}"
+    )
     peak = max(range(len(eps)), key=lambda i: eps[i][1])
     mid = 0 < peak < len(eps) - 1
     print(
