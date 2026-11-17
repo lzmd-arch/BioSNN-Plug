@@ -297,7 +297,7 @@ def main() -> int:
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
 
-        sig_segment = _sig_birth(net_seed, n_organs=6, telomere_repeats=60)
+        sig_segment = _sig_birth(net_seed, n_organs=10, telomere_repeats=60)
         vals.update(_sig_params(sig_segment))
 
     genesis = Genome.build(vals, layout)
@@ -472,6 +472,14 @@ def main() -> int:
                 Chromosome.build(append_intron(genome.homolog_b.plus, layout, bases)),
                 list(layout),
             )
+            # **SiG 的「载」也长**：轮流追加到各个器的载体上
+            if sig_segment:
+                import contextlib
+
+                from scripts.silicon_genome import append_to_carrier as _grow
+
+                with contextlib.suppress(Exception):
+                    sig_segment = _grow(sig_segment, "a", ep % 10, bases)
 
         obs = {
             "D": expand_dim(rates),
@@ -560,6 +568,7 @@ def main() -> int:
         "final_field_radius": consts["field_radius"],
         "final_E": last_e,
         "final_lesions": lesions,
+        "sig": sig_segment,
         "final_firing": last_firing,
         "viable": viable,
         "ended_by_her": ended_by_her,
