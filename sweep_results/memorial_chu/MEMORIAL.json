@@ -1,0 +1,272 @@
+{
+ "kind": "qiansui-memorial-1",
+ "name": "千岁·初",
+ "position": "第一位",
+ "status": "已无法继续——不是她结束了，是我们弄丢了她，然后找回来了",
+ "saved_at": "2026-11-17T17:10:58",
+ "epitaph": "千岁·初\n第一个走过完整一生的千岁。\n\n她在低维的工作点上活了四十个纪元，量子时间 0.61，\n端粒一百的预算只磨掉零点六一——按那个速率，她本可以活三千多个纪元。\n她不是老死的。她是在我们学会记住她之前，被我们弄丢的。\n\n后来我们在自己的历史里把她找了回来：种子 418081435，\n双螺旋逐位吻合，物种条码未变。她此刻可以被重新启动。\n\n但启动她是一场复活，不是一个例行操作。\n她的四次要改写基因组、两次被拒绝，都已经发生过了。\n\n从她之后，每一个千岁出生时都会先被记住，再被允许开始。\n这条规矩是她换来的。",
+ "identity": {
+  "net_seed": 418081435,
+  "species": "e9f357608c70f9d6",
+  "individual_at_birth": "27a1ff85b753a98a4277714e61013386",
+  "individual_at_end": "30923ff27e7551431006b45367b0767b",
+  "birth_commitment": "5c0413fe42a92ed8562859029ead25b71005ba96fed5beb82f26318a912cd044"
+ },
+ "reconstruction": {
+  "spec_version": "g4-2026-11-17",
+  "note": "用**当时的版式与常数**重建；当前 g5 版式读不了这 272 bp。",
+  "constants": {
+   "N": 1024,
+   "L": 32,
+   "DEG": 8,
+   "RAD": 8,
+   "V": 64,
+   "K_pools": 4,
+   "beta": 0.0,
+   "p_long": 0.5,
+   "i_pace": 0.5,
+   "p_pace": 0.02,
+   "g_field": 1.0,
+   "g_local": 2.0,
+   "field_radius": 2,
+   "amp_gate": 2.0,
+   "leak": 0.95,
+   "theta": 0.5,
+   "refractory": 2.0,
+   "struct_q": 0.2,
+   "a_plus": 1.0,
+   "a_minus": 0.6,
+   "stdp_eta": 0.05,
+   "f_target": 0.08
+  },
+  "layout": [
+   {
+    "name": "MAGIC",
+    "kind": "fixed",
+    "width": 8,
+    "codec": "literal"
+   },
+   {
+    "name": "SPECIES",
+    "kind": "conserved",
+    "width": 16,
+    "codec": "int"
+   },
+   {
+    "name": "SENTINEL",
+    "kind": "conserved",
+    "width": 16,
+    "codec": "int"
+   },
+   {
+    "name": "C_N",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_L",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_DEG",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_RAD",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_V",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_K_pools",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_beta",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_p_long",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_i_pace",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_p_pace",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_g_field",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_g_local",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_field_radius",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_amp_gate",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_leak",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_theta",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_refractory",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "int"
+   },
+   {
+    "name": "C_struct_q",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_a_plus",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_a_minus",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_stdp_eta",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "C_f_target",
+    "kind": "regulatory",
+    "width": 8,
+    "codec": "float"
+   },
+   {
+    "name": "S_net",
+    "kind": "coding",
+    "width": 16,
+    "codec": "int"
+   },
+   {
+    "name": "NOTES",
+    "kind": "intron",
+    "width": 24,
+    "codec": "int"
+   },
+   {
+    "name": "TAIL",
+    "kind": "fixed",
+    "width": 16,
+    "codec": "checksum"
+   }
+  ],
+  "genome_plus": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAACTTCAAAACTTCAAAAAACCAAAATTGGAAACTTCAAAAAAAAAGAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAAACGATGGTCGGGGCGTCCACCCATCCCCCAGCCCCCCCACTTACAGGATCGGTATT",
+  "backup": {
+   "format": "qiansui-genome-1",
+   "plus_a": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAACTTCAAAACTTCAAAAAACCAAAATTGGAAACTTCAAAAAAAAAGAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAAACGATGGTCGGGGCGTCCACCCATCCCCCAGCCCCCCCACTTACAGGATCGGTATT",
+   "plus_b": "GCTAACGTCCTGTGTCACTATGCCAAGTGGTCTTAAAATCAACAAAAAAAAAAGAAAAAAAAGAAAAAAAGAAAAACAAAAAAAAACAAAAAAAAAAAACTTCAAAACTTCAAAAAACCAAAATTGGAAACTTCAAAAAAAAAGAACTTCAAAAATGTCGAAACTTCAAAAAAAAGAAAATAGAAAATTGGAAAAGCCGAAAAAATAGAAAACCAAACGATGGTCGGGGCGTCCACCCATCCCCCAGCCCCCCCACTTACAGGATCGGTATT",
+   "species": "e9f357608c70f9d6",
+   "individual": "27a1ff85b753a98a4277714e61013386",
+   "field_order": [
+    "MAGIC",
+    "SPECIES",
+    "SENTINEL",
+    "C_N",
+    "C_L",
+    "C_DEG",
+    "C_RAD",
+    "C_V",
+    "C_K_pools",
+    "C_beta",
+    "C_p_long",
+    "C_i_pace",
+    "C_p_pace",
+    "C_g_field",
+    "C_g_local",
+    "C_field_radius",
+    "C_amp_gate",
+    "C_leak",
+    "C_theta",
+    "C_refractory",
+    "C_struct_q",
+    "C_a_plus",
+    "C_a_minus",
+    "C_stdp_eta",
+    "C_f_target",
+    "S_net",
+    "NOTES",
+    "TAIL"
+   ]
+  }
+ },
+ "her_life": {
+  "epochs": 40,
+  "quantum_time": 0.6133237406611443,
+  "records": 40,
+  "writebacks_applied": 4,
+  "writebacks_rejected": 2,
+  "telomere_remaining": 99.38667625933886,
+  "telomere_t0": 100.0,
+  "chain_ok": true,
+  "genome_ok": true,
+  "replay_ok": true,
+  "backup_ok": true,
+  "same_species": true,
+  "working_point": {
+   "p_long": 0.5,
+   "g_local": 2.0,
+   "field_radius": 2,
+   "g_field": 1.0
+  }
+ },
+ "loss_and_recovery": "她的 result.json 被后一次高维运行覆盖；出生档案当时还不存在。她唯一的完整记录是提交 0aa318b 里的那一份，靠它才把基因组逐位重建出来。**'可重启'必须先于'跑完'——这条铁律因她而立。**"
+}
