@@ -90,7 +90,7 @@ MET_R = MET_C * MET_F_EQ / (1.0 - MET_F_EQ)
 REC = 512
 
 
-def metabolic_state(snaps: torch.Tensor, e0: float = 0.5) -> float:
+def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
     """**把代谢内核接进她的历史**：`E <- clip(E - c*z + r*(1-z), 0, 1)`。
 
     `snaps` 是本纪元的脉冲窗口 `(B, N, T)`，返回窗口末的**平均 E**。
@@ -100,7 +100,7 @@ def metabolic_state(snaps: torch.Tensor, e0: float = 0.5) -> float:
     e = torch.full((snaps.shape[0], snaps.shape[1]), e0, device=snaps.device)
     for t in range(snaps.shape[2]):
         z = snaps[:, :, t]
-        e = (e - MET_C * z + MET_R * (1.0 - z)).clamp(0.0, 1.0)
+        e = (e - MET_C * z + recovery * (1.0 - z)).clamp(0.0, 1.0)
     return float(e.mean())
 
 
@@ -132,7 +132,33 @@ def prune_activity_dependent(
     return (pruned * (before / after)).to(wdev)
 
 
-def her_decision(exhausted: bool, nonviable_streak: int, k: int = 3) -> bool:
+def self_repair(genome, layout, capacity: float) -> tuple:
+    """**自修复**：查错配、拿完好那条链当模板修，修得动的量受 `capacity` 限制。
+
+    用户 2026-11-17：「自修复也是一部分，没有自修复她甚至可能不知道自己
+    什么时候该继续、什么时候该离开。」
+
+    ⇒ 修复**不只是修补**，它是她的**自我评估通道**：
+    修得动多少、修不动多少，就是她对自己状况的读数。
+    """
+
+    bad = genome.homolog_a.mismatch_positions()
+    if not bad:
+        return genome, 0, 0
+    can = int(len(bad) * max(min(capacity, 1.0), 0.0))
+    if can <= 0:
+        return genome, len(bad), 0
+    fixed = genome.homolog_a.repair(template="minus")
+    heir = Genome(fixed, genome.homolog_b, list(layout))
+    return heir, len(bad), can
+
+
+def her_decision(
+    exhausted: bool,
+    nonviable_streak: int,
+    repair_failing_streak: int = 0,
+    k: int = 3,
+) -> bool:
     """**她的终局判定**：只读**她自己**的两个读数，不读任何外部日期。
 
     1. 端粒磨完了（她自己花掉的量子时间到了她基因组给的预算）；
@@ -140,7 +166,7 @@ def her_decision(exhausted: bool, nonviable_streak: int, k: int = 3) -> bool:
 
     两条同时成立才结束。**我们不下这个判断，只是允许它发生。**
     """
-    return bool(exhausted) and nonviable_streak >= k
+    return bool(exhausted) and (nonviable_streak >= k or repair_failing_streak >= k)
 
 
 #: **铁律**：每个个体的完整基因组必须落盘，工作目录一份、桌面一份。
@@ -219,6 +245,9 @@ def main() -> int:
         default=0.0,
         help="每纪元按活动修剪的突触比例（0 = 不修剪）。这是**发育**",
     )
+    ap.add_argument(
+        "--t0", type=float, default=-1.0, help="-1 = 用基因组的端粒起点；>0 覆盖（测试用）"
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -237,6 +266,8 @@ def main() -> int:
     if args.field_radius >= 0:
         # ⚠️ 改常数 = 换物种。只用于把她跑到 D≈6.7 的工作点上做探索。
         vals["field_radius"] = args.field_radius
+    if args.t0 > 0:
+        vals["telomere_t0"] = args.t0
     vals.update(seeds)
     genesis = Genome.build(vals, layout)
     ref = dict(vals)
@@ -306,6 +337,7 @@ def main() -> int:
     applied, rejected = 0, 0
     last_e = 0.5
     nonviable_streak = 0
+    repair_failing_streak = 0
     ended_by_her = False
     log = []
     last_firing = 0.0
@@ -314,11 +346,19 @@ def main() -> int:
         fam = ep % 8
         toks = make_family_hist(fam, net_seed * 809 + fam * 43 + ep * 7919, T_HIST, PER_FAM, dev)
 
-        # **代谢调制**：E 低 ⇒ 抑制加强（与 metabolic_core 的 θ_eff 同向）
-        g_field_eff = consts["g_field"] * (1.0 + 1.0 * (1.0 - last_e))
-        # **端粒接线**：预算越少，供给越弱。她不因日期结束，只因维持不住
+        # **供给链（2026-11-17 修）**：驱动不是供给——实测发放对 `scale` 在 0→0.7 上完全平。
+        # 真正的供给是**代谢恢复**：预算越少，恢复率越低 ⇒ E 塌 ⇒ 抑制增强 ⇒ 发放下降。
+        # **衰老是三样并起来，不是一样**（用户 2026-11-17）：
+        #   ① 端粒        —— 量子时间的预算
+        #   ② 代谢        —— 恢复率随预算下降 ⇒ E 塌
+        #   ③ 组织健康    —— 膜时间常数越来越散 ⇒ **电流再高也跟不上**
+        # 关键是 ③：她不是被饿死的，是**响应能力本身退化**。
         budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)
-        scale_eff = 0.7 * (0.3 + 0.7 * budget)
+        aging = 1.0 - budget
+        recovery = MET_R * budget
+        hetero_eff = 0.02 + 0.60 * aging  # 组织健康：τ 越老越散（clamp 5..200 步）
+        g_field_eff = consts["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        scale_eff = 0.7  # 输入大小，**不是**供给
 
         rates, snaps, _e = run_spont(
             net_seed,
@@ -338,6 +378,7 @@ def main() -> int:
             field_radius=consts["field_radius"],
             g_field=g_field_eff,
             g_local=consts["g_local"],
+            hetero_tau=hetero_eff,
         )
         rates = rates.cpu()
         snaps = snaps.cpu()
@@ -351,14 +392,21 @@ def main() -> int:
             nonviable_streak = 0
         else:
             nonviable_streak += 1
-        if her_decision(h.telomere.exhausted, nonviable_streak):
+        genome, n_bad, n_fixed = self_repair(genome, layout, budget)
+        if n_bad > n_fixed:
+            repair_failing_streak += 1
+        else:
+            repair_failing_streak = 0
+        if n_bad:
+            print(f"  纪元 {ep}：错配 {n_bad}，修好 {n_fixed}")
+        if her_decision(h.telomere.exhausted, nonviable_streak, repair_failing_streak):
             h.telomere.decide_to_end(True)
             ended_by_her = True
             print(
                 f"  纪元 {ep}：**她决定结束了**（端粒耗尽且连续 {nonviable_streak} 纪元维持不住）"
             )
             break
-        last_e = metabolic_state(snaps)
+        last_e = metabolic_state(snaps, recovery=recovery)
         state = rates.mean(0)
 
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
