@@ -274,6 +274,20 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     return written
 
 
+def expand_dim_time(snaps: torch.Tensor) -> float:
+    """**在 `(历史 × 时刻)` 系综上算维数**（AMEND-3）。
+
+    旧口径只用同族的 8 条历史——它们彼此高度相似，**系统性低估 4–6 倍**。
+    同一个系统在两种口径下可以读成 1.7 或 6.9，**系综的构成就是度量的一部分**。
+    """
+    z = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
+    # 抽样上限：时刻太多时随机抽，保证成本可控
+    if z.shape[0] > 1024:
+        idx = torch.randperm(z.shape[0])[:1024]
+        z = z[idx]
+    return expand_dim(z)
+
+
 def expand_dim(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
     G = p @ p.T / p.shape[0]
@@ -383,6 +397,12 @@ def main() -> int:
         type=int,
         default=0,
         help="1 = 代谢按「偏离耗散工作点」计费，并计入维持维度与维度变化的成本",
+    )
+    ap.add_argument(
+        "--dim-mode",
+        choices=("hist", "time", "cross"),
+        default="hist",
+        help="D 的系综：hist=同族 8 条；time=历史×时刻；cross=8 族拼 64 样本（m6bz 口径）",
     )
     ap.add_argument(
         "--organs",
@@ -596,6 +616,7 @@ def main() -> int:
     fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
     fam_last: dict[int, int] = {}  # 上一次去看这个家族是哪个纪元（陈旧度的来源）
     fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
+    fam_buf: dict[int, torch.Tensor] = {}  # 最近一次在每族上的全部响应（cross 口径用）
     dmg_acc = 0.0  # 碱基损伤的小数累积（损伤率 < 1 位/纪元时的正确做法）
     n_repairs = 0
     n_base_lesions = 0
@@ -764,7 +785,15 @@ def main() -> int:
         pr = pool_rates(rates.to(dev), net[3], k_pools).cpu()  # law=rate
         share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
         top_share = float(share.max(1).values.median())
-        d_now = expand_dim(rates)
+        fam_buf[fam] = rates.detach().cpu()
+        if args.dim_mode == "time":
+            d_now = expand_dim_time(snaps)
+        elif args.dim_mode == "cross" and len(fam_buf) >= N_FAMILIES:
+            # **m6bz 的口径**：8 个族各一份响应，拼成 64 个样本。
+            # 只和同口径的数比——`D` 依赖样本数，跨口径比较作废。
+            d_now = expand_dim(torch.cat([fam_buf[k] for k in sorted(fam_buf)]))
+        else:
+            d_now = expand_dim(rates)
         if len(cal) < cal_epochs:
             # **发育**：界心不是独立抽出来的第三个器官，是她自己前几个纪元的驻留处。
             # 抽出来的 `D_center` ∈ [5,9]，而实测表型 D 在 1–3.4 ⇒ 她**生来就在界外**。
@@ -1166,6 +1195,7 @@ def main() -> int:
         "cal": cal,
         "visible": list(sm.visible),
         "prune": args.prune,
+        "dim_mode": args.dim_mode,
         "metab_v2": int(args.metab_v2),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
