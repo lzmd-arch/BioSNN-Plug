@@ -406,6 +406,12 @@ def main() -> int:
         help="D 的系综：hist=同族 8 条；time=历史×时刻；cross=8 族拼 64 样本（m6bz 口径）",
     )
     ap.add_argument(
+        "--fam-order",
+        choices=("fwd", "rev"),
+        default="fwd",
+        help="课程顺序：fwd = 0..7 周期；rev = 7..0。**同一个体、不同课程**",
+    )
+    ap.add_argument(
         "--organs",
         type=int,
         default=22,  # law=instrument 默认器数
@@ -684,6 +690,8 @@ def main() -> int:
                 )
         else:
             fam = absep % N_FAMILIES  # law=instrument 派生/取模
+            if args.fam_order == "rev":
+                fam = N_FAMILIES - 1 - fam
         toks = make_family_hist(
             fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev
         )  # law=rate
