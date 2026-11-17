@@ -96,7 +96,6 @@ def quantum_time(seq: torch.Tensor) -> float:
     return tot
 
 
-@torch.no_grad()
 def arm(seed: int, cfg: dict, per_fam: int, dev: str) -> dict:
     net = build_pools(seed, dev, K, 0.0, p_long=cfg["p_long"])
     SNAP, RATE, BIN, Y = [], [], [], []
