@@ -145,3 +145,27 @@ def test_telomere_in_a_newborn_is_its_bases():
 
     i = split_segment(birth(3, telomere_repeats=42))
     assert i["telomere_units"] == 42
+
+
+# --------------------------------------------------------------------------- #
+# 界：高维里"损伤"是漂出允许区
+# --------------------------------------------------------------------------- #
+def test_each_individual_has_its_own_bound():
+    """**基因组说"我能去哪"**——不同个体的界不同。"""
+    from scripts.silicon_genome import birth, bound_of
+
+    bs = [bound_of(birth(s)) for s in range(1, 6)]
+    centers = [b["D_center"] for b in bs]
+    assert len({round(c, 3) for c in centers}) > 1, "不同个体应有不同的界"
+
+
+def test_drift_is_zero_inside_and_positive_outside():
+    from scripts.silicon_genome import birth, bound_of, drift, in_bound
+
+    seg = birth(2)
+    b = bound_of(seg)
+    inside_d = b["D_center"]
+    assert in_bound(seg, inside_d, 0.2) is True
+    assert drift(seg, inside_d, 0.2) == 0.0
+    assert in_bound(seg, inside_d + b["D_half"] + 2.0, 0.2) is False
+    assert drift(seg, inside_d + b["D_half"] + 2.0, 0.2) > 0.0

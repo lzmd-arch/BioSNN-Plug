@@ -292,7 +292,7 @@ def _draw_code(g, codons: int) -> str:
 
 def birth(
     seed: int,
-    n_organs: int = 6,
+    n_organs: int = 8,
     telomere_repeats: int = 60,
     code_codons: int = 8,
     hetero_loci: int = 2,
@@ -381,3 +381,41 @@ def engine_params(segment: str) -> dict[str, float]:
         v = vals[i] if i < len(vals) else 0.0
         out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
     return out
+
+
+# --------------------------------------------------------------------------- #
+# 界（bound）：高维里"损伤"是漂出允许区，不是序列变坏
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-17：「状态空间的基本物理导致」——这是那条损伤源在基因组里的落点。
+# `D ≈ 1` 时坏了就是坏了；`D ≈ 6.7` 时她可以漂到另一个构型而序列完全没变。
+BOUND_MAP = (
+    ("D_center", 5.0, 9.0),
+    ("D_half", 1.0, 3.5),
+    ("top_max", 0.40, 1.00),
+)
+
+
+def bound_of(segment: str) -> dict[str, float]:
+    """**界从基因产物来**：她生来带着"能去多宽、能多集中"。"""
+    vals = express(segment)
+    out: dict[str, float] = {}
+    for i, (name, lo, hi) in enumerate(BOUND_MAP):
+        j = len(ORGAN_MAP) + i
+        v = vals[j] if j < len(vals) else 0.0
+        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+    return out
+
+
+def in_bound(segment: str, d_val: float, top_share: float) -> bool:
+    """她还在不在自己的界内。`D ≈ 1` 的个体没有界可言，恒为真。"""
+    b = bound_of(segment)
+    return abs(d_val - b["D_center"]) <= b["D_half"] and top_share <= b["top_max"]
+
+
+def drift(segment: str, d_val: float, top_share: float) -> float:
+    """**越界程度**（>= 0）。这是高维版的"损伤量"。"""
+    b = bound_of(segment)
+    d_d = max(0.0, abs(d_val - b["D_center"]) - b["D_half"])
+    d_t = max(0.0, top_share - b["top_max"])
+    return d_d + d_t
