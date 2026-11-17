@@ -27,7 +27,7 @@ _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
 import torch
 
-SPEC_VERSION = "g3-2026-11-17"
+SPEC_VERSION = "g4-2026-11-17"
 
 #: 冻结的全部常数（改任何一个 = 新物种）
 CONSTANTS = {
@@ -53,6 +53,10 @@ CONSTANTS = {
     "a_minus": 0.6,
     "stdp_eta": 0.05,
     "f_target": 0.08,
+    # **端粒起点**：她这一生有多少"自己"可花。给的是**预算**，不是日期。
+    # ⚠️ `C_*` 是 8 碱基浮点（×1000）⇒ 上限 65.535。
+    # 这条是**基因组本身给寿命设的硬上限**，不是我们设的日期。
+    "telomere_t0": 60.0,
 }
 
 #: 实测验收门槛（全部取自本项目的实验，不是拍的）
@@ -80,25 +84,32 @@ def _digest(tensors: dict[str, torch.Tensor]) -> str:
     return h.hexdigest()
 
 
-def materialize(seeds: dict[str, int], dev: str = "cpu") -> dict[str, torch.Tensor]:
-    """从种子物化全部静态参数。**这是"展开"**。"""
+def materialize(
+    seeds: dict[str, int], dev: str = "cpu", consts: dict | None = None
+) -> dict[str, torch.Tensor]:
+    """从种子物化全部静态参数。**这是"展开"**。
+
+    `consts` 非空时用**那份常数表**（而不是模块级 `CONSTANTS`）——
+    这是表型环的入口：基因组被改写后，用它解码出来的常数重物化。
+    """
     from scripts.m6_pools import build_pools, pool_id
 
+    cs = CONSTANTS if consts is None else consts
     g = seeds
     w_in, pre, wrec, _pid = build_pools(
-        g["net"], dev, CONSTANTS["K_pools"], CONSTANTS["beta"], p_long=CONSTANTS["p_long"]
+        g["net"], dev, cs["K_pools"], cs["beta"], p_long=cs["p_long"]
     )
     gen = torch.Generator().manual_seed(g["net"] + 31337)
-    pace = (torch.rand(CONSTANTS["N"], generator=gen) < CONSTANTS["p_pace"]).float().to(dev)
+    pace = (torch.rand(cs["N"], generator=gen) < cs["p_pace"]).float().to(dev)
     mot = (
-        torch.randn(8, CONSTANTS["N"], generator=torch.Generator().manual_seed(g["net"] + 4242))
-        / CONSTANTS["N"] ** 0.5
+        torch.randn(8, cs["N"], generator=torch.Generator().manual_seed(g["net"] + 4242))
+        / cs["N"] ** 0.5
     ).to(dev)
     return {
         "w_in": w_in,
         "pre": pre,
         "wrec": wrec,
-        "pid": pool_id(dev, CONSTANTS["K_pools"]),
+        "pid": pool_id(dev, cs["K_pools"]),
         "pace": pace,
         "wmot": mot,
     }

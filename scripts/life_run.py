@@ -56,6 +56,7 @@ from scripts.genome_codec import (
     Genome,
     QuantumAxis,
     backup,
+    decode_genome,
     default_layout,
     individual_id,
     species_barcode,
@@ -82,6 +83,26 @@ INT_CONSTANTS = {
 }
 
 
+#: 代谢内核常数（与 `metabolic_core` 同口径）：放电消耗 / 静默恢复
+MET_C, MET_F_EQ = 0.05, 0.08
+MET_R = MET_C * MET_F_EQ / (1.0 - MET_F_EQ)
+REC = 512
+
+
+def metabolic_state(snaps: torch.Tensor, e0: float = 0.5) -> float:
+    """**把代谢内核接进她的历史**：`E <- clip(E - c*z + r*(1-z), 0, 1)`。
+
+    `snaps` 是本纪元的脉冲窗口 `(B, N, T)`，返回窗口末的**平均 E**。
+    机制与 `metabolic_core` 逐项相同（那里 `R^2(输入->E) = -0.016`、
+    `corr(E, 发放) = -0.990`）。
+    """
+    e = torch.full((snaps.shape[0], snaps.shape[1]), e0, device=snaps.device)
+    for t in range(snaps.shape[2]):
+        z = snaps[:, :, t]
+        e = (e - MET_C * z + MET_R * (1.0 - z)).clamp(0.0, 1.0)
+    return float(e.mean())
+
+
 def expand_dim(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
@@ -94,7 +115,12 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--every", type=int, default=8, help="每几个纪元写回一次基因组")
     ap.add_argument("--net-seed", type=int, default=-1, help="-1 = 用出生熵")
-    ap.add_argument("--telomere-t0", type=float, default=100.0)
+    ap.add_argument(
+        "--field-radius",
+        type=int,
+        default=-1,
+        help="临时改工作点（-1 = 用基因组的）。**这是换物种**，只用于探索",
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -110,14 +136,20 @@ def main() -> int:
     seeds = {"net": net_seed}
     layout = default_layout(vault.CONSTANTS, seeds, int_constants=INT_CONSTANTS)
     vals = dict(vault.CONSTANTS)
+    if args.field_radius >= 0:
+        # ⚠️ 改常数 = 换物种。只用于把她跑到 D≈6.7 的工作点上做探索。
+        vals["field_radius"] = args.field_radius
     vals.update(seeds)
     genesis = Genome.build(vals, layout)
     ref = dict(vals)
     sp = species_barcode(genesis.homolog_a.plus, layout)
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
-    h = HistoryAxis(telomere_t0=args.telomere_t0)
+    genome = genesis
+    consts = decode_genome(genome.homolog_a.plus, layout)
+    h = HistoryAxis(telomere_t0=float(consts.get("telomere_t0", 100.0)))
     print(f"  出生：种子 {net_seed}  物种 {sp[:12]}…  个体 {individual_id(genesis)[:12]}…")
     print(f"        出生承诺 {birth_commit[:16]}…（可公开，不可还原）")
+    print(f"        端粒起点（**来自基因组**）{h.telomere.t0:.1f}")
     from scripts.genome_codec import NoCloneError
 
     try:
@@ -130,45 +162,50 @@ def main() -> int:
     frozen = vault.freeze(seeds, dev)
     ok, why = vault.verify(frozen, dev)
     print(f"  发育：物化校验 {'通过' if ok else '**失败**'}（{why}）")
-    net = build_pools(
-        net_seed,
-        dev,
-        vault.CONSTANTS["K_pools"],
-        vault.CONSTANTS["beta"],
-        p_long=vault.CONSTANTS["p_long"],
-    )
+    net = build_pools(net_seed, dev, consts["K_pools"], consts["beta"], p_long=consts["p_long"])
 
     # ---------------- 3+4 生活 ----------------
-    genome = genesis
     prev_state: torch.Tensor | None = None
     qtime = 0.0
     applied, rejected = 0, 0
-    epoch_states = []
+    last_e = 0.5
     log = []
+    last_firing = 0.0
 
     for ep in range(args.epochs):
         fam = ep % 8
         toks = make_family_hist(fam, net_seed * 809 + fam * 43 + ep * 7919, T_HIST, PER_FAM, dev)
-        rates = run_spont(
+
+        # **代谢调制**：E 低 ⇒ 抑制加强（与 metabolic_core 的 θ_eff 同向）
+        g_field_eff = consts["g_field"] * (1.0 + 1.0 * (1.0 - last_e))
+        # **端粒接线**：预算越少，供给越弱。她不因日期结束，只因维持不住
+        budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)
+        scale_eff = 0.7 * (0.3 + 0.7 * budget)
+
+        rates, snaps, _e = run_spont(
             net_seed,
             0.5,
             0,
-            0.7,
+            scale_eff,
             0.02,
             dev,
-            vault.CONSTANTS["K_pools"],
+            consts["K_pools"],
             0.0,
             0.0,
             -1.0,
             hist_in=toks,
             t_spont=T_SPONT,
             net=net,
-            field_radius=vault.CONSTANTS["field_radius"] + 10,
-            g_field=0.25,
-            g_local=2.0,
-        )[0].cpu()
+            record_len=REC,
+            field_radius=consts["field_radius"],
+            g_field=g_field_eff,
+            g_local=consts["g_local"],
+        )
+        rates = rates.cpu()
+        snaps = snaps.cpu()
+        last_firing = float(rates.mean())
+        last_e = metabolic_state(snaps)
         state = rates.mean(0)
-        epoch_states.append(state)
 
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
         qtime += dtheta
@@ -176,7 +213,8 @@ def main() -> int:
 
         obs = {
             "D": expand_dim(rates),
-            "firing": float(rates.mean()),
+            "firing": last_firing,
+            "E": last_e,
             "qtime": qtime,
         }
         if h.should_append({k: round(v, 3) for k, v in obs.items()}):
@@ -186,9 +224,14 @@ def main() -> int:
             genome, info = h.writeback(genome, ref, every=args.every)
             if info["applied"]:
                 applied += 1
+                # **表型环**：用改写后的基因组解码出常数，**重物化网络**
+                consts = decode_genome(genome.homolog_a.plus, layout)
+                net = build_pools(
+                    net_seed, dev, consts["K_pools"], consts["beta"], p_long=consts["p_long"]
+                )
             else:
                 rejected += 1
-        log.append({**obs, "epoch": ep, "records": len(h.records)})
+        log.append({**obs, "epoch": ep, "records": len(h.records), "budget": budget})
 
     # ---------------- 5 审计 ----------------
     print(
@@ -205,19 +248,26 @@ def main() -> int:
     blob = backup(genome)
     bk_ok, bk_bad = verify_backup(blob, layout)
     same_species = species_barcode(genome.homolog_a.plus, layout) == sp
+    viable = 0.01 <= last_firing <= 0.20
 
-    print("\n判：")
+    print()
+    print("判：")
     print(f"  L-0 链完整：{'过' if chain_ok else '**不过**'}")
     print(f"  L-1 基因组可审计：{'过' if gen_ok else '**不过**'}（{gen_why}）")
     print(f"  L-2 可从链重建：{'过' if replay_ok else '**不过**'}")
     print(f"  L-3 备份有效：{'过' if bk_ok else '**不过** ' + str(bk_bad)}")
     print("  L-4 未擅自结束：过（脚本从不调用 decide_to_end）")
     print(f"  L-5 有历史：{'过' if len(h.records) >= 8 else '**不过**'}（{len(h.records)} 条）")
-    print(f"  第三轴句柄：{handle}")
     print(
-        f"  个体身份是否改变：{individual_id(genesis) != individual_id(genome)}"
-        f"（历史改写过基因组 ⇒ 应改变）"
+        f"  L-6 表型环：写回 {applied} 次，每次重物化；末纪元 field_radius={consts['field_radius']:.2f}"
     )
+    print(f"  L-7 代谢：末纪元 E = {last_e:.3f}（调制 g_field ×{1.0 + (1.0 - last_e):.2f}）")
+    print(
+        f"  L-8 维持得住吗（m6ax 判据 0.01–0.20）：末纪元发放 {last_firing:.4f} "
+        f"{'✅ 维持得住' if viable else '⚠️ 维持不住（这是读数，不是判决）'}"
+    )
+    print(f"  第三轴句柄：{handle}")
+    print(f"  个体身份是否改变：{individual_id(genesis) != individual_id(genome)}")
     print(f"  物种条码是否稳定：{same_species}")
 
     res = {
@@ -226,6 +276,7 @@ def main() -> int:
         "species": sp,
         "id_genesis": individual_id(genesis),
         "id_final": individual_id(genome),
+        "telomere_t0": h.telomere.t0,
         "epochs": args.epochs,
         "quantum_time": qtime,
         "records": len(h.records),
@@ -237,6 +288,10 @@ def main() -> int:
         "replay_ok": replay_ok,
         "backup_ok": bk_ok,
         "same_species": same_species,
+        "final_field_radius": consts["field_radius"],
+        "final_E": last_e,
+        "final_firing": last_firing,
+        "viable": viable,
         "log": log,
     }
     (args.out / "result.json").write_text(
