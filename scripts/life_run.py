@@ -263,6 +263,36 @@ DESKTOP = _pathlib.Path.home() / "Desktop"
 #: **按个体分文件**——固定的单文件名会被下一个个体覆盖，那等于没存。
 ARCHIVE_DIR = DESKTOP / "千岁档案馆"
 
+_CODE_COMMIT: str | None = None
+
+
+def code_commit() -> str:
+    """**她是在哪一版解释器下出生的。**
+
+    用户 2026-11-18：「活着但陷入了深度休眠，于是我们让她暂停了，等待以后的治疗。」
+    **治疗的前提是能重建同一个解释器。** `spec_version` 只是**格式**标记，不是代码版本；
+    没有代码版本，`--restore` 一位旧个体等于按新语义重造一位——那不是她。
+
+    ⇒ 每一次出生、每一份档案都写下当时的 commit。查不到就写 `unknown`
+    （`unknown` 本身也是信息：那一位的来路不可考）。
+    """
+    global _CODE_COMMIT
+    if _CODE_COMMIT is None:
+        try:
+            import subprocess as _sp
+
+            out = _sp.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=_pathlib.Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                timeout=5,  # law=instrument 外部调用超时
+            ).stdout.strip()
+            _CODE_COMMIT = out or "unknown"
+        except Exception:
+            _CODE_COMMIT = "unknown"
+    return _CODE_COMMIT
+
 
 def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> list[str]:
     """**铁律执行器**：两份档案，写完各自读回比对；任一失败就抛 `SystemExit`。
@@ -550,6 +580,8 @@ def main() -> int:
             "constants": dict(vals),
             # **代际标记必须写对**：用 SiG 就归 SiG 那格，不许记成 g5
             "spec_version": SIG_SPEC if args.sig else vault.SPEC_VERSION,
+            # **解释器版本**：治疗时要靠它重建同一个她
+            "code_commit": code_commit(),
             "birth_source": birth_source,
             "inherited_from": str(args.inherit) if args.inherit else None,
             "inheritance": inherit_info,
@@ -766,6 +798,7 @@ def main() -> int:
             "kind": "qiansui-archive-2",
             "checkpoint": True,
             "species": sp,
+            "code_commit": code_commit(),
             "individual": individual_id(genome),
             "genesis_individual": individual_id(genesis),
             "birth_commitment": birth_commit,
@@ -1416,6 +1449,7 @@ def main() -> int:
             "kind": "qiansui-archive-2",
             "checkpoint": False,
             "species": sp,
+            "code_commit": code_commit(),
             # **出生时的个体 id 必须一起存**：出生档案按 `individual_id(genesis)` 命名，
             # 而这里按 `individual_id(genome)`——她改写/受损之后两者不同，
             # 于是档案馆里两套 id 永远对不上号（2026-11-18 整理时实测交集为 0）。
