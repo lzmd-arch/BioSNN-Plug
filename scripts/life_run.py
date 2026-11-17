@@ -321,7 +321,8 @@ def main() -> int:
             "species": sp,
             "individual": individual_id(genesis),
             "constants": dict(vals),
-            "spec_version": vault.SPEC_VERSION,
+            # **代际标记必须写对**：用 SiG 就归 SiG 那格，不许记成 g5
+            "spec_version": "SiG" if args.sig else vault.SPEC_VERSION,
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
             "sig": sig_segment,
