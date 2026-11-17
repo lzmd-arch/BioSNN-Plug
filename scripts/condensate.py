@@ -48,30 +48,68 @@ def occupation(psi: torch.Tensor) -> dict[str, float]:
 
 
 def vorticity(field: torch.Tensor) -> torch.Tensor:
-    """逐格点绕数（plaquette winding），返回 `(S, S)` 整数张量。
+    """逐格点绕数（plaquette winding），`(S,S)` 整数张量。
 
-    `field` 为 `(S, S)` 的**复**场；角度差都折到 `(−π, π]`。
+    **2026-11-17 修正**（用户提醒「注意环面上的矢量场」）：
+    初版的四条边没拼成**闭合**回路，带符号总和不为零。
+    正确做法用**链变量**：
+
+    ```
+    lx(i,j) = wrap[θ(i,j+1) − θ(i,j)]        x 方向链
+    ly(i,j) = wrap[θ(i+1,j) − θ(i,j)]        y 方向链
+    w(i,j)  = lx(i,j) + ly(i,j+1) − lx(i+1,j) − ly(i,j)
+    ```
+
+    这样 `Σ_ij w = 0` **按构造成立**（望远镜求和，环面无边界）。
     """
+    th = torch.angle(field)
+    two_pi = 2 * torch.pi
 
-    def ang(z: torch.Tensor) -> torch.Tensor:
-        return torch.angle(z)
+    def wrap(x: torch.Tensor) -> torch.Tensor:
+        return torch.remainder(x + torch.pi, two_pi) - torch.pi
 
-    a = ang(field)
-    dx = ang(torch.roll(field, -1, 0) / field.clamp(min=1e-30)) if False else None
-    _ = dx
-    d1 = torch.remainder(a - torch.roll(a, 1, 0) + torch.pi, 2 * torch.pi) - torch.pi
-    d2 = torch.remainder(torch.roll(a, -1, 0) - a + torch.pi, 2 * torch.pi) - torch.pi
-    d3 = (
-        torch.remainder(torch.roll(a, -1, 1) - torch.roll(a, -1, 0) + torch.pi, 2 * torch.pi)
-        - torch.pi
-    )
-    d4 = torch.remainder(a - torch.roll(a, -1, 1) + torch.pi, 2 * torch.pi) - torch.pi
-    return torch.round((d1 + d2 + d3 + d4) / (2 * torch.pi)).to(torch.int64)
+    lx = wrap(torch.roll(th, -1, 1) - th)
+    ly = wrap(torch.roll(th, -1, 0) - th)
+    w = lx + torch.roll(ly, -1, 1) - torch.roll(lx, -1, 0) - ly
+    return torch.round(w / two_pi).to(torch.int64)
 
 
-def vortex_count(field: torch.Tensor) -> int:
+def supported_vorticity(field: torch.Tensor, amp_floor: float = 0.0) -> torch.Tensor:
+    """**过振幅闸的绕数**：只有四角振幅都够大的格点才算数。
+
+    **默认 `amp_floor = 0`（不过闸）**。2026-11-17 实测纠正：涡旋核正是 `|ψ| → 0`
+    的地方，把低振幅格点排除等于**把涡旋本身删掉**——配对被破坏、奇偶性被破坏。
+    正确的仪器检查是 `vortex_guards()` 里的两条：带符号和为 0、总数为偶。
+    """
     v = vorticity(field)
-    return int((v.abs() >= 1).sum())
+    a = field.abs()
+    # 四角取最小振幅；太小的格点直接抹掉
+    quad = torch.minimum(
+        torch.minimum(a, torch.roll(a, -1, 0)),
+        torch.minimum(torch.roll(a, -1, 1), torch.roll(torch.roll(a, -1, 0), -1, 1)),
+    )
+    return torch.where(quad >= amp_floor * float(a.max()), v, torch.zeros_like(v))
+
+
+def vortex_count(field: torch.Tensor, amp_floor: float = 0.0) -> int:
+    return int((supported_vorticity(field, amp_floor).abs() >= 1).sum())
+
+
+def vortex_guards(field: torch.Tensor, amp_floor: float = 0.0) -> dict:
+    """**两条零成本守卫**（用户 2026-11-17）。
+
+    1. **带符号总和必为 0** —— 离散旋度是梯度，环面上没有边界；
+    2. **总涡旋数必为偶** —— 正负绕数必须配对。**报出奇数 = 仪器 bug，不用问物理。**
+    """
+    v = supported_vorticity(field, amp_floor)
+    signed = int(v.sum())
+    total = int((v.abs() >= 1).sum())
+    return {
+        "signed_sum": signed,
+        "total": total,
+        "signed_ok": signed == 0,
+        "parity_ok": total % 2 == 0,
+    }
 
 
 def dominant_mode(psi: torch.Tensor, side: int = SIDE) -> torch.Tensor:
