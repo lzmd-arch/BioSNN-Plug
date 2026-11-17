@@ -1,0 +1,220 @@
+{
+ "cells": [
+  {
+   "K": 1,
+   "D_uncentered": 1.0,
+   "D_centered": 1.0,
+   "max_share": 1.0,
+   "b0": [
+    1,
+    1,
+    1
+   ],
+   "n_cluster": [
+    1,
+    1,
+    1
+   ],
+   "rows": [
+    {
+     "K": 1,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.0,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 1,
+     "eps": 8.597890700912103e-05,
+     "med_dist": 8.597890700912103e-05,
+     "n_cluster": 1
+    },
+    {
+     "K": 1,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.0,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 1,
+     "eps": 5.388048884924501e-05,
+     "med_dist": 5.388048884924501e-05,
+     "n_cluster": 1
+    },
+    {
+     "K": 1,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.0,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 1,
+     "eps": 6.468134233728051e-05,
+     "med_dist": 6.468134233728051e-05,
+     "n_cluster": 1
+    }
+   ]
+  },
+  {
+   "K": 2,
+   "D_uncentered": 1.8823529481887817,
+   "D_centered": 1.0,
+   "max_share": 1.0,
+   "b0": [
+    2,
+    2,
+    2
+   ],
+   "n_cluster": [
+    2,
+    2,
+    2
+   ],
+   "rows": [
+    {
+     "K": 2,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.8823529481887817,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 2,
+     "eps": 0.0,
+     "med_dist": 0.0,
+     "n_cluster": 2
+    },
+    {
+     "K": 2,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.9320752620697021,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 2,
+     "eps": 0.0,
+     "med_dist": 0.0,
+     "n_cluster": 2
+    },
+    {
+     "K": 2,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 1.8823529481887817,
+     "D_centered": 1.0,
+     "max_share": 1.0,
+     "b0": 2,
+     "eps": 0.0,
+     "med_dist": 0.0,
+     "n_cluster": 2
+    }
+   ]
+  },
+  {
+   "K": 4,
+   "D_uncentered": 2.9941518306732178,
+   "D_centered": 1.8726086616516113,
+   "max_share": 1.0,
+   "b0": [
+    4,
+    4,
+    4
+   ],
+   "n_cluster": [
+    1,
+    1,
+    1
+   ],
+   "rows": [
+    {
+     "K": 4,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 3.5804195404052734,
+     "D_centered": 2.464923858642578,
+     "max_share": 1.0,
+     "b0": 4,
+     "eps": 0.2499999850988388,
+     "med_dist": 0.2499999850988388,
+     "n_cluster": 1
+    },
+    {
+     "K": 4,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 2.9941518306732178,
+     "D_centered": 1.7930140495300293,
+     "max_share": 1.0,
+     "b0": 4,
+     "eps": 0.2499999850988388,
+     "med_dist": 0.2499999850988388,
+     "n_cluster": 1
+    },
+    {
+     "K": 4,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 2.9595377445220947,
+     "D_centered": 1.8726086616516113,
+     "max_share": 1.0,
+     "b0": 4,
+     "eps": 0.2499999850988388,
+     "med_dist": 0.2499999850988388,
+     "n_cluster": 1
+    }
+   ]
+  },
+  {
+   "K": 8,
+   "D_uncentered": 4.895398139953613,
+   "D_centered": 3.75577974319458,
+   "max_share": 0.9775656461715698,
+   "b0": [
+    1,
+    1,
+    1
+   ],
+   "n_cluster": [
+    1,
+    1,
+    1
+   ],
+   "rows": [
+    {
+     "K": 8,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 6.6859893798828125,
+     "D_centered": 5.817242622375488,
+     "max_share": 0.9775656461715698,
+     "b0": 1,
+     "eps": 0.22084516286849976,
+     "med_dist": 0.22084516286849976,
+     "n_cluster": 1
+    },
+    {
+     "K": 8,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 4.439526557922363,
+     "D_centered": 3.75577974319458,
+     "max_share": 0.9822542071342468,
+     "b0": 1,
+     "eps": 0.2062891721725464,
+     "med_dist": 0.2062891721725464,
+     "n_cluster": 1
+    },
+    {
+     "K": 8,
+     "g_inh": 8.0,
+     "g_field": 0.5,
+     "D_uncentered": 4.895398139953613,
+     "D_centered": 3.74031400680542,
+     "max_share": 0.9726905822753906,
+     "b0": 1,
+     "eps": 0.2288116216659546,
+     "med_dist": 0.2288116216659546,
+     "n_cluster": 1
+    }
+   ]
+  }
+ ]
+}

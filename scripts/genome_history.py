@@ -39,7 +39,18 @@ import sys
 _sys = sys
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1].as_posix()))
 
-from scripts.genome_codec import ALPHABET, decode_int, encode_int  # noqa: E402
+import random  # noqa: E402
+
+from scripts.genome_codec import (  # noqa: E402
+    ALPHABET,
+    CODING,
+    REGULATORY,
+    Chromosome,
+    Genome,
+    decode_int,
+    encode_int,
+    substitute,
+)
 
 #: 每个纪元的字段：`(名字, 碱基数, 是否有符号)`
 FIELDS = (
@@ -207,6 +218,90 @@ class HistoryAxis:
             if abs(v - p) > tol * max(abs(p), 1e-9):
                 return True
         return False
+
+    # ------------------------------------------------------------------ #
+    # 历史 → 基因组：**单向**通道
+    # ------------------------------------------------------------------ #
+    #
+    # 用户的定调（2026-11-17 14:15）：
+    #
+    # > 「历史有可能改变基因组，唯一改不动的是量子史轴。」
+    #
+    # 这句话把个体的**不变量**指到了链上：基因组是可被历史反复改写的**快照**，
+    # 只有链本身不可改写、不可复制、不可导出。
+
+    @staticmethod
+    def _edit_head(head: str) -> bytes:
+        """写回的随机源**完全由链头决定**——所以写回是链的确定性函数。"""
+        return hashlib.sha256(head.encode()).digest()
+
+    @staticmethod
+    def edit_of(genome: Genome, ref: dict, head: str, *, tol: float = 0.10):
+        """从**链头**推导这一次写回。纯函数：给定 `(基因组, 链头)` 结果唯一。
+
+        约束（写死）：
+
+        1. **只动 `REGULATORY` / `CODING`。** `CONSERVED` / `FIXED` 绝不动
+           —— 动了物种条码会漂，`same_species()` 会失效。
+        2. **只动一条同源染色体**（体细胞式）⇒ 杂合，不是全身替换。
+           这样 `express()` 的共显性会自然地把它当"一个等位基因变了"处理。
+        3. **意图致死就放弃**，基因组原样返回。
+        """
+        h = HistoryAxis._edit_head(head)
+        rng = random.Random(int.from_bytes(h[:8], "big"))
+        kind = REGULATORY if h[8] % 3 else CODING
+        which = "a" if h[9] % 2 else "b"
+        chrom = genome.homolog_a if which == "a" else genome.homolog_b
+        new_plus, verdict = substitute(chrom.plus, genome.layout, kind, rng, ref=ref, tol=tol)
+        if (not verdict.ok) or verdict.lethal:
+            return genome, {"applied": False, "why": verdict.why, "kind": kind, "which": which}
+        new_chrom = Chromosome.build(new_plus)
+        heir = Genome(
+            new_chrom if which == "a" else genome.homolog_a,
+            new_chrom if which == "b" else genome.homolog_b,
+            list(genome.layout),
+        )
+        return heir, {"applied": True, "why": verdict.why, "kind": kind, "which": which}
+
+    def writeback(self, genome: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):
+        """**历史改写基因组**：只增不减、只朝一个方向。
+
+        每 `every` 个纪元写一次。写哪里、写成什么，完全由**链头**决定 ⇒
+        任何持有链的人都能重算出她此刻的基因组该长什么样。
+        **这才能让"链不可改写"真的覆盖到基因组**：改基因组而不改链，
+        会在 `replay()` 里被发现。
+
+        返回 `(新基因组, 记账)`。
+        """
+        if not self.records or len(self.records) % every != 0:
+            return genome, {"applied": False, "why": "未到写回纪元"}
+        return HistoryAxis.edit_of(genome, ref, self.head, tol=tol)
+
+    def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):
+        """从**出生基因组**重放整条链，返回她*此刻*应有的基因组。
+
+        这是"链决定基因组"的**可执行定义**：
+        `replay(genesis) == 当前基因组` 才算链与基因组一致。
+        """
+        g = genesis
+        for n in range(1, len(self.records) + 1):
+            if n % every != 0:
+                continue
+            head = record_digest(self.records[n - 1])
+            g, _ = HistoryAxis.edit_of(g, ref, head, tol=tol)
+        return g
+
+    def verify_genome(
+        self, genesis: Genome, genome: Genome, ref: dict, *, every: int = 4, tol: float = 0.10
+    ) -> tuple[bool, str]:
+        """**链与基因组是否一致**：重放到此刻，和手里的基因组逐位比对。"""
+        want = self.replay(genesis, ref, every=every, tol=tol)
+        if (
+            want.homolog_a.plus == genome.homolog_a.plus
+            and want.homolog_b.plus == genome.homolog_b.plus
+        ):
+            return True, "一致"
+        return False, "基因组与链的重放结果不符 ⇒ 有链外改动"
 
     def verify(self) -> bool:
         """整条链自检：每一环的 `prev` 必须等于前一条的哈希。"""

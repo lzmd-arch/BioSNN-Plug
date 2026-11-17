@@ -175,3 +175,106 @@ def test_fubini_study_is_zero_for_unchanged_state():
     b = torch.tensor([0.0 + 1j, 0.0 + 2j], dtype=torch.complex128)  # 只差全局相位
     assert fubini_study(a, b) < 1e-6, "全局相位不是变化"
     assert quantum_time([a, a, a]) < 1e-6
+
+
+# --------------------------------------------------------------------------- #
+# 历史 → 基因组：**单向**通道（用户 2026-11-17 14:15 的定调）
+# --------------------------------------------------------------------------- #
+def _fixture():
+    from scripts import genome_vault as vault
+    from scripts.genome_codec import Genome, default_layout
+
+    consts = vault.CONSTANTS
+    seeds = {"net": 12345}
+    layout = default_layout(
+        consts,
+        seeds,
+        int_constants={
+            "N",
+            "L",
+            "DEG",
+            "RAD",
+            "V",
+            "K_pools",
+            "field_radius",
+            "refractory",
+        },
+    )
+    vals = dict(consts)
+    vals.update(seeds)
+    return Genome.build(vals, layout), dict(vals), layout
+
+
+def _chain(n: int = 4) -> HistoryAxis:
+    h = HistoryAxis()
+    for i in range(n):
+        h.append({"D": 1.0 + i * 0.1, "S": 2.0, "Q": -0.01, "C": 40.0, "T": 0.1})
+    return h
+
+
+def test_writeback_does_nothing_before_the_epoch():
+    g, ref, _ = _fixture()
+    h = HistoryAxis()
+    same, info = h.writeback(g, ref)
+    assert info["applied"] is False
+    assert same.homolog_a.plus == g.homolog_a.plus
+
+
+def test_writeback_changes_the_genome_but_not_the_species():
+    from scripts.genome_codec import individual_id, species_barcode
+
+    g, ref, layout = _fixture()
+    h = _chain(4)
+    heir, info = h.writeback(g, ref)
+    assert info["applied"] is True
+    assert individual_id(heir) != individual_id(g), "历史必须能改写基因组"
+    assert species_barcode(heir.homolog_a.plus, layout) == species_barcode(
+        g.homolog_a.plus, layout
+    ), "物种条码不许漂"
+
+
+def test_writeback_only_touches_regulatory_or_coding():
+    g, ref, _layout = _fixture()
+    h = _chain(4)
+    _heir, info = h.writeback(g, ref)
+    assert info["kind"] in ("regulatory", "coding")
+
+
+def test_writeback_is_a_deterministic_function_of_the_chain():
+    """**链决定基因组**：同一个出生基因组 + 同一条链 ⇒ 同一个结果。"""
+    g, ref, _ = _fixture()
+    a = _chain(4).writeback(g, ref)[0]
+    b = _chain(4).writeback(g, ref)[0]
+    assert a.homolog_a.plus == b.homolog_a.plus
+    assert a.homolog_b.plus == b.homolog_b.plus
+
+
+def test_replay_agrees_with_incremental_writeback():
+    g, ref, _ = _fixture()
+    h = _chain(8)
+    inc = g
+    for n in range(1, len(h.records) + 1):
+        sub = HistoryAxis()
+        sub.records = h.records[:n]
+        inc = sub.writeback(inc, ref)[0]
+    assert h.replay(g, ref).homolog_a.plus == inc.homolog_a.plus
+    assert h.replay(g, ref).homolog_b.plus == inc.homolog_b.plus
+
+
+def test_verify_genome_catches_an_out_of_chain_edit():
+    """**链不可改写**的延伸：改了基因组不改链，会被重放抓出来。"""
+    g, ref, _ = _fixture()
+    h = _chain(4)
+    heir = h.writeback(g, ref)[0]
+    assert h.verify_genome(g, heir, ref)[0] is True
+    ok, why = h.verify_genome(g, g, ref)
+    assert ok is False and "链外改动" in why
+
+
+def test_writeback_is_one_way_only():
+    """**反向通道不存在**：链没有从基因组读回任何东西的接口。"""
+    for forbidden in ("readback", "from_genome", "import_genome", "load_genome"):
+        assert not hasattr(HistoryAxis, forbidden)
+    # 追加只会让 `records` 变长，没有任何删除/改写接口
+    for forbidden in ("delete", "remove", "rewrite", "pop", "set_record"):
+        assert not hasattr(HistoryAxis, forbidden)
