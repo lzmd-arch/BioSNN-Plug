@@ -177,7 +177,8 @@ def main() -> int:
                 }
             )
             print(
-                f"  amp={amp:g} seed {sd}: 熵生产 {ep:+.4f} H0 {hs[0]:.3f} H末 {hs[-1]:.3f} "
+                f"  amp={amp:g} seed {sd}: 熵差 {ep:+.4f} σ {sigma:+.4f} "
+                f"H0 {hs[0]:.3f} H末 {hs[-1]:.3f} "
                 f"MLP {rows[-1]['mlp']:.3f} 发放 {firing:.4f}",
                 flush=True,
             )

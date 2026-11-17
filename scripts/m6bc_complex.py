@@ -68,6 +68,7 @@ def run_complex(
     scale: float = SCALE,
     g_field: float = G_FIELD,
     record_len: int = T_LATE,
+    return_seq: bool = False,
 ):
     """复值 LIF。返回 `(发放率 (B,N), 复状态均值 (B,N) complex)`。
 
@@ -130,7 +131,15 @@ def run_complex(
             rate_acc += nf.float()
 
     z = torch.stack(stats, 2)  # (B, N, record_len)
-    return rate_acc / max(record_len, 1), z.mean(2)
+    # `return_seq=True` 时把**逐步**复状态也交出去（M6bi 的涨落分解要用它）
+    return (
+        (rate_acc / max(record_len, 1), z.mean(2), z)
+        if return_seq
+        else (
+            rate_acc / max(record_len, 1),
+            z.mean(2),
+        )
+    )
 
 
 def split_features(zmean: torch.Tensor, binned: bool = False) -> torch.Tensor:

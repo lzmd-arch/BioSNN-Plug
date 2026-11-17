@@ -85,12 +85,28 @@ def entangle_entropy(psi: torch.Tensor, side: int = SIDE) -> float:
     return sum(out) / len(out)
 
 
-def mandel_q(psi: torch.Tensor) -> float:
-    """`n = |z|²` 的 Mandel Q。"""
-    n = (psi.abs() ** 2).reshape(-1)
-    m = float(n.mean())
-    v = float(n.var())
-    return (v - m) / max(m, 1e-12)
+def mandel_q(zseq: torch.Tensor) -> float:
+    """**逐神经元在时间维**的 Mandel Q，再跨神经元平均。
+
+    2026-11-17 更正（用户指出）：初版把归一化后的 `|ψ|²` **跨神经元**求 Q，
+    而 `Σ|ψ|²=1` ⇒ `mean(n)=1/N`，任何中等散布的分布都给出 `Q≈−1`。
+    **Mandel Q 的 mean 是计数，不是归一化概率**；套在概率上取值几乎全由归一化尺度决定。
+    """
+    n = zseq.abs() ** 2  # (B, N, T)
+    m = n.mean(2)
+    v = n.var(2)
+    return float(((v - m) / m.clamp(min=1e-12)).mean())
+
+
+def var_split(zseq: torch.Tensor) -> tuple[float, float]:
+    """方差分解：`n` 的方差里，多少跨神经元、多少随时间。返回 `(组内占比, 跨神经元 CV)`。"""
+    n = zseq.abs() ** 2
+    flat = n.reshape(-1, n.shape[2])
+    total = float(flat.var())
+    between = float(flat.mean(1).var())
+    within = max(total - between, 0.0)
+    cv = float(flat.mean(1).std() / flat.mean(1).mean().clamp(min=1e-12))
+    return (within / max(total, 1e-12)), cv
 
 
 @torch.no_grad()
@@ -100,22 +116,27 @@ def state_of(seed: int, dev: str, *, birth: int | None, net=None) -> torch.Tenso
     zs = []
     for fam in range(2):
         toks = make_family_hist(fam, seed * 809 + fam * 43 + 21, T_HIST, PER_FAM, dev)
-        _, zm = run_complex(seed, dev, toks, sigma_omega=SIGMA, net=net)
-        zs.append(zm)
-    psi = torch.cat(zs).to(torch.complex128)
+        _, _, zseq = run_complex(seed, dev, toks, sigma_omega=SIGMA, net=net, return_seq=True)
+        zs.append(zseq)
+    seq = torch.cat(zs).to(torch.complex128)  # (B, N, T)
     if birth is not None:
+        # 出生熵：逐神经元一个固定相位偏移，**作用在整条时间序列上**
         g = torch.Generator().manual_seed(int(birth) % (2**63))
-        ang = torch.randn(psi.shape, generator=g).to(dev) * 1e-3
-        psi = psi * torch.polar(torch.ones_like(psi.real), ang.to(psi.real.dtype))
-    return psi / psi.norm().clamp(min=1e-24)
+        ang = (torch.randn((1, seq.shape[1], 1), generator=g).to(dev) * 1e-3).to(seq.real.dtype)
+        seq = seq * torch.polar(torch.ones_like(seq.real), ang)
+    psi = seq.mean(2)  # 时间平均 → 展开维度/纠缠熵用它
+    return psi / psi.norm().clamp(min=1e-24), seq
 
 
 def metrics(seed: int, dev: str, *, birth: int | None, net=None) -> dict:
-    psi = state_of(seed, dev, birth=birth, net=net)
+    psi, seq = state_of(seed, dev, birth=birth, net=net)
+    qi, cv = var_split(seq)
     return {
         "D": expand_dim(psi),
         "S": entangle_entropy(psi),
-        "Q": mandel_q(psi),
+        "Q": mandel_q(seq),
+        "within": qi,
+        "cv": cv,
     }
 
 
