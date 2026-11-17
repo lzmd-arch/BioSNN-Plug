@@ -566,12 +566,14 @@ def main() -> int:
             # **"最不理解" 必须乘上"多久没去看"**。
             # 只按 `skill` 排会让她**停在一个家族上不动**（实测：8 个纪元后一直选 7）。
             # 那是个死循环，不是好奇心。
-            unseen = [k for k in range(8) if k not in fam_skill]
+            unseen = [
+                k for k in range(8) if k not in fam_skill
+            ]  # law=instrument 输入族数（我们给的 8 个）
             if unseen:
                 fam = unseen[0]
             else:
                 fam = max(
-                    range(8),
+                    range(8),  # law=instrument 输入族数
                     key=lambda k: (1.0 - fam_skill[k]) * (absep - fam_last.get(k, absep) + 1),
                 )
         else:
@@ -709,7 +711,9 @@ def main() -> int:
         fam_last[fam] = absep
         prev_k = fam_skill.get(fam)
         fam_skill[fam] = (
-            float(reading.skill) if prev_k is None else 0.7 * prev_k + 0.3 * float(reading.skill)
+            float(reading.skill)
+            if prev_k is None
+            else 0.7 * prev_k + 0.3 * float(reading.skill)  # law=rate 技能分 EMA（未测量）
         )
         fam_means[fam] = state.detach().cpu()
         dtheta = fubini_study(prev_state, state) if prev_state is not None else 0.0
@@ -803,7 +807,7 @@ def main() -> int:
             "sep": round(sep, 5) if sep == sep else -1.0,
             "fam": fam,
             "famskill": round(fam_skill.get(fam, 0.0), 4),
-            "stdp": round(stdp_eff, 6),
+            "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
             "gh_pre": gh_pre,
