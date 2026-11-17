@@ -567,7 +567,9 @@ def main() -> int:
             # 只按 `skill` 排会让她**停在一个家族上不动**（实测：8 个纪元后一直选 7）。
             # 那是个死循环，不是好奇心。
             unseen = [
-                k for k in range(8) if k not in fam_skill
+                k
+                for k in range(8)
+                if k not in fam_skill  # law=instrument 输入族数
             ]  # law=instrument 输入族数（我们给的 8 个）
             if unseen:
                 fam = unseen[0]
