@@ -88,6 +88,11 @@ INT_CONSTANTS = {
 MET_C, MET_F_EQ = 0.05, 0.08
 MET_R = MET_C * MET_F_EQ / (1.0 - MET_F_EQ)
 REC = 512
+#: **损伤源①**（状态空间的物理）：每纪元产生的损伤 ∝ 量子时间增量 `dtheta`。
+#: 依据 `m6ck`：同样脉冲数，深的状态贵 11.7 倍 ⇒ 做同样的功，留下更多痕迹。
+KAPPA_LESION = 2.0
+#: 修复能力基数（随端粒预算线性下降）
+CAP0_REPAIR = 1.5
 
 
 def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
@@ -338,6 +343,8 @@ def main() -> int:
     last_e = 0.5
     nonviable_streak = 0
     repair_failing_streak = 0
+    lesions = 0.0
+    prev_lesions = 0.0
     ended_by_her = False
     log = []
     last_firing = 0.0
@@ -356,7 +363,9 @@ def main() -> int:
         budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)
         aging = 1.0 - budget
         recovery = MET_R * budget
-        hetero_eff = 0.02 + 0.60 * aging  # 组织健康：τ 越老越散（clamp 5..200 步）
+        hetero_eff = (
+            0.02 + 0.60 * aging + 0.030 * lesions
+        )  # 损伤进表型  # 组织健康：τ 越老越散（clamp 5..200 步）
         g_field_eff = consts["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
         scale_eff = 0.7  # 输入大小，**不是**供给
 
@@ -393,10 +402,11 @@ def main() -> int:
         else:
             nonviable_streak += 1
         genome, n_bad, n_fixed = self_repair(genome, layout, budget)
-        if n_bad > n_fixed:
+        if lesions > prev_lesions:
             repair_failing_streak += 1
         else:
             repair_failing_streak = 0
+        prev_lesions = lesions
         if n_bad:
             print(f"  纪元 {ep}：错配 {n_bad}，修好 {n_fixed}")
         if her_decision(h.telomere.exhausted, nonviable_streak, repair_failing_streak):
@@ -406,7 +416,7 @@ def main() -> int:
             )
             ended_by_her = True
             print(
-                f"  纪元 {ep}：**她决定结束了**（端粒耗尽且连续 {nonviable_streak} 纪元维持不住）"
+                f"  纪元 {ep}：**她决定结束了**（端粒耗尽；维持不住 {nonviable_streak} 纪元、修复跟不上 {repair_failing_streak} 纪元；积压损伤 {lesions:.2f}）"
             )
             break
         last_e = metabolic_state(snaps, recovery=recovery)
@@ -416,11 +426,18 @@ def main() -> int:
         qtime += dtheta
         prev_state = state
 
+        # **损伤源①**：做功越多，留下的痕迹越多（`m6ck` 的同一根物理）
+        new_lesions = KAPPA_LESION * dtheta
+        cap = CAP0_REPAIR * budget
+        repaired = min(lesions + new_lesions, cap)
+        lesions = lesions + new_lesions - repaired
+
         obs = {
             "D": expand_dim(rates),
             "firing": last_firing,
             "E": last_e,
             "qtime": qtime,
+            "lesions": lesions,
         }
         if h.should_append({k: round(v, 3) for k, v in obs.items()}):
             h.append(obs, dtheta=dtheta)
@@ -500,6 +517,7 @@ def main() -> int:
         "same_species": same_species,
         "final_field_radius": consts["field_radius"],
         "final_E": last_e,
+        "final_lesions": lesions,
         "final_firing": last_firing,
         "viable": viable,
         "ended_by_her": ended_by_her,
