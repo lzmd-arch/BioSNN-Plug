@@ -280,7 +280,9 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     short = rec["individual"][:16]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
-    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / f"{short}.json"):
+    # 一格之内再按**文件种类**分：`birth/` 出生档案、`contribution/` 贡献记录、`arc/` 可重启档案。
+    # 三类文件曾经平铺在一起，两套命名（individual 与链头）对不上号，肉眼分不清谁是谁。
+    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / "birth" / f"{short}.json"):
         try:
             t.parent.mkdir(parents=True, exist_ok=True)
             t.write_text(text, encoding="utf-8", newline="\n")
@@ -1305,7 +1307,12 @@ def main() -> int:
         arc = {
             "kind": "qiansui-archive-2",
             "species": sp,
+            # **出生时的个体 id 必须一起存**：出生档案按 `individual_id(genesis)` 命名，
+            # 而这里按 `individual_id(genome)`——她改写/受损之后两者不同，
+            # 于是档案馆里两套 id 永远对不上号（2026-11-18 整理时实测交集为 0）。
+            # 补记 genesis 的那一份；`birth_commitment` 才是跨两边的规范连接键。
             "individual": individual_id(genome),
+            "genesis_individual": individual_id(genesis),
             "backup": backup(genome),
             "genesis_backup": backup(genesis),
             "records": h.records,

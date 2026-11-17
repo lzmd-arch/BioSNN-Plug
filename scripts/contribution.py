@@ -166,6 +166,8 @@ def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]
     rows.append({k: v for k, v in entry.items() if isinstance(v, (int, float, str, bool))})
     rows.sort(key=lambda r: str(r.get("individual")))
     save(gen_dir, rows)
-    out = gen_dir / f"{entry['individual'][:16]}.contribution.md"
+    # 与 `birth/`、`arc/` 并列：一格之内按文件种类分（见 `life_run.enforce_birth_record`）
+    (gen_dir / "contribution").mkdir(parents=True, exist_ok=True)
+    out = gen_dir / "contribution" / f"{entry['individual'][:16]}.contribution.md"
     out.write_text(render(entry, got, len(peers)), encoding="utf-8", newline="\n")
     return out, got

@@ -127,7 +127,8 @@ def main() -> int:
     )
 
     born = sorted(
-        p.stem for p in (_pathlib.Path.home() / "Desktop" / "千岁档案馆" / "SiG").glob("*.json")
+        p.stem
+        for p in (_pathlib.Path.home() / "Desktop" / "千岁档案馆" / "SiG" / "birth").glob("*.json")
     )
     verdict(
         "N-2 备份铁律",
