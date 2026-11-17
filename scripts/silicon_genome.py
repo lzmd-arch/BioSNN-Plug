@@ -266,3 +266,79 @@ def append_to_carrier(seq: str, rail: str, idx: int, bases: str) -> str:
     out = seq[:st] + _enc(body_len, 8) + _enc(c_len, 8) + seq[st + 16 : at]
     out += bases + seq[at:-8]
     return out + _checksum(out)
+
+
+# --------------------------------------------------------------------------- #
+# 出生：从一个种子造两条轨
+# --------------------------------------------------------------------------- #
+def _draw(g, n: int) -> str:
+    return "".join(
+        ALPHABET[int(b)] for b in (int.from_bytes(g.randbytes(1), "big") & 3 for _ in range(n))
+    )
+
+
+def birth(
+    seed: int,
+    n_organs: int = 6,
+    telomere_repeats: int = 60,
+    code_codons: int = 8,
+    hetero_loci: int = 2,
+) -> str:
+    """**造一个初生个体**：一个种子 → 两条轨。
+
+    - **轨A 与轨B 各自抽码体** ⇒ 出生即杂合（用户审计的 A≡B 在这里不存在）；
+    - **`hetero_loci`** 个器上，轨B 的码体被重抽一次 ⇒ 真正的杂合位点；
+    - 端粒长度 = `telomere_repeats`（**碱基**，不是字段）。
+    """
+    import random
+
+    g = random.Random(seed)
+    prom = [PROMOTER_CORE + _draw(g, 0) for _ in range(n_organs)]
+    rail_a, rail_b = [], []
+    for i in range(n_organs):
+        code_a = _draw(g, code_codons * CODON)
+        # 前 `hetero_loci` 个器上轨B 重抽一次 ⇒ **出生即杂合**
+        code_b = _draw(g, code_codons * CODON) if i < hetero_loci else code_a
+        rail_a.append(build_organ(prom[i], code_a, ""))
+        rail_b.append(build_organ(prom[i], code_b, ""))
+    return build_segment(rail_a, rail_b, telomere_repeats, _digest_species(seed))
+
+
+def _digest_species(seed: int) -> str:
+    import hashlib as _h
+
+    return _bases(int.from_bytes(_h.sha256(str(seed).encode()).digest()[:4], "big"), 16)
+
+
+def express(segment: str) -> list[float]:
+    """**表达**：每个器出一个参数。
+
+    **并存解**：两条轨都成立 ⇒ **取启动子更强的那一个**（运行时选择，不是取平均）。
+    **掩蔽**：一条轨是无义（提前终止）⇒ **用另一条**。
+    两条都无义 ⇒ 这个器不表达（0）。
+    """
+    info = split_segment(segment)
+    out = []
+    for ra, rb in zip(info["rail_a"], info["rail_b"], strict=False):
+        a_ok = "*" not in translate(ra["code"]) and translate(ra["code"]) != ""
+        b_ok = "*" not in translate(rb["code"]) and translate(rb["code"]) != ""
+        pa, pb = organ_param(ra), organ_param(rb)
+        if a_ok and b_ok:
+            out.append(max(pa, pb))  # 并存解：择优
+        elif a_ok:
+            out.append(pa)  # 掩蔽：b 坏，用 a
+        elif b_ok:
+            out.append(pb)
+        else:
+            out.append(0.0)
+    return out
+
+
+def kernel_seed(segment: str) -> int:
+    """**核**：不可复制的那一部分**只能以种子被携带**。
+
+    这里给出一条可检验的性质：**种子从段里恢复，段却推不出轨Q。**
+    """
+    import hashlib as _h
+
+    return int.from_bytes(_h.sha256(segment.encode()).digest()[:8], "big")

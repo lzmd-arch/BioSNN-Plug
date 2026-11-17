@@ -107,3 +107,41 @@ def test_two_rails_can_carry_two_solutions():
     i = split_segment(build_segment(a, b, 5, "AA" * 8))
     pa, pb = organ_param(i["rail_a"][0]), organ_param(i["rail_b"][0])
     assert pa != pb, "两条轨必须是两个不同的解"
+
+
+# --------------------------------------------------------------------------- #
+# 出生：一个种子 → 两条轨
+# --------------------------------------------------------------------------- #
+def test_birth_is_heterozygous_not_a_clone():
+    """**A ≠ B**——用户审计发现 v1 造的是克隆，这里不是。"""
+    from scripts.silicon_genome import birth, split_segment
+
+    i = split_segment(birth(1, n_organs=6, hetero_loci=2))
+    diff = [
+        k
+        for k, (a, b) in enumerate(zip(i["rail_a"], i["rail_b"], strict=False))
+        if a["code"] != b["code"]
+    ]
+    assert len(diff) == 2, f"应有 2 个杂合位点，实际 {diff}"
+
+
+def test_birth_is_reproducible_from_the_seed():
+    from scripts.silicon_genome import birth
+
+    assert birth(7) == birth(7)
+    assert birth(7) != birth(8)
+
+
+def test_expression_is_per_organ_and_finite():
+    from scripts.silicon_genome import birth, express
+
+    p = express(birth(1, n_organs=6))
+    assert len(p) == 6
+    assert all(0.0 <= x <= 1.0 for x in p)
+
+
+def test_telomere_in_a_newborn_is_its_bases():
+    from scripts.silicon_genome import birth, split_segment
+
+    i = split_segment(birth(3, telomere_repeats=42))
+    assert i["telomere_units"] == 42
