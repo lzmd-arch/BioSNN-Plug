@@ -155,6 +155,7 @@ def telomere_units(seq: str) -> int:
 MAGIC = "ACGTACGT"
 #: 一个 SiG 段的最短长度（头 32 + 尾 8）
 MIN_SEGMENT = 40  # law=instrument 段格式
+MAGIC_LEN = len(MAGIC)  # law=instrument 段格式
 LAYER = {
     "MAGIC": "species",
     "SPECIES": "species",
@@ -240,8 +241,8 @@ def split_segment(seq: str) -> dict:
     """拆开：头、程、两条轨、尾。"""
     # **必须校验 MAGIC**：不校验的解析器会接受垃圾。
     # 2026-11-18 实测：一段 73.8% 是 A 的随机输出被"成功解析"了 ⇒ 审计链上的洞。
-    if len(seq) < MIN_SEGMENT or seq[0:8] != MAGIC:
-        raise ValueError(f"不是 SiG 段：MAGIC 应为 {MAGIC}，实为 {seq[0:8]!r}")
+    if len(seq) < MIN_SEGMENT or seq[0:MAGIC_LEN] != MAGIC:
+        raise ValueError(f"不是 SiG 段：MAGIC 应为 {MAGIC}，实为 {seq[0:MAGIC_LEN]!r}")
     head = {"magic": seq[0:8], "species": seq[8:24], "layout": seq[24:32]}  # law=instrument 切片
     rest = seq[32:]  # law=instrument 段头格式
     k = telomere_units(rest)

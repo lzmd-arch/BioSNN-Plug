@@ -174,6 +174,9 @@ K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
 EPS_TARGET = 1e-9  # law=instrument 数值守卫
 SAMPLE_CAP = 1024  # law=instrument 维数估计的抽样上限
+SEED_STRIDE = 7919  # law=instrument 输入历史的种子步长
+NET_STRIDE = 809  # law=instrument 输入历史的种子步长
+FAM_STRIDE = 43  # law=instrument 输入历史的种子步长
 
 
 def metabolic_state(
@@ -693,7 +696,11 @@ def main() -> int:
             if args.fam_order == "rev":
                 fam = N_FAMILIES - 1 - fam
         toks = make_family_hist(
-            fam, net_seed * 809 + fam * 43 + absep * 7919, T_HIST, PER_FAM, dev
+            fam,
+            net_seed * NET_STRIDE + fam * FAM_STRIDE + absep * SEED_STRIDE,
+            T_HIST,
+            PER_FAM,
+            dev,
         )  # law=rate
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
