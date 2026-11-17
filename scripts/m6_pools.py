@@ -130,6 +130,7 @@ def run_spont(
     hormone_shift: float = 0.0,
     hormone_sweep: float = 0.0,
     i_pace: float = I_PACE,
+    f_target: float = 0.08,  # law=measured:m6ax 稳态目标发放率（**由基因组给**）
     stoch_hold: int = 0,
     amp_gate: float = 0.0,
 ):
@@ -188,8 +189,8 @@ def run_spont(
     z = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
     gain = torch.ones(N, device=dev)
-    f_i = torch.full((N,), 0.08, device=dev)
-    f_run = 0.08
+    f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
+    f_run = f_target  # law=genome 稳态参照
 
     for t in range(t_hist):
         rec = torch.zeros_like(z)
@@ -238,8 +239,8 @@ def run_spont(
             w_g, w_l = 1.0 - lam, lam
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / 0.08) * phi_g
-            - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / 0.08) * loc
+            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * phi_g
+            - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target) * loc
         )
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
@@ -260,7 +261,7 @@ def run_spont(
         if eta_hist >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if t % 4 == 3:
-                gain = torch.clamp(gain * torch.exp(eta_hist * (0.08 - f_i)), 0.2, 5.0)
+                gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
 
     if v0 is not None:
@@ -329,7 +330,7 @@ def run_spont(
         if eta_gain >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if step % 4 == 3:
-                gain = torch.clamp(gain * torch.exp(eta_gain * (0.08 - f_i)), 0.2, 5.0)
+                gain = torch.clamp(gain * torch.exp(eta_gain * (f_target - f_i)), 0.2, 5.0)
         if step < record_len:
             early += z
         if step >= t_spont - T_LATE:

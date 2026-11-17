@@ -496,3 +496,53 @@ def basis_of(segment: str) -> tuple[str, ...]:
     mask = int(v * 16) % 16  # law=instrument 格式/长度
     picked = tuple(o for k, o in enumerate(OBSERVABLES) if mask >> k & 1)
     return picked or (OBSERVABLES[0],)  # 空集合 → 兜底，不致死
+
+
+# --------------------------------------------------------------------------- #
+# 载（carrier）：**她自己的历史**
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-17：「那是她自己的历史，重点是不能是我们设计的历史。」
+#
+# 原来的写法是 `sha256(几个我们挑的量)[:4]` —— 那是**我们的摘录**，不是她的历史：
+# 不可解码、由我们选特征、由我们定精度。
+#
+# 现在的写法有三条硬约束：
+# 1. **记哪些量，由她的 `基` 决定**（基因组给），不由我们挑；
+# 2. **值是原文，逐位可逆**，不做哈希；
+# 3. **不做特征选择、不做降维、不算摘要**。
+CARRIER_WIDTH = 6  # 每个量 6 碱基 = 12 bit  # law=instrument 编码粒度
+CARRIER_SCALE = 500.0  # 标度 ⇒ 量程 [0, 8.19]  # law=instrument 编码标度
+CARRIER_MAX = (1 << (2 * CARRIER_WIDTH)) / CARRIER_SCALE
+
+
+def encode_reading(vals: dict, basis: tuple[str, ...]) -> str:
+    """把**她自己**这一纪元的读数写进载。记哪几个量由 `基` 决定。"""
+    out = []
+    for name in OBSERVABLES:
+        if name not in basis:
+            continue
+        v = max(0.0, min(CARRIER_MAX, float(vals.get(name, 0.0))))
+        out.append(_bases(round(v * CARRIER_SCALE), CARRIER_WIDTH))
+    return "".join(out)
+
+
+def decode_reading(seq: str, basis: tuple[str, ...]) -> dict:
+    """把载里的一段读回来。**逐位可逆**——这是「她的历史」与「我们的摘录」的区别。"""
+    names = [n for n in OBSERVABLES if n in basis]
+    out: dict[str, float] = {}
+    for i, name in enumerate(names):
+        chunk = seq[i * CARRIER_WIDTH : (i + 1) * CARRIER_WIDTH]
+        if len(chunk) < CARRIER_WIDTH:
+            break
+        out[name] = _n(chunk) / CARRIER_SCALE
+    return out
+
+
+def carrier_trace(segment: str, basis: tuple[str, ...]) -> list[dict]:
+    """她一生写进载里的全部读数，按器序读回。**这是她自己的一生，不是我们的日志。**"""
+    out = []
+    for org in split_segment(segment)["rail_a"]:
+        if org.get("carrier"):
+            out.append(decode_reading(org["carrier"], basis))
+    return out

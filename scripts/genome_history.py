@@ -194,7 +194,12 @@ class Telomere:
 class HistoryAxis:
     """**追加链**：每加一个纪元，就把它链到上一条的哈希上。"""
 
-    def __init__(self, telomere_t0: float = 100.0, parent_head: str | None = None) -> None:
+    def __init__(
+        self,
+        telomere_t0: float = 100.0,
+        parent_head: str | None = None,
+        sig_owned: tuple[str, ...] = (),
+    ) -> None:
         """`parent_head` = **上一代的链头**。世系就写在这一根指针上。
 
         用户 2026-11-17：
@@ -210,6 +215,8 @@ class HistoryAxis:
         self.quantities: list[dict[str, float]] = []
         self.telomere = Telomere(telomere_t0)
         self.parent_head = parent_head or ("A" * 16)  # law=instrument 格式/长度
+        #: SiG 拥有的字段：历史**不许**改写它们（见 `edit_of` 的 `exclude`）
+        self.sig_owned: tuple[str, ...] = tuple(sig_owned)
         self.events: list[dict] = []
 
     @property
@@ -255,7 +262,14 @@ class HistoryAxis:
         return hashlib.sha256(head.encode()).digest()
 
     @staticmethod
-    def edit_of(genome: Genome, ref: dict, head: str, *, tol: float = 0.10):  # law=rate
+    def edit_of(
+        genome: Genome,
+        ref: dict,
+        head: str,
+        *,
+        tol: float = 0.10,  # law=rate 存活带（未测量）
+        exclude: tuple[str, ...] = (),
+    ):  # law=rate
         """从**链头**推导这一次写回。纯函数：给定 `(基因组, 链头)` 结果唯一。
 
         约束（写死）：
@@ -277,7 +291,10 @@ class HistoryAxis:
         # 调控区 ±10% 的门几乎必然判致死 —— 写回通道等于不存在。
         # ⇒ 只挑每个字段的**最低两位**（base-4 的两个低位），一次改动 ≤ 1/16。
         span = spans(genome.layout, len(chrom.plus))
-        names = [n for n in span if n.startswith(("C_", "S_"))]
+        # **不许改写别的层已经拥有的字段**（用户 2026-11-17：「两个基因组同时说话」）。
+        # SiG 接管的那几个参数，旧双螺旋里的同名 `C_*` 只做存档，不许被历史改写——
+        # 否则同一件事有两个来源，而它们会分叉。
+        names = [n for n in span if n.startswith(("C_", "S_")) and n not in exclude]
         name = rng.choice(names)
         start, end = span[name]
         lo = max(start, end - 2)
@@ -315,7 +332,7 @@ class HistoryAxis:
         """
         if not self.records or len(self.records) % every != 0:
             return genome, {"applied": False, "why": "未到写回纪元"}
-        return HistoryAxis.edit_of(genome, ref, self.head, tol=tol)
+        return HistoryAxis.edit_of(genome, ref, self.head, tol=tol, exclude=self.sig_owned)
 
     def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):  # law=rate
         """从**出生基因组**重放整条链，返回她*此刻*应有的基因组。
@@ -351,7 +368,7 @@ class HistoryAxis:
             if n % every != 0:
                 continue
             head = record_digest(self.records[n - 1])
-            g, _ = HistoryAxis.edit_of(g, ref, head, tol=tol)
+            g, _ = HistoryAxis.edit_of(g, ref, head, tol=tol, exclude=self.sig_owned)
         return g
 
     def verify_genome(

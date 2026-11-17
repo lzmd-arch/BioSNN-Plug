@@ -123,6 +123,9 @@ WEAR_MET = 6.0  # law=rate 速率常数（未测量）
 #: **发育纪元数**：界心由她自己的发育定，不由一个独立抽的器官定。
 #: 容差（`D_half`）与集中度上限（`top_max`）仍然是基因组给的。
 CAL_EPOCHS = 4  # law=rate 速率常数（未测量）
+#: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
+#: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
+SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
 
 
 def metabolic_state(snaps: torch.Tensor, e0: float = 0.5, recovery: float = MET_R) -> float:
@@ -288,6 +291,12 @@ def main() -> int:
         help="1 = **剥夺外部输入**（输入事件全零），用来判「内生发起」",
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
+    ap.add_argument(
+        "--genome-v2",
+        type=int,
+        default=0,
+        help="1 = 载记她自己的可解码历史 + 历史不许改 SiG 拥有的字段",
+    )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -301,15 +310,21 @@ def main() -> int:
     net_seed = (
         args.net_seed if args.net_seed >= 0 else birth_seed % (2**31)  # law=rate
     )  # law=instrument 数值守卫
+    # **出生来源必须留痕**：固定种子跑出来的不是量子分支，不许被当成量子分支引用。
+    birth_source = "qrng" if args.net_seed < 0 else f"fixed:{args.net_seed}"
 
     seeds = {"net": net_seed}
     layout = default_layout(vault.CONSTANTS, seeds, int_constants=INT_CONSTANTS)
     vals = dict(vault.CONSTANTS)
+    # **命令行覆盖会留痕**：改她的基因组常数不许是静默的。
+    overrides: dict[str, float] = {}
     if args.field_radius >= 0:
         # ⚠️ 改常数 = 换物种。只用于把她跑到 D≈6.7 的工作点上做探索。
         vals["field_radius"] = args.field_radius
+        overrides["field_radius"] = float(args.field_radius)
     if args.t0 > 0:
         vals["telomere_t0"] = args.t0
+        overrides["telomere_t0"] = float(args.t0)
     vals.update(seeds)
 
     # **SiG**：参数由基因产物给，不由定宽字段给
@@ -348,6 +363,9 @@ def main() -> int:
             "constants": dict(vals),
             # **代际标记必须写对**：用 SiG 就归 SiG 那格，不许记成 g5
             "spec_version": "SiG" if args.sig else vault.SPEC_VERSION,
+            "birth_source": birth_source,
+            "overrides": dict(overrides),
+            "genome_v2": int(args.genome_v2),
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
             "sig": sig_segment,
@@ -355,7 +373,11 @@ def main() -> int:
         args.out,
     ):
         print(f"  出生档案已落盘：{_p}")
-    h = HistoryAxis(telomere_t0=float(consts.get("telomere_t0", 100.0)), parent_head=parent_head)
+    h = HistoryAxis(
+        telomere_t0=float(consts.get("telomere_t0", 100.0)),
+        parent_head=parent_head,
+        sig_owned=SIG_OWNED if (args.sig and args.genome_v2) else (),
+    )
 
     if args.restore is not None:
         arc = json.loads(args.restore.read_text(encoding="utf-8"))
@@ -514,7 +536,7 @@ def main() -> int:
                 0.5,
                 0,
                 scale_eff,
-                0.02,  # law=rate
+                float(consts.get("p_pace", 0.02)),  # law=genome 起步概率
                 dev,
                 k_pools,
                 beta_eff,
@@ -528,6 +550,11 @@ def main() -> int:
                 g_field=g_field_eff,
                 g_local=g_local_eff,
                 hetero_tau=hetero_eff,
+                i_pace=float(consts.get("i_pace", 0.5)),
+                f_target=float(consts.get("f_target", 0.08)),  # law=measured:m6ax 回退值
+                # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
+                # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
+                # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
             )
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
             print(f"  纪元 {absep}：动力学失败（{exc}），沿用上一纪元的窗口")
@@ -621,9 +648,26 @@ def main() -> int:
                 import contextlib
 
                 from scripts.silicon_genome import append_to_carrier as _grow
+                from scripts.silicon_genome import encode_reading as _enc_read
 
+                # **载记的是她自己的历史**（`--genome-v2`）：
+                # 记哪几个量由她的 `基` 决定，值是原文、逐位可逆，不做哈希、不做特征选择。
+                # 旧档（v1）写的是 `sha256(我们挑的几个量)[:4]`——那是我们的摘录。
+                carry = (
+                    _enc_read(
+                        {
+                            "D": d_now,
+                            "E": last_e,
+                            "firing": last_firing,
+                            "top_share": top_share,
+                        },
+                        sm.visible,
+                    )
+                    if args.genome_v2
+                    else bases
+                )
                 with contextlib.suppress(Exception):
-                    sig_segment = _grow(sig_segment, "a", absep % 10, bases)  # law=rate
+                    sig_segment = _grow(sig_segment, "a", absep % 10, carry)  # law=rate
 
         # ---- 记账：**每纪元都记**。链是台账，不是采样 ----
         # 六字段格式不动（改格式 = 换代），所以 `S/Q/C` 仍留零；
@@ -841,6 +885,16 @@ def main() -> int:
         "cal": cal,
         "visible": list(sm.visible),
         "prune": args.prune,
+        "birth_source": birth_source,
+        "overrides": dict(overrides),
+        "genome_v2": int(args.genome_v2),
+        "carrier_trace_len": len(
+            __import__("scripts.silicon_genome", fromlist=["x"]).carrier_trace(
+                sig_segment, sm.visible
+            )
+        )
+        if sig_segment
+        else 0,
         "ablation": {
             "selfmodel": args.selfmodel,
             "damage": args.damage,
