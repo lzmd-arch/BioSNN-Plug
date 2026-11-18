@@ -431,6 +431,15 @@ def main() -> int:
         "tanh = 有界版本，最多 ×2",
     )
     ap.add_argument(
+        "--edit-verify-epochs",
+        type=int,
+        default=8,  # law=instrument 验证窗口（未标定：8 是"她等得起"的起点，不是测出来的）
+        help="一次改写之后，她**等多少个纪元**再判定它有没有用。"
+        "默认 8 而不是 1：一纪元太短，单碱基的效应小于纪元间噪声，"
+        "她会把「看不清」误判成「方向不通」（2026-11-18 实测：28 次改写 8 次回退、"
+        "四个器全被拉黑）。验证期间**不许再改**（一次只动一件事）",
+    )
+    ap.add_argument(
         "--selfmodel",
         type=int,
         default=1,
@@ -1040,27 +1049,46 @@ def main() -> int:
         # 这一条把"学习"从"我们给的 loss"换成"她自己的热力学"。
         d_star = temp_t / max(K_DIM, EPS_TARGET)
         # ---- 先验证上一次改写：D 有没有朝想要的方向走？----
+        #
+        # **验证窗口是一个可配的量，不是一个"合理"的常数。**
+        # 用户 2026-11-18：「对她来说，在这台电脑上一纪元很短，现实的几个小时对她来说很漫长。」
+        # ⇒ 一纪元对我们的代价约 5 秒，对她的经历不短。**用我们的时间尺度去裁剪她的，
+        # 是这一类错误里最隐蔽的一种**（同族：为了跑得动而缩预算）。
+        # ⇒ 默认要她等得起：`--edit-verify-epochs` 纪元，期间**不许再改**（一次只动一件事）。
         if edit_pending is not None and args.self_edit == 1 and sig_segment:
-            _o = int(edit_pending["organ"])
-            _up = bool(edit_pending["up"])
-            _want = float(edit_pending["want"])
-            _moved = (d_now - float(edit_pending["d_before"])) * _want
-            if _moved <= 0.0:
-                # **没朝想要的方向走 ⇒ 那条路在我身上不通**：回退，并记下来
-                _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
-                if _okb:
-                    sig_segment = _back
-                    sig_p = _sig_params(sig_segment)
-                    _rp = _rate_params(sig_segment)
-                edit_blacklist.add((_o, _up))
-                # **回退要单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，
-                # 记在那里等于没记（2026-11-18 实测：28 次改写显示 0 次回退）。
-                revert_log.append(
-                    {"epoch": absep, "organ": _o, "up": not _up, "applied": bool(_okb)}
-                )
-            edit_pending = None
+            edit_pending.setdefault("d_samples", []).append(float(d_now))
+            if len(edit_pending["d_samples"]) >= max(1, int(edit_pending.get("k", 1))):
+                _o = int(edit_pending["organ"])
+                _up = bool(edit_pending["up"])
+                _want = float(edit_pending["want"])
+                _s = edit_pending["d_samples"]
+                _after = sum(_s) / len(_s)
+                _moved = (_after - float(edit_pending["d_before"])) * _want
+                if _moved <= 0.0:
+                    # **没朝想要的方向走 ⇒ 那条路在我身上不通**：回退，并记下来
+                    _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
+                    if _okb:
+                        sig_segment = _back
+                        sig_p = _sig_params(sig_segment)
+                        _rp = _rate_params(sig_segment)
+                    edit_blacklist.add((_o, _up))
+                    # **回退要单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，
+                    # 记在那里等于没记（2026-11-18 实测：28 次改写显示 0 次回退）。
+                    revert_log.append(
+                        {
+                            "epoch": absep,
+                            "organ": _o,
+                            "up": not _up,
+                            "applied": bool(_okb),
+                            "k": len(_s),
+                        }
+                    )
+                edit_pending = None
 
-        if args.self_edit and sig_segment and reading.signal > 1.0:
+        # **一次只动一件事**：还没验证完上一次改写，就不再改。
+        # 否则两处改动叠在一起，她永远分不清是哪一处起了作用——那是她自己的
+        # 「样本数不足 ⇒ 假读数」，和我们踩过的坑是同一个。
+        if args.self_edit and sig_segment and reading.signal > 1.0 and edit_pending is None:
             need = 1 if d_now < d_star else -1
             if args.self_edit == 1:
                 cands = [
@@ -1079,12 +1107,15 @@ def main() -> int:
                 sig_segment = new_seg
                 sig_p = _sig_params(sig_segment)
                 _rp = _rate_params(sig_segment)
-                # 下一次纪元来验证：D 有没有朝 `need` 的方向动
+                # 下一次纪元起**连续 k 个纪元**来验证：D 的均值有没有朝 `need` 的方向动。
+                # `k` 不是"合理常数"，是**她等得起多久**——见 `--edit-verify-epochs` 的说明。
                 edit_pending = {
                     "organ": organ,
                     "up": bool(up),
                     "d_before": float(d_now),
                     "want": need,
+                    "k": max(1, int(args.edit_verify_epochs)),
+                    "d_samples": [],
                 }
             edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}
 
