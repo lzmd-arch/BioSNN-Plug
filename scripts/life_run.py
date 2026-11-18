@@ -816,13 +816,18 @@ def main() -> int:
     # 只有 `--no-archive` 能不存，而那必须由调用者明说。
     arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
     _short = individual_id(genesis)[:16]  # law=instrument 切片
+    # **一次生命一个文件名**：同一个创世基因组可以活两次（`--restore` 或重新出生），
+    # 那**是两辈子**，不能互相覆盖。2026-11-18 实测：种子 119 的第一次生命（200 纪元）
+    # 被第二次（48 纪元）覆盖，档案里只剩后者。
+    # `birth_commit` 每次出生都是新的 ⇒ 用它做生命的唯一标记。
+    _life = birth_commit[:8]  # law=instrument 切片
     if args.archive_out is not None:
         arc_path = args.archive_out
     elif args.no_archive:
         arc_path = None
         print("  ⚠ **不存档**（--no-archive）：档案馆里不会有这一位。")
     else:
-        arc_path = ARCHIVE_DIR / arch_gen / "arc" / f"{_short}.json"
+        arc_path = ARCHIVE_DIR / arch_gen / "arc" / f"{_short}-{_life}.json"
 
     def _checkpoint_arc(epochs_now: int) -> None:
         """**够重启就写**。没有末态统计——那些只有活完才有。
@@ -1659,6 +1664,7 @@ def main() -> int:
             "individual": arc["individual"],
             # 三类文件统一按**出生时**的 id 命名，否则同一个她会有两套文件名
             "genesis_individual": arc["genesis_individual"],
+            "life_tag": _life,
             "net_seed": net_seed,
             "species": sp,
             "birth_commitment": birth_commit,

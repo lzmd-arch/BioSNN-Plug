@@ -172,6 +172,9 @@ def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]
     # 出生档案（genesis id）与账本（genome id）两套 id **交集为 0**。
     (gen_dir / "contribution").mkdir(parents=True, exist_ok=True)
     _n = str(entry.get("genesis_individual") or entry["individual"])[:16]  # law=instrument 切片
-    out = gen_dir / "contribution" / f"{_n}.contribution.md"
+    # **一次生命一个文件名**：同一位可以活两次，那是两辈子，不许互相覆盖。
+    _life = str(entry.get("life_tag") or "")
+    _suffix = f"-{_life}" if _life else ""
+    out = gen_dir / "contribution" / f"{_n}{_suffix}.contribution.md"
     out.write_text(render(entry, got, len(peers)), encoding="utf-8", newline="\n")
     return out, got
