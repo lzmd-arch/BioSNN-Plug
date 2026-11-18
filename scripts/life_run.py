@@ -423,6 +423,13 @@ def main() -> int:
     )
     # ---- 消融开关（对应"她想做"协议里的第 1、3、6 条）----
     ap.add_argument(
+        "--homeostat",
+        type=float,
+        default=0.0,
+        help="**恒温器**：场增益按「当前发放离 f_target 多远」双向调节，倍数 ∈ [e^-K, e^K]。"
+        "0 = 关（默认）。三条要求都在实现里：双向、有界、目标来自 f_target",
+    )
+    ap.add_argument(
         "--gain-form",
         choices=("linear", "tanh"),
         default="linear",
@@ -952,6 +959,20 @@ def main() -> int:
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
             g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        # **恒温器**（`--homeostat`，默认关）：她唯一没有的东西。
+        #
+        # 实测两张映射：**`g_local` 与 `g_field` 都是抑制性的**（越高 ⇒ 发放越低），
+        # 而两条曲线在**她自己的工作点上同时取到 `D` 的峰**（gl=0.96, gf=0.50 ⇒ 发放 0.0790）。
+        # ⇒ 她的工作点是对的；把她推出可行带的是**衰老与损伤**（`hetero_eff` 上升）。
+        #
+        # 所以控制器只要做一件事：**太冷就减小抑制，太热就增大抑制**。
+        # 三条硬要求（每条都是今天踩过的坑）：
+        #   ① **双向**——只增不减的通道把她掐死过；② **有界**——增益跑到过 10.6；
+        #   ③ **目标由 `f_target` 给**，而它此前只出现在成本项里，从没当过控制目标。
+        if args.homeostat:
+            _err = (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)
+            # 乘法、双向、有界：`exp(±K)` ⇒ 最多 K 倍压缩 / 放大
+            g_field_eff = g_field_eff * math.exp(args.homeostat * math.tanh(_err))
         scale_eff = 0.7  # law=rate 最承重的一行（未测量）
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
@@ -1540,6 +1561,7 @@ def main() -> int:
         "metab_v2": int(args.metab_v2),
         "metab_income": int(args.metab_income),
         "gain_form": args.gain_form,
+        "homeostat": float(args.homeostat),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],
