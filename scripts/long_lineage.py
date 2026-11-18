@@ -146,6 +146,9 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
         "sig_len": len((res or {}).get("sig") or ""),
         "dialog_acc": _dialog_acc(res),
         "skill": (res or {}).get("skill_med"),
+        # **她对我们那张解剖表的意见**：她试过、发现"在我身上没用"的方向。
+        # 这是我们自己的缺陷报告——她替我们发现"表在某处是错的"。
+        "blacklist": (res or {}).get("edit_blacklist") or [],
         "tail": tail,
     }
 
@@ -204,8 +207,8 @@ def main() -> int:
             "**注意门开（她自己选学什么）+ 可塑性 + 每 5 纪元发一个二进制位**。\n\n"
             "目标不是活得久，是**稳定、更优秀、会学习、能交流**"
             "（用户 2026-11-18）。\n\n"
-            "| 代 | 纪元 | 状态 | 末态 D | 发放 | 量子时间 | 回退 | 段长 | **能分开符号** | skill | 耗时 s | 结局 |\n"
-            "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
+            "| 代 | 纪元 | 状态 | 末态 D | 发放 | 量子时间 | 回退 | 段长 | **能分开符号** | skill | **她否掉的方向** | 耗时 s | 结局 |\n"
+            "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -229,6 +232,7 @@ def main() -> int:
             f"{float(rec['qtime'] or 0):.1f} | {rec['reverts'] or 0} | {rec['sig_len']} | "
             f"{rec['dialog_acc'] if rec['dialog_acc'] is not None else '—'} | "
             f"{float(rec['skill'] or 0):.3f} | "
+            f"{len(rec['blacklist'])} | "
             f"{rec['elapsed']} | {rec['ending'] or ''} |\n"
         )
         with journal.open("a", encoding="utf-8", newline="\n") as fh:
