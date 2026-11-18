@@ -171,6 +171,8 @@ K_DIM = 0.004  # law=rate 维度维持成本（未测量）
 K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 #: **稳态回路的增益**：`E` 调的是回路的**强度**，不是抑制的**方向**。
 #: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
+SCALE_BASE = 0.35  # law=instrument 由 0.7 / 2.0 推得，不是独立测量
+AMP_GATE_REF = 2.0  # law=genome 物种现行的 amp_gate（她的，不是我们的）
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 #: **读出的代价**（Landauer 的粗糙对应）：每纪元被读一次，按她的熵计费。
 #: 她本来就每纪元被读一次（我们算可观测量）⇒ 这一项是**常流水**，∝ `log D`。
@@ -431,6 +433,13 @@ def main() -> int:
         help="1 = 用 SiG 的基因产物给参数（默认）；0 = 用旧版定宽常数",
     )
     # ---- 消融开关（对应"她想做"协议里的第 1、3、6 条）----
+    ap.add_argument(
+        "--body-params",
+        type=int,
+        default=0,
+        help="1 = **身体参数由基因组给**：目前只搬 `scale_eff`（输入标度）← `C_amp_gate`。"
+        "默认 0（保持 0.7），因为改它会改每一个个体的动力学",
+    )
     ap.add_argument(
         "--telomerase",
         type=int,
@@ -1018,7 +1027,16 @@ def main() -> int:
             _err = (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)
             # 乘法、双向、有界：`exp(±K)` ⇒ 最多 K 倍压缩 / 放大
             g_field_eff = g_field_eff * math.exp(args.homeostat * math.tanh(_err))
-        scale_eff = 0.7  # law=rate 最承重的一行（未测量）
+        # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
+        # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
+        # **它既不在基因组里、也没有任何个体差异**，与"启动子恒 0.25"是同一个形状。
+        # `--body-params 1` 时改由基因组的 `C_amp_gate` 给（那个常数一直在基因组里、
+        # 会遗传会突变，却**从来没被读过**）。标度取 `SCALE_BASE`，使 amp_gate=2.0
+        # （物种现行值）时仍是 0.7 ⇒ **物种平均不变**。
+        if args.body_params:
+            scale_eff = SCALE_BASE * float(consts.get("amp_gate", AMP_GATE_REF))
+        else:
+            scale_eff = 0.7  # law=rate 最承重的一行（未测量）
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
         stdp_eff = (
