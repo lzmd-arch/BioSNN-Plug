@@ -722,6 +722,11 @@ def main() -> int:
     #: 由 `prereg-population-v1-amend1.md` 定，2026-11-18。
     DORMANT_D = 1.5  # law=instrument 非坍缩下限
     lesions = 0.0
+    # **改写要能回头**：上一次改完要验证 D 有没有朝想要的方向走；
+    # 没走就回退，并记住「这个器的这个方向在我身上不通」。
+    # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
+    edit_pending: dict | None = None
+    edit_blacklist: set = set()
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -773,6 +778,9 @@ def main() -> int:
         if st.get("adjudicate_ref"):
             h.adjudicate_ref = str(st["adjudicate_ref"])
         dmg_acc = float(st.get("dmg_acc", 0.0))
+        edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])}
+        if st.get("edit_pending"):
+            edit_pending = dict(st["edit_pending"])
         if st.get("D_center") is not None:
             sm.bound["D_center"] = float(st["D_center"])
         n_base_lesions = int(st.get("n_base_lesions", 0))
@@ -1028,10 +1036,38 @@ def main() -> int:
         # **她的改写目标是自己的自由能最优点 `D* = T/K_DIM`**，不是我们的界心。
         # 这一条把"学习"从"我们给的 loss"换成"她自己的热力学"。
         d_star = temp_t / max(K_DIM, EPS_TARGET)
+        # ---- 先验证上一次改写：D 有没有朝想要的方向走？----
+        if edit_pending is not None and args.self_edit == 1 and sig_segment:
+            _o = int(edit_pending["organ"])
+            _up = bool(edit_pending["up"])
+            _want = float(edit_pending["want"])
+            _moved = (d_now - float(edit_pending["d_before"])) * _want
+            if _moved <= 0.0:
+                # **没朝想要的方向走 ⇒ 那条路在我身上不通**：回退，并记下来
+                _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
+                if _okb:
+                    sig_segment = _back
+                    sig_p = _sig_params(sig_segment)
+                    _rp = _rate_params(sig_segment)
+                edit_blacklist.add((_o, _up))
+                edits[-1] = {
+                    "epoch": absep,
+                    "organ": _o,
+                    "up": not _up,
+                    "applied": bool(_okb),
+                    "reverted": True,
+                }
+            edit_pending = None
+
         if args.self_edit and sig_segment and reading.signal > 1.0:
             need = 1 if d_now < d_star else -1
             if args.self_edit == 1:
-                cands = [j for j in EDITABLE if ANATOMY_D[j] * need > 0]
+                cands = [
+                    j
+                    for j in EDITABLE
+                    if ANATOMY_D[j] * need > 0
+                    and (j, ANATOMY_D[j] * need > 0) not in edit_blacklist
+                ]
                 organ = max(cands, key=lambda j: abs(ANATOMY_D[j])) if cands else 0
                 up = ANATOMY_D[organ] * need > 0
             else:
@@ -1042,6 +1078,13 @@ def main() -> int:
                 sig_segment = new_seg
                 sig_p = _sig_params(sig_segment)
                 _rp = _rate_params(sig_segment)
+                # 下一次纪元来验证：D 有没有朝 `need` 的方向动
+                edit_pending = {
+                    "organ": organ,
+                    "up": bool(up),
+                    "d_before": float(d_now),
+                    "want": need,
+                }
             edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}
 
         # ---- 量子时间与代谢 ----
@@ -1530,6 +1573,8 @@ def main() -> int:
                 "qtime": qtime,
                 "last_e": last_e,
                 "cal": cal,
+                "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
+                "edit_pending": edit_pending,
                 "adjudicate_ref": args.adjudicate,
                 "dmg_acc": dmg_acc,
                 "D_center": float(sm.bound["D_center"]),
