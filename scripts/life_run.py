@@ -950,11 +950,13 @@ def main() -> int:
         g_local_eff = smod.autonomy_gain(
             sig_p["g_local"], prev_signal if args.selfmodel else 0.0, args.gain_form
         )
+        # **目标先定义**：`--metab-v2` 与 `--homeostat` 都要用它。
+        # 原来只在 metab-v2 分支里赋值 ⇒ 恒温器一开就 `UnboundLocalError`。
+        f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
         if args.metab_v2:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
             # **不能叫 `dev`**：那是设备名，会被遮蔽成浮点（当场炸过一次）。
-            f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
             fb_dev = max(-1.0, min(2.0, (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)))
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
