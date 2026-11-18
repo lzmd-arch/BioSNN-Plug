@@ -423,6 +423,14 @@ def main() -> int:
     )
     # ---- 消融开关（对应"她想做"协议里的第 1、3、6 条）----
     ap.add_argument(
+        "--gain-form",
+        choices=("linear", "tanh"),
+        default="linear",
+        help="自主通道的增益形式。**linear 是已知缺陷**：单边无上界的阻尼器，会把她掐死"
+        "（signal 1–3.4 ⇒ 增益 ×2–4.4 ⇒ 发放压死、D 从 3.2 塌到 1.0）。"
+        "tanh = 有界版本，最多 ×2",
+    )
+    ap.add_argument(
         "--selfmodel",
         type=int,
         default=1,
@@ -907,7 +915,9 @@ def main() -> int:
         )  # law=genome 组织健康：四个系数由器 11–14 给
         # **自我模型 → 她自己的动作**：负反馈增益由她自己的误差打开。
         # `g_local` 是基因组给的（`ORGAN_MAP` 下界恰好 0）⇒ g_local=0 的个体**没有这条通道**。
-        g_local_eff = smod.autonomy_gain(sig_p["g_local"], prev_signal if args.selfmodel else 0.0)
+        g_local_eff = smod.autonomy_gain(
+            sig_p["g_local"], prev_signal if args.selfmodel else 0.0, args.gain_form
+        )
         if args.metab_v2:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
@@ -1449,6 +1459,7 @@ def main() -> int:
         "F_final": round(free_energy, ROUND_F),
         "metab_v2": int(args.metab_v2),
         "metab_income": int(args.metab_income),
+        "gain_form": args.gain_form,
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],

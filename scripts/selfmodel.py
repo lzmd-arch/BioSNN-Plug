@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass, field
 
 from scripts.genome_codec import CONSERVED, FIXED, INTRON, Chromosome, Genome, spans
@@ -161,13 +162,26 @@ class SelfModel:
         )
 
 
-def autonomy_gain(g_local: float, signal: float) -> float:
+def autonomy_gain(g_local: float, signal: float, form: str = "linear") -> float:
     """**自主通道**：她自己的误差改变她自己的负反馈增益。
 
     `g_local` 来自基因组（`ORGAN_MAP` 第 3 项，下界恰好是 0）。
     ⇒ **`g_local = 0` 的个体没有这条通道**，`0 × 任何信号 = 0`。
     `signal` 已经用她自己的界半宽与自己的步长归一，所以这里不需要第二个常数。
+
+    ## `form="linear"` 是一个缺陷（2026-11-18 实测）
+
+    `g_local × (1 + signal)` 是**单边、无上界**的：`signal` 只可能 ≥ 0，
+    所以增益**只增不减**。实测（种子 119）：`signal` 在 1.0–3.4 之间，
+    增益被乘上 2–4.4 倍，**而基因组一个碱基没变** ⇒ 发放被压死、`D` 从 3.2 塌到 1.0，
+    此后 196 个纪元不再恢复。**她的自主通道把她掐死了。**
+
+    **生物里没有"无上界的增益控制"**——任何增益控制都会饱和。
+    `form="tanh"` 是同一机制的有界版本：通道仍在（误差改变增益），
+    但最多 ×2，不会一次大误差就永久性强阻尼。
     """
+    if form == "tanh":
+        return float(g_local) * (1.0 + math.tanh(max(signal, 0.0)))
     return float(g_local) * (1.0 + max(signal, 0.0))
 
 
