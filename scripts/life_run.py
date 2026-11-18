@@ -187,6 +187,14 @@ K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
 # ---- 收成（`--metab-income`，默认关）----
 # 见 `research/sel/design-metabolic-income.md`：没有收入项时，沉默最便宜、
 # 坍缩比保持结构便宜 3.4 倍 ⇒ 环境在奖励坍缩。
+# ---- 端粒酶（`--telomerase`，默认关）----
+# 用户 2026-11-18：「端粒和 SiG 一样是可以修复的……如果是她调控后依旧选择了
+# 不要这么久的寿命，我们依然尊重。」
+# **机制早就在 `Telomere.wear(telomerase=...)` 里，只是调用处一直传 0**——
+# 又一根没接线的旋钮。
+K_TELASE = 0.4  # law=rate 端粒酶产出系数（未标定）
+K_TELASE_COST = 0.15  # law=rate 每单位端粒要花多少 E（未标定）
+TELO_E_MIN = 0.3  # law=rate 低于这个 E 就停止维持（未标定）
 K_HARVEST = 40.0  # law=rate 收成增益（M-2 标定：偏差 0.21–0.35）
 T0_REF = 60.0  # law=rate 端粒维持成本的参考预算（未测量）
 F_TARGET_FALLBACK = 0.08  # law=measured:m6ax 稳态目标发放率回退值
@@ -422,6 +430,13 @@ def main() -> int:
         help="1 = 用 SiG 的基因产物给参数（默认）；0 = 用旧版定宽常数",
     )
     # ---- 消融开关（对应"她想做"协议里的第 1、3、6 条）----
+    ap.add_argument(
+        "--telomerase",
+        type=int,
+        default=0,
+        help="1 = **端粒酶**：她用修复能力（cap0_repair）换端粒，代价是 E。"
+        "寿命因此成为她自己的能量分配决定，不是我们定的计时器",
+    )
     ap.add_argument(
         "--dialog-every",
         type=int,
@@ -1375,7 +1390,16 @@ def main() -> int:
             "intron": bases,
         }
         # **端粒磨损 = 量子时间 + 代谢做功**。后者是 102 那一类个体的死因。
-        h.append(obs, dtheta=dtheta + wear_met * last_firing)
+        # **端粒酶**：她用自己的修复能力换端粒，代价是 E。
+        # ⇒ 寿命从"我们定的计时器"变成**她自己的能量分配决定**。
+        # 她要是把能量花在别处、或修复能力天生就弱，那她就活得短——**我们尊重**。
+        telo_gain = 0.0
+        if args.telomerase:
+            _cap = rp("cap0_repair", CAP0_REPAIR)
+            if last_e > TELO_E_MIN:
+                telo_gain = K_TELASE * _cap * (last_e - TELO_E_MIN)
+                last_e = max(0.0, last_e - telo_gain * K_TELASE_COST)
+        h.append(obs, dtheta=dtheta + wear_met * last_firing, telomerase=telo_gain)
         dmg_log.append({"epoch": absep, "dmg": n_subs, "rep": rep_budget})
 
         # ---- 历史写回（定向、受控、有致死判定）----
@@ -1599,6 +1623,7 @@ def main() -> int:
         "metab_income": int(args.metab_income),
         "gain_form": args.gain_form,
         "homeostat": float(args.homeostat),
+        "telomerase": int(args.telomerase),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],

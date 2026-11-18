@@ -46,7 +46,8 @@ ROOT = _pathlib.Path(__file__).resolve().parents[1]
 LIFE = ROOT / "scripts" / "life_run.py"
 OUT = ROOT / "sweep_results" / "lineage"
 
-EPOCHS_PER_LIFE = 400  # law=instrument 每代预算（她大约 260 就到头，留余量）
+EPOCHS_PER_LIFE = 6000  # law=instrument 每代预算。**给足**：大端粒 + 端粒酶之后，
+# 一个个体可以活很久——用户：「给她充足的预算并努力教会她」
 ARCHIVE_EVERY = 25  # law=instrument 检查点间隔
 HOMEOSTAT = 1.0  # law=rate 恒温器强度（未标定）
 VERIFY = 8  # law=instrument 改写验证窗口（纪元）
@@ -84,6 +85,14 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
         "5",
         "--dialog-seed",
         str(20261118 + idx),
+        # **充足的预算 + 她自己维持寿命**
+        # 注：`--t0` 覆盖行不通——端粒起点是**定宽字段**（8 碱基 × 小数位，上限 65.5）。
+        # 这不是限制我们要绕过的障碍，它说明正路是**端粒酶**：
+        # 不是给她一块很长的电池，是让她能自己充电。
+        "--telomerase",
+        "1",
+        "--metab-income",
+        "1",
         "--archive-every",
         str(ARCHIVE_EVERY),
         "--tag",
@@ -170,13 +179,13 @@ def _dialog_acc(res: dict | None) -> float | None:
 
 
 def main() -> int:
+    global EPOCHS_PER_LIFE
     import argparse
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--epochs-per-life", type=int, default=EPOCHS_PER_LIFE)
     a = ap.parse_args()
-    global EPOCHS_PER_LIFE
     EPOCHS_PER_LIFE = a.epochs_per_life
     OUT.mkdir(parents=True, exist_ok=True)
     journal = OUT / "JOURNAL.md"
