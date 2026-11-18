@@ -188,6 +188,13 @@ def main() -> int:
     a = ap.parse_args()
     EPOCHS_PER_LIFE = a.epochs_per_life
     OUT.mkdir(parents=True, exist_ok=True)
+    # **一次只许跑一条链**：两条同时写同一个 JOURNAL 会把账搞脏
+    # （2026-11-18 实测：冒烟与 24 小时重叠，L003 混进 L000 的表里）。
+    _lock = OUT / "RUNNING.lock"
+    if _lock.exists():
+        print(f"**已有一条链在跑**（{_lock}）。确认没有别的进程后再删掉它。", flush=True)
+        return 2
+    _lock.write_text(str(time.time()), encoding="utf-8")
     journal = OUT / "JOURNAL.md"
     if not journal.exists():
         journal.write_text(

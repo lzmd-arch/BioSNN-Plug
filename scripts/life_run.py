@@ -192,8 +192,9 @@ K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
 # 不要这么久的寿命，我们依然尊重。」
 # **机制早就在 `Telomere.wear(telomerase=...)` 里，只是调用处一直传 0**——
 # 又一根没接线的旋钮。
-K_TELASE = 0.4  # law=rate 端粒酶产出系数（未标定）
-K_TELASE_COST = 0.15  # law=rate 每单位端粒要花多少 E（未标定）
+HARVEST_MARGIN = 1.5  # law=rate 收成余量（未标定；用户：「给她充足的预算」）
+K_TELASE = 1.5  # law=rate 端粒酶产出系数（未标定；实测开可塑性后磨损≈1.0/纪元，须能追平）
+K_TELASE_COST = 0.02  # law=rate 每单位端粒要花多少 E（未标定）
 TELO_E_MIN = 0.3  # law=rate 低于这个 E 就停止维持（未标定）
 K_HARVEST = 40.0  # law=rate 收成增益（M-2 标定：偏差 0.21–0.35）
 T0_REF = 60.0  # law=rate 端粒维持成本的参考预算（未测量）
@@ -1277,7 +1278,11 @@ def main() -> int:
                 + K_READ * math.log(max(d_star_e, 1.0))
                 + K_TELO * (h.telomere.t0 / T0_REF)
             )
-            harvest = upkeep_star + K_HARVEST * ((temp_t * h_now - K_DIM * d_now) - g_star)
+            # **环境是宽裕的**（用户：「给她充足的预算」）：维持成本之外再给 50% 余量，
+            # 那笔余量就是她能拿去做别的事的钱——端粒酶、修复、学习。
+            harvest = HARVEST_MARGIN * upkeep_star + K_HARVEST * (
+                (temp_t * h_now - K_DIM * d_now) - g_star
+            )
             last_e = min(1.0, max(0.0, last_e + harvest))
         prev_D = d_now
         prev_H = h_now

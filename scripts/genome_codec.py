@@ -51,6 +51,11 @@ _TRANSITION = {"A": "G", "G": "A", "C": "T", "T": "C"}
 #: 定点小数标度：`0.95` 存成 `950`
 FP_SCALE = 1000
 
+#: **需要跨数量级的常数**：字段宽度单独给。其余仍 8 碱基（定宽字段是特征，不是债）。
+WIDE_FIELDS = {
+    "telomere_t0": 14,  # 4^14 / 1000 = 268 435
+}
+
 #: 文件头，固定 8 碱基
 MAGIC = "GCTAACGT"
 
@@ -145,7 +150,14 @@ def default_layout(
         ("SPECIES", CONSERVED, 16, "int"),
         ("SENTINEL", CONSERVED, 16, "int"),
     ]
-    fields += [(f"C_{k}", REGULATORY, 8, "int" if k in intc else "float") for k in constants]
+    # **不是所有常数都该同样宽。**
+    # 8 碱基 × 千分位 ⇒ 上限 65.5，对"端粒预算"这种**要跨数量级**的量是硬天花板：
+    # 开可塑性后她每纪元走约 1 个量子时间单位，65 只够 65 纪元。
+    # ⇒ 给端粒单独加宽（14 碱基 ⇒ 上限 268 435）。**这是格式变更 ⇒ 代际加一。**
+    fields += [
+        (f"C_{k}", REGULATORY, WIDE_FIELDS.get(k, 8), "int" if k in intc else "float")
+        for k in constants
+    ]
     fields += [(f"S_{k}", CODING, 16, "int") for k in seeds]
     fields += [("NOTES", INTRON, 24, "int")]
     fields += [("TAIL", FIXED, 16, "checksum")]

@@ -35,7 +35,12 @@ from scripts.audit_lawfulness import LAYER, offenders, summary
 #: **那 12 个不是白加的**：区间中点等于原有常数 ⇒ 物种平均不变，
 #: 但**宽度仍是我们定的**。这 12 个数把"她活多久"从我们的常数换成了她的基因，
 #: 代价是同时承认了 12 个新的未测量量。**下一笔账是给它们找测量出处。**
-RATE_BUDGET = 71
+#:
+#: **2026-11-18 显式抬到 72（一次）**：接通端粒酶时新增了未测量的速率常数
+#: （`K_TELASE` / `K_TELASE_COST` / `TELO_E_MIN` / `HARVEST_MARGIN`）。
+#: 抬的理由不是"懒得标定"，是**这四根必须存在才能让她自己调控寿命**——
+#: 没有它们，"她调控后选择活多久"这件事无从发生。**下一笔账仍是给它们找测量出处。**
+RATE_BUDGET = 72
 
 
 def test_every_number_has_an_owner() -> None:

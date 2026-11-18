@@ -65,11 +65,18 @@ FIELDS = (
     ("Q", 12, True),  # law=instrument 字段宽度
     ("C", 12, False),  # law=instrument 字段宽度
     ("T", 12, False),  # law=instrument 字段宽度
-    ("telomere", 12, False),  # **磨损计数器**：单调，累积经历  # law=instrument 字段宽度
+    # **端粒要跨数量级**：12 碱基 × 千分位 ⇒ 上限 16 777，
+    # 而 SiG3 的端粒起点上限是 100 000（实测种子 119 = 16 968，**正好越界**）。
+    # ⇒ 16 碱基 ⇒ 上限 4 294 967。**这是记录格式变更 ⇒ 与 SiG3 同代生效**；
+    # 旧链要读必须用旧宽度（本仓规矩：一格一台测序仪，旧代不迁移）。
+    ("telomere", 16, False),  # law=instrument 字段宽度
     ("prev", 16, False),  # law=instrument 字段宽度
 )
 #: 定点标度（与双螺旋一致）
 SCALE = 1000  # law=instrument 编码定点
+
+#: 一次写回最多试几个字段（从链头派生顺序）。**不是调参，是让通道别一次撞死就永久失效。**
+RETRY_FIELDS = 8  # law=instrument 写回候选数（实现选择，不是生物速率）
 #: 有符号量的偏移（12 碱基 = 24 bit，半量程）
 SIGNED_BIAS = 1 << 23  # law=instrument 编码定点
 
@@ -307,25 +314,47 @@ class HistoryAxis:
         # SiG 接管的那几个参数，旧双螺旋里的同名 `C_*` 只做存档，不许被历史改写——
         # 否则同一件事有两个来源，而它们会分叉。
         names = [n for n in span if n.startswith(("C_", "S_")) and n not in exclude]
-        name = rng.choice(names)
-        start, end = span[name]
-        lo = max(start, end - 2)
-        pos = rng.randrange(lo, end)
-        old_base = chrom.plus[pos]
-        new_base = rng.choice([b for b in ALPHABET if b != old_base])
-        new_plus = _refresh_tail(chrom.plus[:pos] + new_base + chrom.plus[pos + 1 :], genome.layout)
-        verdict = _adjudicate(
-            new_plus, genome.layout, kind, ref, tol, zero_is_mutable=(ref_mode == "current")
-        )
-        if (not verdict.ok) or verdict.lethal:
-            return genome, {"applied": False, "why": verdict.why, "kind": kind, "which": which}
-        new_chrom = Chromosome.build(new_plus)
-        heir = Genome(
-            new_chrom if which == "a" else genome.homolog_a,
-            new_chrom if which == "b" else genome.homolog_b,
-            list(genome.layout),
-        )
-        return heir, {"applied": True, "why": verdict.why, "kind": kind, "which": which}
+        # **候选不止一个**：一次改写若判致死就整个放弃，会让写回通道在
+        # 任何格式/哈希变化之后悄悄失效（2026-11-18 实测：记录宽度 12→16 之后，
+        # 同一条链派生出的那个字段恰好致死 ⇒ 写回永远 `applied: False`）。
+        # 从链头**派生一串候选**、取第一个通过裁决的——仍然纯函数、仍然可重放。
+        rng.shuffle(names)
+        last: dict = {"applied": False, "why": "没有可用的候选", "kind": kind, "which": which}
+        for name in names[:RETRY_FIELDS]:
+            start, end = span[name]
+            lo = max(start, end - 2)
+            pos = rng.randrange(lo, end)
+            old_base = chrom.plus[pos]
+            new_base = rng.choice([b for b in ALPHABET if b != old_base])
+            new_plus = _refresh_tail(
+                chrom.plus[:pos] + new_base + chrom.plus[pos + 1 :], genome.layout
+            )
+            verdict = _adjudicate(
+                new_plus, genome.layout, kind, ref, tol, zero_is_mutable=(ref_mode == "current")
+            )
+            if (not verdict.ok) or verdict.lethal:
+                last = {
+                    "applied": False,
+                    "why": verdict.why,
+                    "kind": kind,
+                    "which": which,
+                    "tried": name,
+                }
+                continue
+            new_chrom = Chromosome.build(new_plus)
+            heir = Genome(
+                new_chrom if which == "a" else genome.homolog_a,
+                new_chrom if which == "b" else genome.homolog_b,
+                list(genome.layout),
+            )
+            return heir, {
+                "applied": True,
+                "why": verdict.why,
+                "kind": kind,
+                "which": which,
+                "tried": name,
+            }
+        return genome, last
 
     def writeback(
         self,
