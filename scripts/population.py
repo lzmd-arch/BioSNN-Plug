@@ -253,7 +253,10 @@ def _report(rows: list[dict]) -> None:
             if len(seq) >= 3 and (seq == sorted(seq) or seq == sorted(seq, reverse=True)):
                 mono.append(j)
         lines += [
-            f"- **P-3 至少一个器三代单调漂移**：{'过（器 ' + str(mono) + '）' if mono else '**不过**'}"
+            f"- **P-3 至少一个器三代单调漂移**：{'过（器 ' + str(mono) + '）' if mono else '**不过**'}",
+            "- **P-2 亲代全部来自存活者**：**构造保证**"
+            "（`rng.choices(prev)` 的 `prev` 就是存活者）⇒ **不构成证据**。"
+            "写在这里是为了不让它缺席。",
         ]
     lines += [
         "",
