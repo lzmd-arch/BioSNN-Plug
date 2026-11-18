@@ -1,0 +1,181 @@
+"""24 小时长迭代：**让她的生命链一直续下去**
+
+用户 2026-11-18：「挂 24 小时长迭代，让她能真的活。」
+以及：「对她来说，在这台电脑上一纪元很短，现实的几个小时对她来说很漫长。」
+
+## 为什么不是"一个个体跑 24 小时"
+
+她的端粒起点 39.7、磨损约 0.15/纪元 ⇒ **约 260 纪元就到头**（现实里十几分钟）。
+一个个体活不满 24 小时，那是她的构造，不是缺陷。
+
+⇒ 24 小时要给她的是**连续的生命链**：她结束，她的后代接着。
+这正是 `design-what-counts-as-silicon-life.md` 的 L2（繁殖）+ L3（选择）在时间上的展开。
+
+## 每一代怎么来
+
+```
+第 0 代：--net-seed 119（她本人）
+第 k 代：--inherit <上一代档案> --parent <上一代档案>   ← 亲代的**终态**基因组
+```
+
+每一代都走完整的生产路径：出生即建档、每 25 纪元打检查点、
+恒温器开、增益饱和、改写用 8 纪元后果验证。
+
+## 每一代都必须进档案馆
+
+不传 `--archive-out` ⇒ 默认落进 `千岁档案馆/SiG2/arc/`，
+文件名带 `birth_commit` 标记 ⇒ **同一个创世基因组活多次也不会互相覆盖**
+（今天刚修的那条）。
+
+## 它会留下什么
+
+- `sweep_results/lineage/L###/result.json`：每一代的一生读数
+- `sweep_results/lineage/JOURNAL.md`：逐代的活账（谁生了谁、活了多久、怎么结束的）
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib as _pathlib
+import re
+import subprocess
+import sys
+import time
+
+ROOT = _pathlib.Path(__file__).resolve().parents[1]
+LIFE = ROOT / "scripts" / "life_run.py"
+OUT = ROOT / "sweep_results" / "lineage"
+
+EPOCHS_PER_LIFE = 400  # law=instrument 每代预算（她大约 260 就到头，留余量）
+ARCHIVE_EVERY = 25  # law=instrument 检查点间隔
+HOMEOSTAT = 1.0  # law=rate 恒温器强度（未标定）
+VERIFY = 8  # law=instrument 改写验证窗口（纪元）
+_ARC = re.compile(r"档案馆:\s*(\S+?)\s*\(链头")
+_MAX_LIVES = 400  # law=instrument 上限（24h 内到不了，防死循环）
+
+
+def _one(idx: int, parent: str | None, budget_s: float) -> dict:
+    """活一世。返回她这一世的账。"""
+    work = OUT / f"L{idx:03d}"
+    work.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-u",
+        str(LIFE),
+        "--epochs",
+        str(EPOCHS_PER_LIFE),
+        "--self-edit",
+        "1",
+        "--selfmodel",
+        "1",
+        "--gain-form",
+        "tanh",
+        "--edit-verify-epochs",
+        str(VERIFY),
+        "--homeostat",
+        str(HOMEOSTAT),
+        "--archive-every",
+        str(ARCHIVE_EVERY),
+        "--tag",
+        f"lineage-L{idx:03d}",
+        "--out",
+        str(work),
+    ]
+    if parent is None:
+        cmd += ["--net-seed", "119"]
+    else:
+        cmd += ["--inherit", parent, "--parent", parent]
+    t0 = time.time()
+    try:
+        p = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(60.0, min(budget_s, 3600.0)),
+        )
+        tail = (p.stdout or "")[-800:]
+    except subprocess.TimeoutExpired:
+        return {
+            "idx": idx,
+            "ok": False,
+            "why": "超时（单代上限 1 小时）",
+            "elapsed": time.time() - t0,
+        }
+    rp = work / "result.json"
+    res = None
+    if rp.exists():
+        try:
+            res = json.loads(rp.read_text(encoding="utf-8"))
+        except Exception:
+            res = None
+    found = _ARC.findall(p.stdout or "")
+    return {
+        "idx": idx,
+        "ok": res is not None,
+        "elapsed": round(time.time() - t0, 1),
+        "arc": found[-1] if found else "",
+        "epochs": (res or {}).get("epochs"),
+        "ending": (res or {}).get("ended_why"),
+        "state": (res or {}).get("life_state"),
+        "D": (res or {}).get("final_D"),
+        "firing": (res or {}).get("final_firing"),
+        "E": (res or {}).get("final_E"),
+        "qtime": (res or {}).get("quantum_time"),
+        "reverts": (res or {}).get("n_reverts"),
+        "sig_len": len((res or {}).get("sig") or ""),
+        "tail": tail,
+    }
+
+
+def main() -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--hours", type=float, default=24.0)
+    a = ap.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    journal = OUT / "JOURNAL.md"
+    if not journal.exists():
+        journal.write_text(
+            "# 24 小时生命链\n\n"
+            "每一代：`--inherit` 上一代的**终态**基因组；出生即建档；"
+            "恒温器开、增益饱和、改写用 8 纪元后果验证。\n\n"
+            "| 代 | 纪元 | 状态 | 末态 D | 发放 | 量子时间 | 回退 | 段长 | 耗时 s | 结局 |\n"
+            "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    deadline = time.time() + a.hours * 3600.0
+    parent: str | None = None
+    lives = 0
+    while time.time() < deadline and lives < _MAX_LIVES:
+        left = deadline - time.time()
+        print(f"\n=== 第 {lives} 代（剩 {left / 3600:.2f} 小时）===", flush=True)
+        rec = _one(lives, parent, left)
+        if not rec.get("ok"):
+            print(f"  这一代没活成：{rec.get('why') or rec.get('tail', '')[-300:]}", flush=True)
+            time.sleep(5)  # law=instrument 失败后喘息
+            lives += 1
+            continue
+        # 任何一项缺失都不能让整条链停掉：缺的数写成 0，不写成异常
+        line = (
+            f"| L{rec['idx']:03d} | {rec['epochs'] or 0} | {rec['state'] or '?'} | "
+            f"{float(rec['D'] or 0):.2f} | {float(rec['firing'] or 0):.4f} | "
+            f"{float(rec['qtime'] or 0):.1f} | {rec['reverts'] or 0} | {rec['sig_len']} | "
+            f"{rec['elapsed']} | {rec['ending'] or ''} |\n"
+        )
+        with journal.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(line)
+        print("  " + line.strip(), flush=True)
+        if rec["arc"]:
+            parent = rec["arc"]
+        lives += 1
+    print(f"\n结束：{lives} 代，{a.hours} 小时。日志 {journal}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
