@@ -727,6 +727,9 @@ def main() -> int:
     # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
     edit_pending: dict | None = None
     edit_blacklist: set = set()
+    #: **回退单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，记在那里等于没记
+    #: （2026-11-18 实测：28 次改写显示 0 次回退，而 `gloc` 明明回落了）。
+    revert_log: list = []
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -1050,13 +1053,11 @@ def main() -> int:
                     sig_p = _sig_params(sig_segment)
                     _rp = _rate_params(sig_segment)
                 edit_blacklist.add((_o, _up))
-                edits[-1] = {
-                    "epoch": absep,
-                    "organ": _o,
-                    "up": not _up,
-                    "applied": bool(_okb),
-                    "reverted": True,
-                }
+                # **回退要单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，
+                # 记在那里等于没记（2026-11-18 实测：28 次改写显示 0 次回退）。
+                revert_log.append(
+                    {"epoch": absep, "organ": _o, "up": not _up, "applied": bool(_okb)}
+                )
             edit_pending = None
 
         if args.self_edit and sig_segment and reading.signal > 1.0:
@@ -1506,6 +1507,9 @@ def main() -> int:
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],
+        "n_reverts": len(revert_log),
+        "revert_log": revert_log,
+        "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
         "overrides": dict(overrides),
         "genome_v2": int(args.genome_v2),
         "carrier_trace_len": len(
