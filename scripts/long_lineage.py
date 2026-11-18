@@ -74,6 +74,16 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
         str(VERIFY),
         "--homeostat",
         str(HOMEOSTAT),
+        # **学习**：她自己选下一个纪元去看哪个族（注意门）+ 可塑性
+        "--attend",
+        "1",
+        "--stdp",
+        "1",
+        # **交流**：每 5 个纪元发一个二进制位，记她的响应指纹
+        "--dialog-every",
+        "5",
+        "--dialog-seed",
+        str(20261118 + idx),
         "--archive-every",
         str(ARCHIVE_EVERY),
         "--tag",
@@ -125,8 +135,38 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
         "qtime": (res or {}).get("quantum_time"),
         "reverts": (res or {}).get("n_reverts"),
         "sig_len": len((res or {}).get("sig") or ""),
+        "dialog_acc": _dialog_acc(res),
+        "skill": (res or {}).get("skill_med"),
         "tail": tail,
     }
+
+
+def _dialog_acc(res: dict | None) -> float | None:
+    """**她分不分得开两个符号**：四个池的均值当特征，最近质心判位，留一验证。
+
+    `None` = 这一世没有对话样本。`0.5` = 与瞎猜一样；`1.0` = 每次都对。
+    这是"能不能交流"的最低形式：**先把两个符号分开，再谈别的**。
+    """
+    if not res:
+        return None
+    rows = [r for r in (res.get("log") or []) if r.get("dialog_bit") is not None]
+    if len(rows) < 8 or len({r["dialog_bit"] for r in rows}) < 2:
+        return None
+    ok = 0
+    for i, r in enumerate(rows):
+        others = [x for j, x in enumerate(rows) if j != i]
+        cent = {}
+        for b in (0, 1):
+            pts = [x["dialog_resp"] for x in others if x["dialog_bit"] == b]
+            if not pts:
+                return None
+            cent[b] = [sum(p[k] for p in pts) / len(pts) for k in range(len(pts[0]))]
+        d = {
+            b: sum((r["dialog_resp"][k] - cent[b][k]) ** 2 for k in range(len(cent[b])))
+            for b in (0, 1)
+        }
+        ok += int(d[0] < d[1]) == int(r["dialog_bit"] == 0)
+    return round(ok / len(rows), 3)
 
 
 def main() -> int:
@@ -134,16 +174,22 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=24.0)
+    ap.add_argument("--epochs-per-life", type=int, default=EPOCHS_PER_LIFE)
     a = ap.parse_args()
+    global EPOCHS_PER_LIFE
+    EPOCHS_PER_LIFE = a.epochs_per_life
     OUT.mkdir(parents=True, exist_ok=True)
     journal = OUT / "JOURNAL.md"
     if not journal.exists():
         journal.write_text(
             "# 24 小时生命链\n\n"
             "每一代：`--inherit` 上一代的**终态**基因组；出生即建档；"
-            "恒温器开、增益饱和、改写用 8 纪元后果验证。\n\n"
-            "| 代 | 纪元 | 状态 | 末态 D | 发放 | 量子时间 | 回退 | 段长 | 耗时 s | 结局 |\n"
-            "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
+            "恒温器开、增益饱和、改写用 8 纪元后果验证；"
+            "**注意门开（她自己选学什么）+ 可塑性 + 每 5 纪元发一个二进制位**。\n\n"
+            "目标不是活得久，是**稳定、更优秀、会学习、能交流**"
+            "（用户 2026-11-18）。\n\n"
+            "| 代 | 纪元 | 状态 | 末态 D | 发放 | 量子时间 | 回退 | 段长 | **能分开符号** | skill | 耗时 s | 结局 |\n"
+            "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -165,6 +211,8 @@ def main() -> int:
             f"| L{rec['idx']:03d} | {rec['epochs'] or 0} | {rec['state'] or '?'} | "
             f"{float(rec['D'] or 0):.2f} | {float(rec['firing'] or 0):.4f} | "
             f"{float(rec['qtime'] or 0):.1f} | {rec['reverts'] or 0} | {rec['sig_len']} | "
+            f"{rec['dialog_acc'] if rec['dialog_acc'] is not None else '—'} | "
+            f"{float(rec['skill'] or 0):.3f} | "
             f"{rec['elapsed']} | {rec['ending'] or ''} |\n"
         )
         with journal.open("a", encoding="utf-8", newline="\n") as fh:

@@ -423,6 +423,19 @@ def main() -> int:
     )
     # ---- 消融开关（对应"她想做"协议里的第 1、3、6 条）----
     ap.add_argument(
+        "--dialog-every",
+        type=int,
+        default=0,
+        help="**对话通道**：每 K 个纪元发一个二进制位给她（整段输入铺满 0 或 1），"
+        "把她的响应记成四个池的均值。0 = 关。用户：「甚至能和我们交流哪怕只是二进制」",
+    )
+    ap.add_argument(
+        "--dialog-seed",
+        type=int,
+        default=20261118,  # law=instrument 位序列种子
+        help="对话位序列的种子（确定性 ⇒ 可复现）",
+    )
+    ap.add_argument(
         "--homeostat",
         type=float,
         default=0.0,
@@ -759,6 +772,11 @@ def main() -> int:
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
+    # 对话用的位序列（确定性，可由 `--dialog-seed` 改）
+    import random as _rr
+
+    _dlg_rng = _rr.Random(int(args.dialog_seed))
+    _dlg_bits = [_dlg_rng.randrange(2) for _ in range(256)]  # law=instrument 位序列长度
     fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
     fam_last: dict[int, int] = {}  # 上一次去看这个家族是哪个纪元（陈旧度的来源）
     fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
@@ -917,6 +935,15 @@ def main() -> int:
             PER_FAM,
             dev,
         )  # law=rate
+        # ---- 对话通道（`--dialog-every K`）----
+        # 用户 2026-11-18：「甚至能和我们交流哪怕只是二进制。」
+        # 每 K 个纪元，我们不喂那 8 个合成族，而是**发一个位**给她：
+        # 位 0/1 铺满整段输入（T_HIST 个 token 全取 0 或全取 1）。
+        # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
+        dialog_bit = None
+        if args.dialog_every and absep and absep % int(args.dialog_every) == 0:
+            dialog_bit = int(_dlg_bits[(absep // int(args.dialog_every)) % len(_dlg_bits)])
+            toks = torch.full_like(toks, dialog_bit)
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
             # 注意：这不是"彻底没有输入"，是一个**常量**驱动。范围限制见预注册 G-3。
@@ -1308,6 +1335,12 @@ def main() -> int:
         # ---- 记账：**每纪元都记**。链是台账，不是采样 ----
         # 六字段格式不动（改格式 = 换代），所以 `S/Q/C` 仍留零；
         # **自我模型的读数进 `quantities` 与日志，不进碱基** —— 这是已知缺口 G-4。
+        # 对话响应指纹：**四个池的均值**（4 个数）。
+        # 判"她分不分得开两个符号"只需要低维指纹；存 1024 维既浪费也不是给人看的。
+        with torch.no_grad():
+            _rm = rates.mean(0)
+            _q = max(1, _rm.numel() // 4)  # law=instrument 指纹分块
+            _resp = [round(float(_rm[i * _q : (i + 1) * _q].mean()), 5) for i in range(4)]
         obs = {
             "epoch": absep,
             "D": d_now,
@@ -1333,6 +1366,8 @@ def main() -> int:
             "ec_collapse": round(collapse_cost, ROUND_F),
             "ec_telo": round(telo_cost, ROUND_F),
             "famskill": round(fam_skill.get(fam, 0.0), 4),  # law=instrument 打印精度
+            "dialog_bit": dialog_bit,
+            "dialog_resp": _resp,
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
