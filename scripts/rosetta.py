@@ -67,7 +67,7 @@ def state_at(archive: dict, epoch) -> dict | None:
 def collect() -> list[dict]:
     archives = load_archives()
     by_commit = {}
-    for ind, d in archives.items():
+    for _ind, d in archives.items():
         c = str(d.get("birth_commitment") or "")[:8]
         if c:
             by_commit[c] = d
