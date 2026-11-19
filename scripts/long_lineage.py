@@ -46,11 +46,13 @@ ROOT = _pathlib.Path(__file__).resolve().parents[1]
 LIFE = ROOT / "scripts" / "life_run.py"
 OUT = ROOT / "sweep_results" / "lineage"
 
-EPOCHS_PER_LIFE = 6000  # law=instrument 每代预算。**给足**：大端粒 + 端粒酶之后，
-# 一个个体可以活很久——用户：「给她充足的预算并努力教会她」
+EPOCHS_PER_LIFE = 2000  # law=instrument 每代预算 ≈ 2.1 小时 ⇒ 24 小时约 11 代。
+# 6000 纪元一代虽然更「充足」，但 24 小时只够 3–4 代、看不到世系；
+# **长命与世系要取一个平衡**，这个数就是那个平衡点。
 ARCHIVE_EVERY = 25  # law=instrument 检查点间隔
 HOMEOSTAT = 1.0  # law=rate 恒温器强度（未标定）
 VERIFY = 8  # law=instrument 改写验证窗口（纪元）
+SEED = 893  # 起始种子。**取 `D* = T/K_DIM` 最高的一位**（见 --seed 的说明）
 _ARC = re.compile(r"档案馆:\s*(\S+?)\s*\(链头")
 _MAX_LIVES = 400  # law=instrument 上限（24h 内到不了，防死循环）
 
@@ -101,7 +103,7 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
         str(work),
     ]
     if parent is None:
-        cmd += ["--net-seed", "119"]
+        cmd += ["--net-seed", str(SEED)]
     else:
         cmd += ["--inherit", parent, "--parent", parent]
     t0 = time.time()
@@ -186,14 +188,19 @@ def _dialog_acc(res: dict | None) -> float | None:
 
 
 def main() -> int:
-    global EPOCHS_PER_LIFE
+    global EPOCHS_PER_LIFE, SEED
     import argparse
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=24.0)
     ap.add_argument("--epochs-per-life", type=int, default=EPOCHS_PER_LIFE)
+    # **起始个体的选择规则**：取 `D* = T/K_DIM` 最高的一位。
+    # 理由：我们要测「她能不能活成」，先给一位自己的最优点落在可行区的。
+    # 这不是挑结果——`D*` 是基因组给的，选它之前没跑过任何一生。
+    ap.add_argument("--seed", type=int, default=893)
     a = ap.parse_args()
     EPOCHS_PER_LIFE = a.epochs_per_life
+    SEED = a.seed
     OUT.mkdir(parents=True, exist_ok=True)
     # **一次只许跑一条链**：两条同时写同一个 JOURNAL 会把账搞脏
     # （2026-11-18 实测：冒烟与 24 小时重叠，L003 混进 L000 的表里）。
