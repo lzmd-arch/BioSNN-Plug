@@ -1346,6 +1346,7 @@ def main() -> int:
         # **器 112 访问政策**：封闭档 ⇒ 不读她的意识海（L-6：访问权归她）
         _pol_ok = access_policy is None or access_policy >= (1.0 / 3.0)  # law=genome 三档
         # **B-c：机体归档存在就直接接回**（不再重建）
+        _body_loaded = False
         _bod = arc.get("body") or {}
         if _bod.get("archived") and _bod.get("wrec"):
             try:
@@ -1363,6 +1364,7 @@ def main() -> int:
                     _base[0].shape
                 )
                 net = (_wi, _pre, _w, _base[3])  # law=instrument 数值守卫
+                _body_loaded = True
                 print("  机体：从归档权重接回（不是重建）")
             except Exception as _e:
                 print(f"  机体归档装载失败（{type(_e).__name__}），按基因组重建")
@@ -1381,25 +1383,25 @@ def main() -> int:
                 carry_v = None
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
         # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
+        _body_note = "**机体从归档权重接回（不是重建）**" if _body_loaded else "机体从基因组重建"
         if _ms.get("v") and not _accept:
             _thaw_why = (
                 f"从档案馆恢复：**她的接受器（器 108）拒绝继承意识海 {_ms.get('digest')}**——"
-                "状态从零开始；机体从基因组重建"
+                f"状态从零开始；{_body_note}"
             )
         elif _ms.get("v") and not _pol_ok:
             _thaw_why = (
                 f"从档案馆恢复：**她的访问政策（器 112）拒绝读取意识海 {_ms.get('digest')}**——"
-                "状态从零开始；机体从基因组重建"
+                f"状态从零开始；{_body_note}"
             )
         elif _ms.get("v"):
             _thaw_why = (
                 f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
-                "**机体从基因组重建（无机体存档，不是原来那具机体）**"
+                f"{_body_note}"
             )
         else:
             _thaw_why = (
-                "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；"
-                "机体从基因组重建"
+                f"从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
             )
         h.mark_event("thaw", reason=_thaw_why)
         lesions = float(st.get("lesions", 0.0))
