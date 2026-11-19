@@ -297,6 +297,33 @@ def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[
     return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]
 
 
+def spectral(snaps: torch.Tensor) -> dict:
+    """频率读数（用户 2026-11-20：「注意到：频率」）。
+
+    我们的生命环**所有读数都是纪元均值**——频率内容被平均掉了。
+    这里只取最便宜的两个数，每 `--constitution-every` 算一次：
+
+    - `f_peak`：群体发放率功率谱（去直流）的峰位，单位 = 周期/步；
+    - `spec_ent`：谱熵（0 = 单一频率，1 = 白噪声）。
+
+    **不动点（f→0、熵低）／极限环（峰突出）／慢漂移（`m6cf` 的平台）在时域都像 `D=1`，**
+    在谱上分得开。m6cf 的教训：**判周期必须先在已知档上标定阈值**，所以这里只记数、不判。
+    """
+    z = snaps.float()
+    x = z.mean(dim=1)  # (B, T) 群体发放率
+    x = x - x.mean(dim=1, keepdim=True)
+    n = x.shape[1]
+    if n < 8:
+        return {"f_peak": 0.0, "spec_ent": 0.0}
+    spec = torch.fft.rfft(x, dim=1).abs() ** 2
+    spec = spec.mean(0)[1:]  # 去直流
+    total = spec.sum().clamp(min=1e-12)
+    p = spec / total
+    ent = float(-(p * (p + 1e-12).log()).sum() / math.log(max(p.numel(), 2)))
+    k = int(torch.argmax(spec))
+    return {"f_peak": round((k + 1) / float(n), 5), "spec_ent": round(ent, 4)}
+
+
 def prune_activity_dependent(
     wrec: torch.Tensor, pre: torch.Tensor, snaps: torch.Tensor, frac: float
 ) -> torch.Tensor:
@@ -1182,6 +1209,7 @@ def main() -> int:
     # 每 `--constitution-every` 纪元算一次，写进当纪元的 `quantities`。
     dlg_hist: list[tuple[int, list[float]]] = []
     bc_state: tuple[int, list[float]] | None = None
+    spec_state: dict = {"f_peak": 0.0, "spec_ent": 0.0}
     dialog_sep: float | None = None
     #: **她自己的状态特征历史**：自参照阈值的尺子（`--self-measure`）。
     _feat_hist: list[float] = []  # law=instrument 冷启动窗口 8 条
@@ -1934,6 +1962,8 @@ def main() -> int:
             )
             # §5.4 多峰维：同一节奏算，避免每纪元一次 SVD。
             bc_state = cloud_bc(snaps, seed=absep)
+            # 频率：群体发放率的峰位与谱熵（不判，只记——阈值要先在已知档上标定）。
+            spec_state = spectral(snaps)
             # §4.3 对话可分辨（**v2：时间局部**）。v1 用全生命跨位对 ⇒ 漂移主导 ⇒ 恒 ≈1
             # （六个个体全是 1.0）。现在只比**相邻 ≤3 个对话位**，让同位对当噪声地板。
             _recent = dlg_hist  # 全部对话位；只比**相邻**的，漂移不进分母
@@ -1965,7 +1995,10 @@ def main() -> int:
             if _vios:
                 print(f"  违宪扫描（纪元 {absep}）：{_why}")
             if bc_state:
-                print(f"    多峰维 {bc_state[0]}/8；对话可分辨 {dialog_sep}")
+                print(
+                    f"    多峰维 {bc_state[0]}/8；对话可分辨 {dialog_sep}；"
+                    f"f_peak {spec_state['f_peak']}；谱熵 {spec_state['spec_ent']}"
+                )
         bc_multi, bc_list = bc_state if bc_state else (0, [])
 
         # ---- 损伤（三个源，全是她会真遇到的）----
@@ -2078,6 +2111,8 @@ def main() -> int:
             "dialog_bit": dialog_bit,
             "dialog_resp": _resp,
             "k_dim_eff": round(k_dim_eff, 6),  # §2.2：按 D_center 重标后的 K_DIM
+            "f_peak": spec_state["f_peak"],  # 频率：谱峰位（周期/步）
+            "spec_ent": spec_state["spec_ent"],  # 频率：谱熵
             "anat_source": anat_source,  # §2.1：解剖表来源（hers/ours）
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
