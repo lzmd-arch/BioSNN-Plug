@@ -16,6 +16,7 @@
 | G-d | **器 111 `containment`** 接线（模式切换阈值） | 设计 | 中 | **高**（改动力学，需预注册） |
 | G-e | **SiG6 进出生档案与审计**（`authority_mask/dominance_gain/acceptance/prune/tolerance/forget` 全量记录） | 未做 | 小 | 低 |
 | G-f | 器 112 `access_policy`（意识海的，见下）| 设计 | 小 | 低 |
+| **G-5** | **每次检查点存器值向量**（让「回到改写之前」成为可能） | **新要求（E-3 阶段一）** | 小 | 低 |
 
 **判据（每条一个 do 记录）**：G-a 两档 ⇒ `wrec_digest` 变化率不同；G-b 两档 ⇒ `corrupted` 转换点不同；
 G-c 两档 ⇒ `d_hist` 半衰期不同；G-d 两档 ⇒ 模式切换次数不同；G-e 出生档案里六个值齐全；
