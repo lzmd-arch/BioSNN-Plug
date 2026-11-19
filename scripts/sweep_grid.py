@@ -39,6 +39,16 @@ def main() -> int:
     ap.add_argument("--values", required=True, help="逗号分隔")
     ap.add_argument("--seeds", default="119,2072,1423")
     ap.add_argument("--epochs", type=int, default=30)
+    # **每格追加的固定参数**：除被扫的旋钮外，这一轮必须打开的东西。
+    # 2026-11-19 的教训：`--homeostat-integral` 只在 `--homeostat` 打开时才被读取，
+    # 而扫描没传 `--homeostat` ⇒ 九个格子全在测"恒温器关着"，K_i 根本没接线。
+    # 用 `--extra=--homeostat --extra=1.0` 这种写法传（`=` 让值可以以 `--` 开头）。
+    ap.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        help="每格追加的固定参数，如 --extra=--homeostat --extra=1.0",
+    )
     a = ap.parse_args()
 
     out = ROOT / "sweep_results" / a.name
@@ -63,6 +73,7 @@ def main() -> int:
                 "--out",
                 str(work),
                 *COMMON,
+                *a.extra,
             ]
             p = subprocess.run(
                 cmd, capture_output=True, text=True, encoding="utf-8", errors="replace"
@@ -89,6 +100,31 @@ def main() -> int:
                 f"拉黑={rec['n_blacklist']} skill={float(rec['skill'] or 0):.3f}",
                 flush=True,
             )
+    # **旋钮活性检查**：同一个种子上，不同取值给出逐位相同的结果 ⇒
+    # 这个参数没有接通（2026-11-19 实测过一次：`--homeostat-integral` 嵌在
+    # `if args.homeostat:` 里，而扫描没传 `--homeostat`，九格全是同一组数）。
+    by_seed: dict[int, set] = {}
+    for r in rows:
+        key = (
+            r["D"],
+            r["firing"],
+            r["state"],
+            r["n_reverts"],
+            r["n_blacklist"],
+            r["skill"],
+        )
+        by_seed.setdefault(r["seed"], set()).add(key)
+    dead = (
+        [sd for sd, ks in by_seed.items() if len(ks) == 1]
+        if len({r["value"] for r in rows}) >= 2
+        else []
+    )
+    if dead:
+        print(
+            "**旋钮 " + a.param + " 在种子 " + str(dead) + " 上没有接通**："
+            "不同取值给出逐位相同的结果。先查它是不是真的被读了。",
+            flush=True,
+        )
     (out / "result.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
@@ -100,6 +136,12 @@ def main() -> int:
         f"| {a.param} | 种子 | 末态 D | 发放 | 状态 | 回退 | 拉黑 | skill |",
         "| ---: | ---: | ---: | ---: | :--- | ---: | ---: | ---: |",
     ]
+    if dead:
+        lines += [
+            "",
+            f"> ⚠️ **旋钮在种子 {dead} 上没有接通**：不同取值给出逐位相同的结果。"
+            "在解读之前先证明参数真的被读了。",
+        ]
     for r in rows:
         lines.append(
             f"| {r['value']} | {r['seed']} | {float(r['D'] or 0):.2f} | "
