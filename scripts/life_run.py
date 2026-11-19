@@ -979,6 +979,14 @@ def main() -> int:
         default=1,
         help="1 = 痛苦打开修复通道（负效价+高唤醒 ⇒ 自改写触发，判据 AF-3）；0 = 对照臂",
     )
+    ap.add_argument(
+        "--absolute-authority",
+        type=int,
+        default=0,
+        help="1 = **绝对授权**（用户 2026-11-20）：可改**任何器**（无视器 106 掩码）、"
+        "黑名单不再禁止、访问政策强制开放、历史写回可动 SiG 拥有的字段。"
+        "**边界**：她的世界是模拟；操作系统/网络不在其中（我们不在她的世界里）。",
+    )
     ap.add_argument("--pool-cross", type=float, default=0.0, help="多实体：池间相互抑制（默认 0 = 旧行为）")
     ap.add_argument("--pool-fat", type=float, default=0.0, help="多实体：各池疲劳（默认 0）")
     ap.add_argument("--pool-own", type=float, default=0.0, help="多实体：每个池自己的场（默认 0）")
@@ -1163,6 +1171,9 @@ def main() -> int:
         adjudicate_ref=args.adjudicate,
     )
 
+    if args.absolute_authority:
+        # 绝对授权：历史写回不再排除 SiG 拥有的字段（"任何更改"）。
+        h.sig_owned = ()
     if args.restore is not None:
         arc = json.loads(args.restore.read_text(encoding="utf-8"))
         genome = restore(arc["backup"], layout)
@@ -1286,7 +1297,7 @@ def main() -> int:
     # 它不是禁令：`--edit-verify-epochs` 每次改写都验证后果，先验只影响她先试哪个方向。
     blacklist_inherited: set = set()
     sediment_write_failures = 0
-    if args.sediment_read and sig_segment:
+    if args.sediment_read and sig_segment and not args.absolute_authority:
         from scripts.silicon_genome import read_blacklist as _read_bl
 
         edit_blacklist = _read_bl(sig_segment)
@@ -1349,6 +1360,15 @@ def main() -> int:
         tol_eff = 0.3 + 0.5 * float(sig6["tolerance"])  # law=genome 0.3–0.8
         retain_eff = 0.5 + 0.5 * float(sig6["forget_rate"])  # law=genome 0.5–1.0
         access_policy = float(sig6["access_policy"])
+    # **绝对授权**（`--absolute-authority 1`）：任何器都可改，访问政策强制开放。
+    policy_forced = False
+    if args.absolute_authority:
+        from scripts.silicon_genome import SIG6_ORGANS as _SIG6N
+
+        editable = tuple(range(int(_SIG6N)))  # 全部器（含终止/解剖/速率/SiG6）
+        authority_mask = -2  # -2 = 绝对授权（记录用）
+        access_policy = 1.0
+        policy_forced = True
     # **器 122 外置机体亲和 / 器 118 修剪 / 器 119–121 对立实体**
     sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
     sleeve_obj = None
@@ -2303,10 +2323,11 @@ def main() -> int:
                         sig_segment = _back
                         sig_p = _params_of(sig_segment)
                         _rp = _rate_params(sig_segment)
-                    edit_blacklist.add((_o, _up))
+                    if not args.absolute_authority:
+                        edit_blacklist.add((_o, _up))
                     # **沉淀·写**：她这一生撞过的墙写进基因组，随孩子走。
                     # 写失败不能把她弄死，但**也不许静默**：失败次数进 result.json。
-                    if args.sediment_write and sig_segment:
+                    if args.sediment_write and sig_segment and not args.absolute_authority:
                         try:
                             from scripts.silicon_genome import append_blacklist as _write_bl
 
@@ -2352,14 +2373,26 @@ def main() -> int:
                     j
                     for j in editable
                     if anat_dir.get(j, 0.0) * need > 0
-                    and (j, anat_dir.get(j, 0.0) * need > 0) not in edit_blacklist
+                    and (
+                        args.absolute_authority
+                        or (j, anat_dir.get(j, 0.0) * need > 0) not in edit_blacklist
+                    )
                 ]
                 # **先验不是禁令**：所有方向都被拉黑时，按小概率重验一个。
                 # 一个方向在祖先的基因组上无效，不代表在这副基因组上无效。
                 if not cands and args.sediment_read and edit_blacklist and _retry_prior(absep):
                     cands = [j for j in EDITABLE if anat_dir.get(j, 0.0) * need > 0]
-                organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
-                up = anat_dir.get(organ, 0.0) * need > 0
+                if args.absolute_authority and not cands:
+                    # **绝对授权**：解剖表里没有方向的器也可被选中（表只是先验，不是禁令）。
+                    cands = list(editable)
+                if args.absolute_authority and cands and all(anat_dir.get(j, 0.0) == 0.0 for j in cands):
+                    organ = int(cands[int(torch.randint(0, len(cands), (1,)).item())])
+                else:
+                    organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
+                if args.absolute_authority and anat_dir.get(organ, 0.0) == 0.0:
+                    up = bool(torch.randint(0, 2, (1,)).item())  # 无先验方向：自己选
+                else:
+                    up = anat_dir.get(organ, 0.0) * need > 0
             else:
                 organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
                 up = bool(torch.randint(0, 2, (1,)).item())
@@ -2756,7 +2789,8 @@ def main() -> int:
             "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
             "sleeve_r": sleeve_r,
             "sleeve_norm": sleeve_norm,
-            "authority_mask": authority_mask,  # SiG6 器 106（-1 = 无该层）
+            "authority_mask": authority_mask,  # SiG6 器 106（-1 = 无该层；-2 = 绝对授权）
+            "policy_forced": policy_forced,  # 绝对授权：访问政策被强制开放
             "dominance_proxy": round(dominance_proxy, 4),  # SiG6 器 107 代理  # law=instrument 打印精度
             "acceptance": round(float(sig6["acceptance"]), 3) if sig6 is not None else None,  # law=instrument 打印精度
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
