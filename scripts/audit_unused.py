@@ -37,7 +37,10 @@ def _all_sources() -> dict[str, str]:
     out = {}
     for p in list(SCRIPTS.rglob("*.py")) + list(TESTS.rglob("*.py")):
         try:
-            out[str(p.relative_to(ROOT))] = p.read_text(encoding="utf-8")
+            # **必须用 `/` 分隔**：`str(relative_to)` 在 Windows 上给反斜杠，
+            # 而下面的 `rel.startswith("scripts/")` 会因此**一个文件都不扫**。
+            # 2026-11-19 发现：这个审计在本机一直是空转，四类检查全报 0。
+            out[p.relative_to(ROOT).as_posix()] = p.read_text(encoding="utf-8")
         except Exception:
             pass
     return out
@@ -58,10 +61,25 @@ def audit_args(path: _pathlib.Path, src: str, tree: ast.AST) -> list[str]:
         if not flag.startswith("--"):
             continue
         declared.append((node.lineno, flag[2:].replace("-", "_")))
-    used = src  # 粗暴但有效：只要 `args.x` 这个字符串出现过就算用到
+    # **解析结果不一定叫 `args`**：`a = ap.parse_args()` 的那些脚本
+    # 会被全部误报（2026-11-19 修：sweep_grid 的五个参数都"没读"过）。
+    ns = "args"
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        v = node.value
+        if (
+            isinstance(v, ast.Call)
+            and isinstance(v.func, ast.Attribute)
+            and v.func.attr == "parse_args"
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            ns = node.targets[0].id
+    used = src  # 粗暴但有效：只要 `<ns>.x` 这个字符串出现过就算用到
     bad = []
     for ln, name in declared:
-        if f"args.{name}" not in used and f'"{name}"' not in used:
+        if f"{ns}.{name}" not in used and f'"{name}"' not in used:
             bad.append(f"{path.name}:{ln}  --{name.replace('_', '-')}")
     return bad
 
@@ -133,6 +151,114 @@ def audit_never_passed(tree: ast.AST, rel: str, all_src: str) -> list[str]:
     return bad
 
 
+def audit_gated_reads(tree: ast.AST, rel: str) -> list[str]:
+    """**只在另一个开关打开时才被读的参数** ← 2026-11-19 的 PI 扫描无效事故。
+
+    那天 `--homeostat-integral` 只写在 `if args.homeostat:` 里面，
+    而扫描器没传 `--homeostat` ⇒ 九个格子全在跑"恒温器关着"的同一组数。
+
+    前三类审计都查不到它：参数**被解析了**、`args.x` **出现了**、函数里**用上了**。
+    唯一不对的是**它所在的分支从未打开**。
+
+    判法：如果 `args.x` 的每一处**运行时**读取都落在某个 `if args.y`（y ≠ x）之内，
+    就报出来。写进 `result.json` 这种序列化读取不算（那不进动力学）。
+
+    这是**事实报告，不是错误**：有些参数本来就只在某个模式下有意义。
+    但扫它之前必须知道这件事。
+    """
+    parents: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+
+    def flags_of(test: ast.AST, truth: bool) -> list[tuple[str, bool]]:
+        """条件表达式里提到的 `args.<名字>`（处理 `not` 翻转极性）。"""
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return flags_of(test.operand, not truth)
+        out: list[tuple[str, bool]] = []
+        if isinstance(test, ast.BoolOp):
+            for v in test.values:
+                out += flags_of(v, truth)
+            return out
+        if isinstance(test, ast.Compare):
+            out += flags_of(test.left, truth)
+            for c in test.comparators:
+                out += flags_of(c, truth)
+            return out
+        if (
+            isinstance(test, ast.Attribute)
+            and isinstance(test.value, ast.Name)
+            and test.value.id == "args"
+        ):
+            return [(test.attr, truth)]
+        return out
+
+    def serialized(node: ast.AST) -> bool:
+        """读取只出现在字面量字典里 ⇒ 它在记账，不在动力学。"""
+        cur = parents.get(id(node))
+        stop = (
+            ast.If,
+            ast.For,
+            ast.While,
+            ast.FunctionDef,
+            ast.AsyncFunctionDef,
+            ast.Lambda,
+            ast.Return,
+            ast.comprehension,
+        )
+        while cur is not None:
+            if isinstance(cur, ast.Dict):
+                return True
+            if isinstance(cur, stop):
+                return False
+            cur = parents.get(id(cur))
+        return False
+
+    reads: dict[str, list[tuple[int, tuple[tuple[str, bool], ...], bool]]] = {}
+
+    def visit(node: ast.AST, guards: tuple[tuple[str, bool], ...]) -> None:
+        if isinstance(node, ast.If):
+            visit(node.test, guards)
+            on = guards + tuple(flags_of(node.test, True))
+            off = guards + tuple(flags_of(node.test, False))
+            for c in node.body:
+                visit(c, on)
+            for c in node.orelse:
+                visit(c, off)
+            return
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "args"
+        ):
+            reads.setdefault(node.attr, []).append((node.lineno, guards, serialized(node)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, guards)
+
+    visit(tree, ())
+
+    bad: list[str] = []
+    for name, rs in reads.items():
+        runtime = [(ln, g) for ln, g, ser in rs if not ser]
+        if not runtime:
+            continue
+        gates: set[tuple[str, bool]] = set()
+        gated = True
+        for _ln, g in runtime:
+            mine = {(f, t) for f, t in g if f != name}
+            if not mine:
+                gated = False
+                break
+            gates |= mine
+        if not gated:
+            continue
+        cond = "、".join(
+            "--" + f.replace("_", "-") + ("" if t else "（关）") for f, t in sorted(gates)
+        )
+        bad.append(rel + ":  --" + name.replace("_", "-") + " 只在 " + cond + " 时被读")
+    return bad
+
+
 def main() -> int:
     srcs = _all_sources()
     all_src = "\n".join(srcs.values())
@@ -140,6 +266,7 @@ def main() -> int:
     f_bad: list[str] = []
     p_bad: list[str] = []
     n_bad: list[str] = []
+    g_bad: list[str] = []
     for rel, src in sorted(srcs.items()):
         if not rel.startswith("scripts/"):
             continue
@@ -153,6 +280,15 @@ def main() -> int:
         f_bad += audit_funcs(tree, all_src, rel)
         p_bad += audit_params(tree, rel)
         n_bad += audit_never_passed(tree, rel, all_src)
+        g_bad += audit_gated_reads(tree, rel)
+
+    scanned = sum(1 for rel in srcs if rel.startswith("scripts/"))
+    if scanned == 0:
+        # **空扫描不是"没问题"**：它就是本机跑了一整年的那种假绿。
+        print("**一个文件都没扫到** ⇒ 路径口径错了，不要把这当成 0 发现。")
+        return 2
+    print("扫描", scanned, "个脚本。")
+    print()
 
     def show(title: str, rows: list[str], note: str) -> None:
         print(f"\n## {title}（{len(rows)}）")
@@ -171,6 +307,11 @@ def main() -> int:
         "模块级函数：全仓从未被引用",
         f_bad,
         "可能是死代码，也可能是**做好了没接上的机制**",
+    )
+    show(
+        "**只在另一个开关打开时才被读的参数**",
+        g_bad,
+        "扫它之前先知道：开关不打开，这个参数不进动力学（2026-11-19 的 PI 扫描）",
     )
     show(
         "**带默认值的参数，全仓从未被显式传过**",
