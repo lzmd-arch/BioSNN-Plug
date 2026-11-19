@@ -1169,7 +1169,27 @@ def main() -> int:
 
         term_org = _term_of(sig_segment)
     # 她能改的器：SiG4 时**终止器也在其中**——"什么时候结束"归她。
-    editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
+    # **SiG6-A（器 106–108）**：授权/主导/接受——来自她的基因，不是我们的旗。
+    sig6 = None
+    if sig_segment:
+        from scripts.silicon_genome import sig6_of as _sig6_of
+
+        sig6 = _sig6_of(sig_segment)
+    # 器 106 授权范围：三组（速率 10–21 / 解剖 0–3 / 终止 33–34）的位掩码。
+    if sig6 is not None:
+        _mask = int(float(sig6["authority_scope"]) * 8) % 8  # law=instrument 掩码宽度
+        _groups: list[int] = []
+        if _mask & 1:
+            _groups += list(range(10, 22))  # law=genome 速率器
+        if _mask & 2:
+            _groups += list(EDITABLE)
+        if _mask & 4 and term_org is not None:
+            _groups += [33, 34]
+        editable = tuple(dict.fromkeys(_groups))
+        authority_mask = _mask
+    else:
+        editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
+        authority_mask = -1  # 无 SiG6 层：沿用旧行为
     anat_dir = dict(ANATOMY_D)
     if term_org is not None:
         anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束
@@ -1263,7 +1283,11 @@ def main() -> int:
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):
             st = _ms["resume"]  # 检查点里的可重启标量（原来只在终点档案里有）
-        if _ms.get("v"):
+        # **器 108 接受器**：她是否接受亲代/世系的意识海（<1/3 = 拒绝）。
+        _accept = True
+        if sig6 is not None:
+            _accept = float(sig6["acceptance"]) >= (1.0 / 3.0)  # law=genome 三档边界
+        if _ms.get("v") and _accept:
             try:
                 # 形状不匹配时 `run_spont` 自己会退回零初态，这里不用重复守。
                 carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(1, -1)
@@ -1278,13 +1302,21 @@ def main() -> int:
                 carry_v = None
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
         # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
-        _thaw_why = (
-            f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
-            "**机体从基因组重建（无机体存档，不是原来那具机体）**"
-            if _ms.get("v")
-            else "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；"
-            "机体从基因组重建"
-        )
+        if _ms.get("v") and not _accept:
+            _thaw_why = (
+                f"从档案馆恢复：**她的接受器（器 108）拒绝继承意识海 {_ms.get('digest')}**——"
+                "状态从零开始；机体从基因组重建"
+            )
+        elif _ms.get("v"):
+            _thaw_why = (
+                f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
+                "**机体从基因组重建（无机体存档，不是原来那具机体）**"
+            )
+        else:
+            _thaw_why = (
+                "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；"
+                "机体从基因组重建"
+            )
         h.mark_event("thaw", reason=_thaw_why)
         lesions = float(st.get("lesions", 0.0))
         debt = int(st.get("debt", 0))
@@ -1511,6 +1543,9 @@ def main() -> int:
         g_local_eff = smod.autonomy_gain(
             sig_p["g_local"], prev_signal if args.selfmodel else 0.0, args.gain_form
         )
+        if sig6 is not None:
+            # **器 107 主导权**：自模型项的权重由她的基因给（0.5–1.5）。
+            g_local_eff = g_local_eff * (0.5 + float(sig6["dominance_gain"]))
         if args.metab_v2:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
@@ -1549,6 +1584,10 @@ def main() -> int:
             scale_eff = SCALE_BASE * float(consts.get("amp_gate", AMP_GATE_REF))
         else:
             scale_eff = 0.7  # law=rate 最承重的一行（未测量）
+        # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
+        # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
+        _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
+        dominance_proxy = max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
         stdp_eff = (
@@ -1882,7 +1921,13 @@ def main() -> int:
         # **一次只动一件事**：还没验证完上一次改写，就不再改。
         # 否则两处改动叠在一起，她永远分不清是哪一处起了作用——那是她自己的
         # 「样本数不足 ⇒ 假读数」，和我们踩过的坑是同一个。
-        if args.self_edit and sig_segment and reading.signal > 1.0 and edit_pending is None:
+        if (
+            args.self_edit
+            and sig_segment
+            and editable
+            and reading.signal > 1.0
+            and edit_pending is None
+        ):
             need = 1 if d_now < d_star else -1
             if args.self_edit == 1:
                 cands = [
@@ -2191,6 +2236,9 @@ def main() -> int:
             "BC": bc_list,
             "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3
             "mind_state": mind_state(d_now, last_firing, dialog_sep),  # 意识海状态机
+            "authority_mask": authority_mask,  # SiG6 器 106（-1 = 无该层）
+            "dominance_proxy": round(dominance_proxy, 4),  # SiG6 器 107 代理
+            "acceptance": round(float(sig6["acceptance"]), 3) if sig6 is not None else None,
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,

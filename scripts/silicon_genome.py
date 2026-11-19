@@ -402,6 +402,26 @@ def engine_params_regulated(segment: str) -> dict[str, float]:
     return out
 
 
+# --------------------------------------------------------------------------- #
+# SiG6：**与她同级的三个块**（设计：research/sel/design-sig6-organs.md）
+# --------------------------------------------------------------------------- #
+#
+# A 她的决定（106–108 先落地）：授权范围 / 主导权增益 / 接受祖先残海
+# B 意识海（112–113 候选）、C 表达体（118–119 候选）尚未接线 ⇒ **不进基因组**。
+SIG6_BASE = REG_ORGANS + REG_ORGANS  # law=instrument 器 106：53 主器 + 53 调控器之后
+SIG6_MAP = (
+    ("authority_scope", 0.0, 1.0),  # law=genome 她能改哪些器（组掩码）+ 越权代价
+    ("dominance_gain", 0.0, 1.0),  # law=genome 自模型 vs 外部输入的权重
+    ("acceptance", 0.0, 1.0),  # law=genome 是否接受祖先残响（三档）
+)
+SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 109
+
+
+def sig6_of(segment: str):
+    """SiG6 层：层不存在（基因组短于 109 器）就返回 None。"""
+    return _layer(segment, SIG6_BASE, SIG6_MAP)
+
+
 def birth(
     seed: int,
     n_organs: int = 24,  # law=instrument 基因组构造参数（10 结构 + 12 速率）
