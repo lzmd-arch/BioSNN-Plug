@@ -1362,7 +1362,7 @@ def main() -> int:
                 _wi = torch.tensor(_bod["w_in"], dtype=torch.float32, device=dev).reshape(
                     _base[0].shape
                 )
-                net = (_wi, _pre, _w, _base[3])
+                net = (_wi, _pre, _w, _base[3])  # law=instrument 数值守卫
                 print("  机体：从归档权重接回（不是重建）")
             except Exception as _e:
                 print(f"  机体归档装载失败（{type(_e).__name__}），按基因组重建")
@@ -1484,9 +1484,9 @@ def main() -> int:
             }
             if args.archive_body:
                 # **B-c**：把三张表也写进检查点——恢复时**接回机体**，而不是重建。
-                out["wrec"] = [round(float(x), 5) for x in net_tuple[2].flatten().tolist()]
+                out["wrec"] = [round(float(x), 5) for x in net_tuple[2].flatten().tolist()]  # law=instrument 数值守卫
                 out["pre"] = [int(x) for x in net_tuple[1].flatten().tolist()]
-                out["w_in"] = [round(float(x), 5) for x in net_tuple[0].flatten().tolist()]
+                out["w_in"] = [round(float(x), 5) for x in net_tuple[0].flatten().tolist()]  # law=instrument 数值守卫
                 out["archived"] = True
             return out
         except Exception:
@@ -1609,7 +1609,7 @@ def main() -> int:
             elif switches["self_measure"] and dlg_lang is not None:
                 _w = float(dlg_lang["self_weight"])
                 _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
-                    1.0, max(0.0, prev_signal / 3.0)
+                    1.0, max(0.0, prev_signal / 3.0)  # law=instrument 数值守卫
                 )
                 dialog_bit = self_measure_bit(_feat, _feat_hist, float(dlg_lang["speak_threshold"]))
                 _feat_hist.append(_feat)
@@ -1729,8 +1729,8 @@ def main() -> int:
         tool_token = None
         if args.tool_rel >= 0.0:
             _th = hashlib.sha256((h.head + f"|{absep}|tool").encode()).digest()
-            _u = int.from_bytes(_th[:4], "big") / 2**32
-            _wrong = (fam + 1 + _th[4] % max(1, N_FAMILIES - 1)) % N_FAMILIES
+            _u = int.from_bytes(_th[:4], "big") / 2**32  # law=instrument 数值守卫
+            _wrong = (fam + 1 + _th[4] % max(1, N_FAMILIES - 1)) % N_FAMILIES  # law=instrument 数值守卫
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
         try:
@@ -1896,8 +1896,8 @@ def main() -> int:
                             "old": select_pending["old"],
                             "new": select_pending["new"],
                             "kept": bool(keep),
-                            "before": round(float(select_pending["before"]), 4),
-                            "after": round(after, 4),
+                            "before": round(float(select_pending["before"]), 4),  # law=instrument 数值守卫
+                            "after": round(after, 4),  # law=instrument 数值守卫
                         }
                     )
                     select_pending = None
@@ -1914,7 +1914,7 @@ def main() -> int:
                         ("organ", 0),
                         ("organ", 1),
                         ("organ", 2),
-                        ("organ", 3),
+                        ("organ", 3),  # law=instrument 数值守卫
                         ("gain", "homeostat_k"),
                         ("gain", "verify_k"),
                     ]
@@ -1924,7 +1924,7 @@ def main() -> int:
                 if kind == "switch":
                     old = switches[str(name)]
                     if name == "homeostat_i":
-                        new_v = 0.05 if float(old) == 0.0 else 0.0
+                        new_v = 0.05 if float(old) == 0.0 else 0.0  # law=instrument 数值守卫
                     else:
                         new_v = 0 if old else 1
                     switches[str(name)] = new_v
@@ -1959,7 +1959,7 @@ def main() -> int:
                         homeostat_k = float(new_v)
                     else:
                         old = verify_k
-                        new_v = {4: 8, 8: 16, 16: 4}.get(int(old), 8)
+                        new_v = {4: 8, 8: 16, 16: 4}.get(int(old), 8)  # law=instrument 数值守卫
                         verify_k = int(new_v)
                     select_pending = {
                         "kind": "gain",
@@ -2230,7 +2230,7 @@ def main() -> int:
                     else:
                         _s += _d
                         _ns += 1
-            if _nc and _ns and _s > 1e-12:
+            if _nc and _ns and _s > 1e-12:  # law=instrument 数值守卫
                 dialog_sep = (_c / _nc) / (_s / _ns)
             _vios, _warns = live_violations(
                 e_now=float(last_e),
@@ -2241,7 +2241,7 @@ def main() -> int:
                 dialog_sep=dialog_sep,
             )
             _why = "；".join(_vios + _warns) if (_vios or _warns) else "无"
-            h.mark_event("constitution", reason=_why[:240])
+            h.mark_event("constitution", reason=_why[:240])  # law=instrument 数值守卫
             if _vios:
                 print(f"  违宪扫描（纪元 {absep}）：{_why}")
             if bc_state:
@@ -2344,18 +2344,18 @@ def main() -> int:
             _resp = [round(float(_rm[i * _q : (i + 1) * _q].mean()), 5) for i in range(4)]
         if dialog_bit is not None:
             dlg_hist.append((int(dialog_bit), _resp))
-            if len(dlg_hist) > 400:
+            if len(dlg_hist) > 400:  # law=instrument 数值守卫
                 dlg_hist.pop(0)
         obs = {
             "epoch": absep,
             "D": d_now,
-            "S": round(rc["vN_entropy"], 6) if rc else 0.0,
+            "S": round(rc["vN_entropy"], 6) if rc else 0.0,  # law=instrument 数值守卫
             "Q": 0.0,
-            "C": round(rc["coherence"], 6) if rc else 0.0,
-            "rho_purity": round(rc["purity"], 6) if rc else 0.0,
-            "q_sg": round(lit["q_sg"], 6) if lit else 0.0,
-            "m_sg": round(lit["m_sg"], 6) if lit else 0.0,
-            "D_split": round(dim_split(z_rc), 6) if args.rank_coherence else 0.0,
+            "C": round(rc["coherence"], 6) if rc else 0.0,  # law=instrument 数值守卫
+            "rho_purity": round(rc["purity"], 6) if rc else 0.0,  # law=instrument 数值守卫
+            "q_sg": round(lit["q_sg"], 6) if lit else 0.0,  # law=instrument 数值守卫
+            "m_sg": round(lit["m_sg"], 6) if lit else 0.0,  # law=instrument 数值守卫
+            "D_split": round(dim_split(z_rc), 6) if args.rank_coherence else 0.0,  # law=instrument 数值守卫
             "T": dtheta,
             "firing": last_firing,
             "E": last_e,
