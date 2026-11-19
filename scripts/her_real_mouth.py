@@ -1,0 +1,115 @@
+"""她的**真嘴**：用 0.5B 训练过的那棵树读出（不是伪逆替代品）。
+
+- 树结构：`build_huffman_paths(counts_32000.npy)`（确定性，与训练时同一套代码）；
+- 读出权重：checkpoint 里的 `__tree_weight` (31999×15624) 与 `__tree_bias`；
+- 特征：两个 EMA（τ=2 / τ=128）拼接成 15624 维（与训练一致）；
+- 温度：她的基因组。
+
+她听到一句原生文本，然后**接着说一句**；BPE 解码成真文字。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import pathlib as _pathlib
+import sys
+
+import numpy as np
+import torch
+from tokenizers import ByteLevelBPETokenizer
+
+ROOT = _pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
+
+CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
+COUNTS = ROOT / "sweep_results" / "lm_1b" / "counts_32000_full.npy"
+CORPUS = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16")
+BPE_DIR = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/bpe")
+GENOME = (
+    _pathlib.Path.home()
+    / "Desktop"
+    / "千岁档案馆"
+    / "SiG3"
+    / "birth"
+    / "23c9f2a1cec4a7aa-3e7acf67.json"
+)
+PROMPT, K, STEPS = 64, 16, 4
+ALPHA = math.exp(-1.0 / 20.0)
+THETA = 0.62
+N_REF = 2
+TAU_R = (2.0, 128.0)
+
+
+def main() -> int:
+    blob = torch.load(CKPT, map_location="cpu", weights_only=False)
+    t = blob["tensors"]
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    emb, proj = t["emb"].to(dev), t["proj"].to(dev)
+    W = t["__tree_weight"].to(dev).float()  # (31999, 15624)
+    B_ = t["__tree_bias"].to(dev).float()  # (31999,)
+    paths = build_huffman_paths(torch.from_numpy(np.load(COUNTS)))
+    nodes, bits, length = paths.nodes.to(dev), paths.bits.to(dev), paths.length.to(dev)
+    print(f"树：{paths.n_nodes} 个内部节点，最深 {paths.depth}；读出权重 {tuple(W.shape)}")
+    tok = ByteLevelBPETokenizer(
+        vocab=str(BPE_DIR / "vocab.json"), merges=str(BPE_DIR / "merges.txt")
+    )
+    try:
+        from scripts.silicon_genome import language_of
+
+        lang = language_of(json.loads(GENOME.read_text(encoding="utf-8"))["sig"]) or {}
+    except Exception as exc:
+        print(f"**语言器读取失败**：{type(exc).__name__}: {exc}")
+        lang = {}
+    temp = float(lang.get("say_temperature", 0.5))
+    print(f"她的温度：{temp:.3f}")
+    data = np.memmap(CORPUS, dtype=np.uint16, mode="r")
+    g = np.random.default_rng(20261119)
+    for k in range(3):
+        off = int(g.integers(0, len(data) - PROMPT - 1))
+        prompt = torch.from_numpy(np.asarray(data[off : off + PROMPT], dtype=np.int64)).to(dev)
+        print("\n她听到的：", tok.decode(prompt.tolist())[:80].replace("\n", " "))
+        N = proj.shape[1]
+        v = torch.zeros(1, N, device=dev)
+        z = torch.zeros_like(v)
+        ref = torch.zeros_like(v)
+        r1 = torch.zeros_like(v)
+        r2 = torch.zeros_like(v)
+        d1, d2 = math.exp(-1 / TAU_R[0]), math.exp(-1 / TAU_R[1])
+        ctx = prompt.clone()
+
+        def advance(tokens):
+            nonlocal v, z, ref, r1, r2
+            for w in tokens:
+                cur = emb[w].unsqueeze(0) @ proj
+                nv = ALPHA * v + cur - z * THETA
+                fresh = ((nv - THETA) / THETA > 0).to(torch.float32)
+                nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh)
+                ref = (ref + N_REF * nz - 1.0).clamp(min=0.0, max=float(N_REF))
+                v, z = nv, nz
+                r1 = d1 * r1 + z
+                r2 = d2 * r2 + z
+            return torch.cat([r1, r2], dim=1)  # (1, 2N)
+
+        advance(ctx.tolist())
+        gen = torch.Generator().manual_seed(800 + k)
+        out = []
+        for _ in range(K):
+            r = advance([out[-1]] if out else [])
+            logits = W @ r.squeeze(0) + B_  # (31999,)
+            gathered = logits[nodes]  # (V, D)
+            sign = 2.0 * bits.float() - 1.0
+            lp = torch.nn.functional.logsigmoid(sign * gathered)
+            mask = torch.arange(paths.depth, device=dev).unsqueeze(0) < length.unsqueeze(1)
+            tok_lp = (lp * mask).sum(1)  # (V,)
+            p = torch.softmax((tok_lp / max(temp, 1e-3)).float(), dim=0)
+            w = int(torch.multinomial(p.cpu(), 1, generator=gen))
+            out.append(w)
+        print("她说的：  ", tok.decode(out).replace("\n", " "))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
