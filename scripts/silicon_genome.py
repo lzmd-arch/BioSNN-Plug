@@ -810,10 +810,56 @@ def tools_of(segment: str):
 #
 # 这一节补上第一半：**后代 = 亲代的基因组 + 少量突变**。
 # 第二半（差异繁殖）在跑手那一层：**活到最后的才有后代**。
+def organ_count(segment: str) -> int:
+    """这条基因组有几个器（两条轨取短的那边）。"""
+    info = split_segment(segment)
+    return min(len(info["rail_a"]), len(info["rail_b"]))
+
+
+def _rebuild(segment: str, rail_a: list[dict], rail_b: list[dict]) -> str:
+    info = split_segment(segment)
+    a = [build_organ(o["promoter"], o["code"], o["carrier"]) for o in rail_a]
+    b = [build_organ(o["promoter"], o["code"], o["carrier"]) for o in rail_b]
+    return build_segment(
+        a, b, info["telomere_units"], info["head"]["species"], info["head"]["layout"]
+    )
+
+
+def duplicate_organ(segment: str, idx: int | None = None, seed: int = 0) -> tuple[str, dict]:
+    """**结构变异**：把一个器复制到两条轨的末尾（器数 +1，SiG4 的 `dup_rate` 触发）。
+
+    复制的器带着它**自己的启动子与载**——孩子多出来的那个器与亲代一模一样，
+    之后可以独立突变。这就是真基因组里"重复"那一层的最小对应物。
+    """
+    info = split_segment(segment)
+    ra, rb = info["rail_a"], info["rail_b"]
+    if not ra or not rb:
+        return segment, {"dup": False, "why": "空段"}
+    i = len(ra) - 1 if idx is None else max(0, min(int(idx), len(ra) - 1))
+    j = min(i, len(rb) - 1)
+    out = _rebuild(segment, ra + [dict(ra[i])], rb + [dict(rb[j])])
+    return out, {"dup": True, "organ": i, "count": len(ra) + 1}
+
+
+def recombine(seg_a: str, seg_b: str, seed: int = 0) -> tuple[str, dict]:
+    """**重组**：a 轨来自亲代 A、b 轨来自亲代 B（双轨结构天然支持单点重组）。
+
+    两条轨本来就各自可读可表达（并存解/掩蔽），所以"每轨一个亲代"
+    是最小的有性繁殖实现，不需要切点语法。
+    """
+    ia, ib = split_segment(seg_a), split_segment(seg_b)
+    n = min(len(ia["rail_a"]), len(ib["rail_b"]))
+    if n == 0:
+        return seg_a, {"recomb": False, "why": "空段"}
+    out = _rebuild(seg_a, ia["rail_a"][:n], ib["rail_b"][:n])
+    return out, {"recomb": True, "organs": n}
+
+
 def inherit_segment(
     parent: str,
     seed: int,
     n_mut: int = 3,  # law=rate 默认突变数（未测量）
+    dup_p: float = 0.0,  # law=genome 结构变异概率（SiG4 的 dup_rate）
 ) -> tuple[str, dict]:
     """亲代的段 → 后代的段。**只改码体，不改结构**，且不许引入内部终止子。
 
@@ -851,7 +897,21 @@ def inherit_segment(
         info["head"]["species"],
         layout=info["head"]["layout"],
     )
-    return out, {"applied": applied, "skipped": skipped, "kinds": kinds}
+    acct = {"applied": applied, "skipped": skipped, "kinds": kinds}
+    # **结构变异**（SiG4 的 `dup_rate`）：器数可以长——孩子多一个器，之后独立突变。
+    if dup_p > 0.0 and a and b and g.random() < float(dup_p):
+        k = g.randrange(len(a))
+        a2 = a + [dict(a[k])]
+        b2 = b + [dict(b[min(k, len(b) - 1)])]
+        out = build_segment(
+            [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in a2],
+            [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in b2],
+            info["telomere_units"],
+            info["head"]["species"],
+            layout=info["head"]["layout"],
+        )
+        acct["dup"] = k
+    return out, acct
 
 
 #: 每个氨基酸对应的密码子（排除终止子）

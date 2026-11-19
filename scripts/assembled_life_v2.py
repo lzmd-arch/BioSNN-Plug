@@ -50,10 +50,13 @@ from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
 from scripts import memory_tool  # noqa: E402
 from scripts.silicon_genome import (  # noqa: E402
     SIG4_ORGANS,
+    inherit_segment,
+    recombine,
     anatomy_of,
     calibration_of,
     regulation_of,
     shape_of,
+    structural_of,
     termination_of,
     bound_of,
     birth,
@@ -140,6 +143,8 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--out", required=True)
     ap.add_argument("--memory", type=int, default=-1)
+    ap.add_argument("--inherit-from", default="", help="亲代档案/结果的 json（含 sig）")
+    ap.add_argument("--recombine-with", default="", help="第二位亲代的 json（有性重组）")
     ap.add_argument("--gf-scale", type=float, default=1.0)
     ap.add_argument("--gl-scale", type=float, default=1.0)
     ap.add_argument("--p-long", type=float, default=-1.0)
@@ -157,7 +162,19 @@ def main() -> int:
     pre = torch.randint(0, N, (N, fan), generator=rng).to(dev)
     wrec = torch.rand(N, fan, generator=rng).to(dev) * (1.2 / fan)
     # 环邻域（局部场）：半径来自基因组，索引一次
-    seg = birth(a.seed, n_organs=SIG4_ORGANS)
+    if a.inherit_from:
+        _par = json.loads(_pathlib.Path(a.inherit_from).read_text(encoding="utf-8"))["sig"]
+        if a.recombine_with:
+            _oth = json.loads(_pathlib.Path(a.recombine_with).read_text(encoding="utf-8"))["sig"]
+            seg, _i = recombine(_par, _oth)
+            print(f"重组出生：{_i}")
+        else:
+            _dup = float((structural_of(_par) or {}).get("dup_rate", 0.0))
+            seg, _i = inherit_segment(_par, a.seed, n_mut=10, dup_p=_dup)
+            _acc = {k: v for k, v in _i.items() if k != "kinds"}
+            print("继承出生：", _acc)
+    else:
+        seg = birth(a.seed, n_organs=SIG4_ORGANS)
     sp = engine_params(seg)
     bd = bound_of(seg)
     rp = rate_params(seg)
@@ -285,6 +302,17 @@ def main() -> int:
                 snaps.append(z)
         Z = torch.stack(snaps, dim=2).permute(0, 2, 1).reshape(-1, N).float()
         c = cloud(Z)
+        # **周期检测**：`D` 对符号/相位不敏感，分不出不动点与自激振荡。
+        # `osc` = 相邻两步状态的平均余弦（负 ⇒ 交替/2-周期）；period = 自相关峰位。
+        _zs = torch.stack(snaps, dim=2).double()  # (1, N, REC)
+        _n = _zs.norm(dim=1).clamp(min=1e-24)
+        _c1 = float(((_zs[:, :, 1:] * _zs[:, :, :-1]).sum(1) / (_n[:, 1:] * _n[:, :-1])).mean())
+        _ac = []
+        for _lag in range(1, 9):
+            _num = (_zs[:, :, _lag:] * _zs[:, :, :-_lag]).sum(1)
+            _den = _n[:, _lag:] * _n[:, :-_lag]
+            _ac.append(float((_num / _den).mean()))
+        _period = int(max(range(1, 9), key=lambda j: _ac[j - 1])) if max(_ac) > 0.2 else 0
         if shape_d > 0.0:
             # **井挖在她实际变化的方向上**：上一纪元的前 k 个状态主方向。
             _d = [d for d in (c.get("dirs") or []) if d is not None]
@@ -306,7 +334,7 @@ def main() -> int:
             telo = min(float(sp["telomere_t0"]), telo + _gain)
             E = max(0.0, E - _gain * K_TELASE_COST)
         # 界 / 漂移 / 自我模型
-        if len(cal) < 8:
+        if len(cal) < int(round(float(rp.get("cal_epochs", 8.0)))):
             cal.append(d_now)
             if len(cal) == 8:
                 D_center = float(np.median(cal))
@@ -425,6 +453,8 @@ def main() -> int:
             "BC": c["BC"],
             "multi": c["multi"],
             "break": 1 if break_left else 0,
+            "osc": round(_c1, 3),
+            "period": _period,
         }
         body = json.dumps(rec, sort_keys=True)
         h = hashlib.sha256((prev_hash + body).encode()).hexdigest()[:16]
@@ -445,6 +475,7 @@ def main() -> int:
             ended = "深度休眠"
             break
     out = {
+        "sig": sig_seg,
         "seed": a.seed,
         "ended": ended,
         "epochs": len(records),
