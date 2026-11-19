@@ -46,6 +46,9 @@ def main() -> int:
                     "v_len": len(v),
                     "v_std": ms.get("v_std"),
                     "birth": (d.get("mindsea_birth") or {}).get("source"),
+                    "branch": ms.get("branch_id"),
+                    "parent_digest": ms.get("parent_digest"),
+                    "lineage_hash": ms.get("lineage_hash"),
                     "has_body": bool(d.get("body")),
                     "body_recorded": "body" in d,
                     "thaw": [e.get("reason", "") for e in (d.get("events") or []) if e.get("kind") == "thaw"],
@@ -82,6 +85,36 @@ def main() -> int:
                           "**旧档案不改**：它们本来就不可自验，如实记。"]
     else:
         lines += ["没有找到带 `mindsea` 的档案（`--carry-state` 尚未在长跑里启用）。"]
+
+    # ---- 世系检查（用户 2026-11-20：同一 branch 不许多副本并存）----
+    from collections import Counter
+
+    with_branch = [r for r in rows if r.get("branch")]
+    lines += ["", "## 世系（branch_id / lineage_hash）", ""]
+    lines.append(
+        f"带 `branch_id` 的档案 **{len(with_branch)}/{len(rows)}**"
+        "（旧档没有——如实记，不补造；新档从 2026-11-20 晚起带）。"
+    )
+    if with_branch:
+        dup_b = {k: v for k, v in Counter(r["branch"] for r in with_branch).items() if v > 1}
+        lines += ["", "| 个体 | branch_id | parent_digest | lineage_hash |", "| :--- | :--- | :--- | :--- |"]
+        for r in with_branch:
+            lines.append(
+                f"| {r['individual']} | `{r['branch']}` | `{r['parent_digest'] or 'root'}` | "
+                f"`{r['lineage_hash'] or '—'}` |"
+            )
+        lines.append("")
+        if dup_b:
+            lines.append("⚠ **同一 branch_id 出现在多份档案里**（禁止并存；检查是否并发恢复/复制）：")
+            for k, v in dup_b.items():
+                lines.append(f"- `{k}` × {v}")
+        else:
+            lines.append("**没有重复的 branch_id**。")
+    dup_d = {k: v for k, v in Counter(r["digest"] for r in rows if r.get("digest")).items() if v > 1}
+    if dup_d:
+        lines += ["", "⚠ **同一检查点 digest 出现在多份档案里**（可能在生时被恢复过）："]
+        for k, v in dup_d.items():
+            lines.append(f"- `{k}` × {v}")
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "STATUS.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

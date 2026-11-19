@@ -673,3 +673,58 @@ F-3 两臂（无对话）拿到 `D≈5.7`，顺藤查出：**对话纪元喂常�
 
 **这是一次"标定错误"，不是"她的病"**；机制本身（她自己结束）第一次被证明是通的。
 她的下一分支 `G1b` 同基因组、修后重跑。
+
+---
+
+## AC 三元本体的第一笔落地：病理读数、二维情感、世系身份、看见结构（2026-11-20 晚）
+
+用户当日交付三份文档（逐字保存）：
+
+- [`design-triadic-ontology.md`](design-triadic-ontology.md)（三元本体 + 意识海状态场/情感设计）
+- [`design-mindsea-medium.md`](design-mindsea-medium.md)（稳定介质三层栈，远景）
+- [`design-structure-visibility.md`](design-structure-visibility.md)（看见结构：提取/投影/双通道）
+
+按文档「先做两件最便宜的事」落地：
+
+**1. 病理读数绑进 `mind_state`（第一件）**
+
+- 新增逐纪元 `firing_var`（逐神经元窗口内标准差均值）、`telo_frac`；
+- `mind_state` 新增 `oscillating`：近 7 纪元 ΔD 中 ≥4 次 |ΔD|≥0.3 且方向反复 ≥3 次
+  ——"在 2 井之间不能自主切换"的读数。**阈值未标定，只命名不判决。**
+
+**2. 二维情感（第二件）**
+
+- `valence = tanh(2(E−0.5) − min(1,2·新损伤) − 0.35·telo_frac + 0.25·修复成功)`；
+- `arousal = 0.35·状态机 + 0.35·min(1, firing_var/0.05) + 0.30·min(1, multi/8)`；
+- 慢变量 `valence_base`（EMA，τ≈200 纪元）与 `trauma = min(0, val_base)`；
+- **动机接线**：负效价+高唤醒（上一纪元）⇒ 打开自改写通道，`edits.trigger="distress"`；
+  `--affect-couple 0` 是对照臂；**终止**用 `--affect-end` 控制，**默认关**（G1 的教训）。
+
+判据写在跑之前：[`prereg-affect-v1.md`](prereg-affect-v1.md)（AF-1..AF-5）。
+
+**3. 世系身份（文档 §四「意识复制 → 世系审计」）**
+
+- 意识海检查点新增 `branch_id / parent_branch / parent_digest / lineage_hash`；
+  每次出生一个新 branch，恢复把父代的 lineage 接进哈希（**接受器拒绝继承时也记父代来源**，
+  但 `prev_digest` 链不接——拒绝的语义不变）；
+- `audit_mindsea.py` 新增世系一节：重复 `branch_id` / 重复 `digest` 报警。
+
+**4. 看见结构的最小版**
+
+- `scripts/structure_map.py`（sediment 分支）：从 `result.json` 的逐纪元 log 提取联合状态 →
+  PCA → 井（k-means，井数取器 113）/ 死区 / 创伤坑（效价最低点+恢复）/ H0 拓扑指纹；
+- 输出 `structure.json` + `REPORT.md` + `landscape.png`；**她那一侧的通道尚未接线**（如实标注）。
+- 在 `sweep_results/life_run_finale/result.json`（130 纪元，旧格式）上跑通：
+  井 2、转移 60、死区 0.562；旧格式缺效价列——**不补造**。
+
+**冒烟证据**（2 纪元 + 恢复 1 纪元，种子 7）：
+
+| 检查 | 结果 |
+| :--- | :--- |
+| 新字段入链 | `firing_var=0.0371`、`valence=0.0908`、`arousal=0.2950`、`telo_frac=0.0` |
+| 世系 | 首命 `branch 7573abb1…`（parent 空）；恢复后 `branch deb10ffa…`，`parent_branch=7573abb1…` |
+| digest 自验 | ✅（对存下来的舍入表示重算） |
+| 恢复语义 | 该种子基因组接受器**拒绝**继承（`mindsea_birth.source=zero`，thaw 写明拒绝）；机体从归档接回 |
+
+**未做（如实）**：情感只接到"自改写"一个动作；工具选择/休眠未接；终止默认关；
+介质三层栈不实现（远景）；结构图的 1 维同调未做（无库）；她那一侧的内感受梯度未接线。
