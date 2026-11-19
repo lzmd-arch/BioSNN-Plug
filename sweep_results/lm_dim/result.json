@@ -1,0 +1,88 @@
+{
+ "config": {
+  "corpus": "['D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16', 'D:/AxoData/sel/lm/corpus/skypile_tok/corpus_b.u16']",
+  "vocab": "32000",
+  "params": "500000000.0",
+  "window": "192",
+  "batch": "256",
+  "steps": "100000",
+  "eval_every": "2000",
+  "eval_windows": "4",
+  "ckpt_every": "500",
+  "embed_rank": "256",
+  "emb_init": "D:\\AxoData\\sel\\lm\\corpus\\skypile_tok\\emb_init.pt",
+  "tree_signal_scale": "3.0",
+  "tree_packed": "False",
+  "lr_in": "0.001",
+  "lr_out": "0.5",
+  "out": "D:\\Projects\\BioSNN-Plug\\sweep_results\\lm_1b",
+  "tag": "run05b",
+  "resume": "sweep_results/lm_1b/run05b_ckpt.pt",
+  "smoke": "False"
+ },
+ "rows": [
+  {
+   "input": "族 0",
+   "D": 99.92218780517578,
+   "purity": 0.010007787495851517,
+   "vN_entropy": 5.692468643188477,
+   "firing": 0.022718485444784164
+  },
+  {
+   "input": "族 1",
+   "D": 110.45571899414062,
+   "purity": 0.009053402580320835,
+   "vN_entropy": 5.720790863037109,
+   "firing": 0.018828079104423523
+  },
+  {
+   "input": "族 2",
+   "D": 113.91539764404297,
+   "purity": 0.00877844262868166,
+   "vN_entropy": 5.773493766784668,
+   "firing": 0.020031750202178955
+  },
+  {
+   "input": "族 3",
+   "D": 4.369658946990967,
+   "purity": 0.22885078191757202,
+   "vN_entropy": 3.6579675674438477,
+   "firing": 0.2643263041973114
+  },
+  {
+   "input": "族 4",
+   "D": 4.297252178192139,
+   "purity": 0.23270685970783234,
+   "vN_entropy": 3.710815668106079,
+   "firing": 0.29217085242271423
+  },
+  {
+   "input": "族 5",
+   "D": 7.926380634307861,
+   "purity": 0.12616096436977386,
+   "vN_entropy": 4.980334758758545,
+   "firing": 0.2053821086883545
+  },
+  {
+   "input": "族 6",
+   "D": 8.489131927490234,
+   "purity": 0.11779765784740448,
+   "vN_entropy": 5.133045196533203,
+   "firing": 0.20224082469940186
+  },
+  {
+   "input": "族 7",
+   "D": 6.265308856964111,
+   "purity": 0.15960906445980072,
+   "vN_entropy": 4.519093036651611,
+   "firing": 0.17321252822875977
+  },
+  {
+   "input": "均匀随机",
+   "D": 711.1325073242188,
+   "purity": 0.0014062077971175313,
+   "vN_entropy": 7.347977638244629,
+   "firing": 0.020520688965916634
+  }
+ ]
+}
