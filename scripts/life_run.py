@@ -324,11 +324,19 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     written = []
     short = rec["individual"][:16]  # law=instrument 切片
+    # **出生档案的文件名必须带上出生承诺**：`individual` 只由旧双螺旋决定，
+    # **不含 SiG 段**——器数不同的两位（24 vs 29）会得到同一个 `individual`，
+    # 后出生的那一位会把前一位的出生档案**覆盖掉**（2026-11-19 实测：全能个体的
+    # 出生档案覆盖了生命链第 0 代的那份）。承诺由全基因组派生，能分开她们。
+    comm = str(rec.get("birth_commitment") or "")[:8]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
     # 一格之内再按**文件种类**分：`birth/` 出生档案、`contribution/` 贡献记录、`arc/` 可重启档案。
     # 三类文件曾经平铺在一起，两套命名（individual 与链头）对不上号，肉眼分不清谁是谁。
-    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / "birth" / f"{short}.json"):
+    for t in (
+        work_dir / "BIRTH-RECORD.json",
+        ARCHIVE_DIR / gen / "birth" / f"{short}-{comm}.json",
+    ):
         try:
             t.parent.mkdir(parents=True, exist_ok=True)
             t.write_text(text, encoding="utf-8", newline="\n")
