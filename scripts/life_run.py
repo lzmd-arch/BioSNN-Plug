@@ -645,6 +645,9 @@ def rank_coherence(z: torch.Tensor) -> dict[str, float]:
     **不是物理量子性的证据**：这是把我们自己的协方差矩阵当作密度矩阵来读。
     它的价值是：秩与相干是**她自己的状态**的两个独立读数，而 `D` 只是其一。
     """
+    # **前导维一律拍平**（2026-11-20）：`dim_mode=hist` 时传进来的可能是 (1,B,N)，
+    # 3D 的 `.T` 会反转所有维度，`p @ p.T` 当场崩（G2 首跑实测）。
+    z = z.reshape(-1, z.shape[-1])
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
     n = p.shape[0]
     G = p @ p.T / n
@@ -1692,6 +1695,11 @@ def main() -> int:
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
+            # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
+            # 不用等 result.json（长跑可能几个月不结束）。
+            "edits": edits[-40:],  # law=instrument 事件条数上限
+            "revert_log": revert_log[-40:],  # law=instrument 事件条数上限
+            "select_log": select_log[-40:],  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),
             "access_policy": access_policy,
         }
