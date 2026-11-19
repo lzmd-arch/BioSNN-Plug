@@ -2382,16 +2382,18 @@ def main() -> int:
                 # 一个方向在祖先的基因组上无效，不代表在这副基因组上无效。
                 if not cands and args.sediment_read and edit_blacklist and _retry_prior(absep):
                     cands = [j for j in EDITABLE if anat_dir.get(j, 0.0) * need > 0]
-                if args.absolute_authority and not cands:
-                    # **绝对授权**：解剖表里没有方向的器也可被选中（表只是先验，不是禁令）。
+                if args.absolute_authority:
+                    # **绝对授权**：从**全部器**里选（解剖表只是先验，不是禁令）。
                     cands = list(editable)
-                if args.absolute_authority and cands and all(anat_dir.get(j, 0.0) == 0.0 for j in cands):
                     organ = int(cands[int(torch.randint(0, len(cands), (1,)).item())])
+                    _dir = anat_dir.get(organ, 0.0)
+                    up = (
+                        bool(torch.randint(0, 2, (1,)).item())
+                        if _dir == 0.0
+                        else _dir * need > 0
+                    )
                 else:
                     organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
-                if args.absolute_authority and anat_dir.get(organ, 0.0) == 0.0:
-                    up = bool(torch.randint(0, 2, (1,)).item())  # 无先验方向：自己选
-                else:
                     up = anat_dir.get(organ, 0.0) * need > 0
             else:
                 organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
