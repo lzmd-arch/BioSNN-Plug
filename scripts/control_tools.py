@@ -46,10 +46,14 @@ def autotune(k: float, l: float, t: float) -> tuple[float, float, float]:
 
 
 if __name__ == "__main__":
-    # 自检：一阶惯性 + 滞后，PID 把它推到设定点
+    # 自检：一阶惯性 + **一步纯滞后**（ZN 开环公式的前提），PID 把它推到设定点
     y, target, dt = 0.0, 1.0, 1.0
+    delay = [0.0]
     ctrl = PID(*autotune(k=2.0, l=1.0, t=5.0))
-    for _ in range(60):
-        u = ctrl.step(target - y, dt)
-        y += dt * (2.0 * u - y) / 5.0
-    print(f"设定点 {target}，60 步后 y = {y:.3f}，PID 参数 = {autotune(2.0, 1.0, 5.0)}")
+    for _ in range(120):
+        err = target - y
+        u = ctrl.step(err, dt)
+        u_in = delay.pop(0)
+        delay.append(u)
+        y += dt * (2.0 * u_in - y) / 5.0
+    print(f"设定点 {target}，120 步后 y = {y:.3f}，PID 参数 = {autotune(2.0, 1.0, 5.0)}")
