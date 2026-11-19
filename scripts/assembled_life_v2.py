@@ -49,6 +49,12 @@ sys.path.insert(0, str(ROOT))
 from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
 from scripts import memory_tool  # noqa: E402
 from scripts.silicon_genome import (  # noqa: E402
+    SIG4_ORGANS,
+    anatomy_of,
+    calibration_of,
+    regulation_of,
+    shape_of,
+    termination_of,
     bound_of,
     birth,
     engine_params,
@@ -81,6 +87,12 @@ MEM_EVERY = 20  # law=instrument
 SS_FIRST, SS_EVERY, SS_VERIFY = 16, 16, 8  # law=instrument 自选节奏
 EDIT_VERIFY = 8  # law=instrument 改写验证窗口
 DORMANT_D = 1.5  # law=instrument 非坍缩下限
+K_TELASE = 1.5  # law=rate 与 life_run 同值
+K_TELASE_COST = 0.02  # law=rate
+TELO_E_MIN = 0.3  # law=rate
+SEIZURE_FIRING = 0.30  # law=instrument 发作判定的发放门
+SEIZURE_K = 3  # law=instrument 连续纪元数
+BREAK_EPOCHS = 8  # law=instrument 终止脉冲长度
 
 
 def cloud(samples: torch.Tensor) -> dict:
@@ -121,6 +133,11 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--out", required=True)
     ap.add_argument("--memory", type=int, default=-1)
+    ap.add_argument("--gf-scale", type=float, default=1.0)
+    ap.add_argument("--gl-scale", type=float, default=1.0)
+    ap.add_argument("--p-long", type=float, default=-1.0)
+    ap.add_argument("--self-measure", type=int, default=1)
+    ap.add_argument("--termination", type=int, default=1)
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     blob = torch.load(CKPT, map_location="cpu", weights_only=False)
@@ -133,18 +150,31 @@ def main() -> int:
     pre = torch.randint(0, N, (N, fan), generator=rng).to(dev)
     wrec = torch.rand(N, fan, generator=rng).to(dev) * (1.2 / fan)
     # 环邻域（局部场）：半径来自基因组，索引一次
-    seg = birth(a.seed, n_organs=29)
+    seg = birth(a.seed, n_organs=SIG4_ORGANS)
     sp = engine_params(seg)
     bd = bound_of(seg)
     rp = rate_params(seg)
     lang = language_of(seg) or {}
     T_org = temperature(seg)
+    # **SiG4 全量层**：有就由基因组给，没有就用旧常数（向后兼容）。
+    shp = shape_of(seg)
+    cal = calibration_of(seg)
+    trm = termination_of(seg)
+    regm = regulation_of(seg)
+    ana = anatomy_of(seg)
+    body_scale = float(cal["body_scale"]) if cal else BODY_SCALE
+    basins = float(shp["basin_count"]) if shp else 1.0
+    shape_d = float(shp["basin_depth"]) if shp else 0.0
+    enh = float(regm["enhancer_gain"]) if regm else 0.0
+    rep = float(regm["repressor_gain"]) if regm else 0.0
+    sz_thr = float(trm["seizure_threshold"]) if trm else SEIZURE_FIRING
+    brk = float(trm["break_strength"]) if trm else 4.0
     radius = int(max(1, min(16, round(float(sp["field_radius"]) / 2))))
     ring = torch.arange(N, device=dev)
     idx = torch.stack([(ring + k) % N for k in range(-radius, radius + 1)], dim=1)  # (N, 2r+1)
-    g_field0 = float(sp["g_field"]) * BODY_SCALE
-    g_local0 = float(sp["g_local"]) * BODY_SCALE / 4.0  # law=instrument 尺度
-    p_long = float(sp["p_long"])
+    g_field0 = float(sp["g_field"]) * body_scale * (1.0 + enh) * a.gf_scale
+    g_local0 = float(sp["g_local"]) * body_scale / 4.0 * (1.0 - rep) * a.gl_scale
+    p_long = float(sp["p_long"]) if a.p_long < 0 else float(a.p_long)
     amp_gate = float(0.0)  # law=genome 常数留档；v2 默认关（v1 接线曾塌）
     temp = float(lang.get("say_temperature", 0.5))
     pace = max(1, int(round(float(lang.get("voice_pace", 1.0)))))
@@ -152,7 +182,7 @@ def main() -> int:
     leash = float(lang.get("memory_leash", 0.0))
     use_mem = (a.memory == 1) if a.memory >= 0 else (leash > 0.5)
     # 自选面板
-    sw = {"memory": 1 if use_mem else 0, "self_measure": 1, "gate": 0}
+    sw = {"memory": 1 if use_mem else 0, "self_measure": int(a.self_measure), "gate": 0}
     sel_log: list[dict] = []
     sel_pending: dict | None = None
     # 状态
@@ -168,6 +198,9 @@ def main() -> int:
     blacklist: set = set()
     edit_pending: dict | None = None
     records: list[dict] = []
+    seizure_streak = 0
+    break_left = 0
+    break_log: list[int] = []
     prev_hash = "A" * 16
     data = np.memmap(CORPUS, dtype=np.uint16, mode="r")
     n = len(data)
@@ -217,6 +250,9 @@ def main() -> int:
             if p_long > 0.0:
                 rec = (z[:, pre] * wrec.unsqueeze(0)).sum(2) * p_long
             cur = cur - gf_eff * fg * float(z.mean()) - gl_eff * fg * loc + rec
+            if shape_d > 0.0:
+                # **形状器**：多井项——井数与深度由基因组给（SiG4）。
+                cur = cur - shape_d * math.sin(math.pi * basins * (float(z.mean()) - F_TARGET))
             nv = ALPHA * v + cur - z * THETA
             fresh = ((nv - THETA) / THETA > 0).to(torch.float32)
             nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh)
@@ -237,6 +273,11 @@ def main() -> int:
             dth += max(0.0, 1.0 - cs)
             prev = s
         telo = max(0.0, telo - TELO_SCALE * dth)
+        # **端粒酶**：她用修复能力换端粒，代价是 E（与 life_run 同式）。
+        if E > TELO_E_MIN:
+            _gain = K_TELASE * float(rp.get("cap0_repair", 1.5)) * (E - TELO_E_MIN)
+            telo = min(float(sp["telomere_t0"]), telo + _gain)
+            E = max(0.0, E - _gain * K_TELASE_COST)
         # 界 / 漂移 / 自我模型
         if len(cal) < 8:
             cal.append(d_now)
@@ -248,6 +289,17 @@ def main() -> int:
         skill = 1.0 - err / max(abs(d_now - d_hist[-1]) if d_hist else 1.0, 1e-6)
         signal = drift + err
         d_hist.append(d_now)
+        # **发作检测 + 终止**：发放 ≥ 门 连续 K 纪元 ⇒ 一次终止脉冲（她自己的面板动作）。
+        if firing >= sz_thr:
+            seizure_streak += 1
+        else:
+            seizure_streak = 0
+        if a.termination and seizure_streak >= SEIZURE_K and break_left == 0:
+            break_left = BREAK_EPOCHS
+            break_log.append(ep)
+        if break_left > 0:
+            gf_eff *= brk  # law=genome 终止脉冲强度（SiG4 器 34）
+            break_left -= 1
         # 代谢（记账不绑定）
         # **A-4 的同一个矛盾，在组装身体上放大 20 倍**：基因组的 `K_DIM = 0.004`
         # 是给旧身体（D≈2）标的；组装身体的 D≈40+ ⇒ 基因组的 `D* = 2.0` 落在她的
@@ -288,13 +340,16 @@ def main() -> int:
             cands = [i for i in (0, 1, 2, 3) if (i, d_now < D_star) not in blacklist]
             if cands:
                 organ = max(cands)
-                up = d_now < D_star
+                if ana is not None:
+                    up = float(ana[f"anat_{organ}_up"]) > float(ana[f"anat_{organ}_dn"])
+                else:
+                    up = d_now < D_star
                 new_seg, ok = nudge_organ(sig_seg, organ, up, seed=ep)
                 if ok:
                     sig_seg = new_seg
                     sp = engine_params(sig_seg)
-                    g_field = float(sp["g_field"]) * BODY_SCALE
-                    g_local = float(sp["g_local"]) * BODY_SCALE / 4.0
+                    g_field = float(sp["g_field"]) * body_scale
+                    g_local = float(sp["g_local"]) * body_scale / 4.0
                     radius = int(max(1, min(16, round(float(sp["field_radius"]) / 2))))
                     idx = torch.stack(
                         [(torch.arange(N, device=dev) + k) % N for k in range(-radius, radius + 1)],
@@ -340,7 +395,9 @@ def main() -> int:
             "telomere": round(telo, 1),
             "lesions": round(lesions, 3),
             "drift": round(drift, 4),
+            "BC": c["BC"],
             "multi": c["multi"],
+            "break": 1 if break_left else 0,
         }
         body = json.dumps(rec, sort_keys=True)
         h = hashlib.sha256((prev_hash + body).encode()).hexdigest()[:16]
@@ -370,6 +427,7 @@ def main() -> int:
         "switches": sw,
         "select_log": sel_log,
         "blacklist": sorted(blacklist),
+        "break_log": break_log,
         "records": records,
     }
     (work / "result.json").write_text(
