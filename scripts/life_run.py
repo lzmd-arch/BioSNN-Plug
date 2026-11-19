@@ -386,6 +386,52 @@ def expand_dim(z: torch.Tensor) -> float:
     return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
 
 
+def spin_glass_overlap(
+    snaps: torch.Tensor, rates: torch.Tensor, fam_buf: dict[int, torch.Tensor], fam: int
+) -> dict[str, float]:
+    """**AGS 的两个序参量**（Amit–Gutfreund–Sompolinsky 1985）在她身上的版本。
+
+    - `q`（复本交叠，Edwards–Anderson 参数）：同一纪元时间窗的**前后两半**各自平均，
+      两个"复本"的余弦。她停在不动点时两半一致 ⇒ `q → 1`。
+    - `m`（与存储模式的交叠）：她的响应与**别的族的原型**的最大余弦。
+      对齐某个输入 ⇒ `m` 高。
+
+    **怎么用**：`m` 低而 `q` 高 = **自旋玻璃相**——稳定，但与输入不对齐。
+    那正是"失神"（`D ≈ 1`）的候选先行指标。这是文献给我们的语言，不是新机制。
+    """
+    T = snaps.shape[2]
+    h = max(1, T // 2)
+    a = snaps[:, :, :h].mean(dim=(0, 2)).float()
+    b = snaps[:, :, h:].mean(dim=(0, 2)).float()
+    q = float(torch.dot(a, b) / (a.norm() * b.norm()).clamp(min=1e-24))  # law=instrument 数值守卫
+    r = rates.float()
+    m = 0.0
+    for k, v in fam_buf.items():
+        if k == fam:
+            continue
+        vv = v.float().squeeze()
+        if vv.shape != r.shape:
+            continue
+        c = float(
+            torch.dot(r, vv) / (r.norm() * vv.norm()).clamp(min=1e-24)
+        )  # law=instrument 数值守卫
+        m = max(m, c)
+    return {"q_sg": q, "m_sg": m}
+
+
+def dim_split(z: torch.Tensor) -> float:
+    """**分半可靠性**：前后两半各算一次 `D`，返回差的绝对值。
+
+    有限样本下 `D` 本身有偏差（文献里 2026 年两篇专门处理这件事）。
+    我们不引外部公式，只用她自己的两半：差值就是这条读数在当前样本数下的不确定度。
+    """
+    n = z.shape[0]
+    if n < 8:
+        return 0.0
+    h = n // 2
+    return abs(expand_dim(z[:h]) - expand_dim(z[h:]))
+
+
 def self_measure_bit(feat: float, hist: list[float], q: float) -> int:
     """**她的测量**：这一拍的状态特征是否高于**她自己近期分布的 q 分位**。
 
@@ -537,6 +583,12 @@ def main() -> int:
         "（对照实验用：只改一处参数、其余逐位相同）",
     )
     ap.add_argument(
+        "--lit-readouts",
+        type=int,
+        default=0,
+        help="**文献读数**：AGS 的自旋玻璃交叠 `q_sg`/`m_sg`，与 `D` 的分半可靠性 `D_split`。0 = 关（默认）",
+    )
+    ap.add_argument(
         "--self-measure",
         type=int,
         default=0,
@@ -558,6 +610,11 @@ def main() -> int:
         default=0,
         help="**闭合的对话**：下一个位由她自己上一次的响应决定，而不是由我们的种子决定。"
         "0 = 开环（默认，旧的探针）；1 = 闭环。闭环之后这条流是**她自己的状态决定的**",
+    )
+    ap.add_argument(
+        "--dialog-first",
+        default="",
+        help="**强制前几个对话位**（顺序效应用）：如 `01` 表示先发 0 再发 1。空 = 不开（旧行为）",
     )
     ap.add_argument(
         "--dialog-seed",
@@ -1124,7 +1181,12 @@ def main() -> int:
         if dlg_lang is not None:
             _pace = max(1, int(round(float(dlg_lang["voice_pace"]))))
         if _pace and absep and absep % _pace == 0:
-            if dlg_lang is not None:
+            _dlg_i = absep // _pace
+            if args.dialog_first and 1 <= _dlg_i <= len(args.dialog_first):
+                # **顺序效应**：前几位由我们指定，用来比 A→B 与 B→A。
+                # 这是量子认知的旗舰检验在**她身上**的版本。
+                dialog_bit = int(args.dialog_first[_dlg_i - 1])
+            elif dlg_lang is not None:
                 _w = float(dlg_lang["self_weight"])
                 _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
                     1.0, max(0.0, prev_signal / 3.0)
@@ -1278,6 +1340,9 @@ def main() -> int:
             d_now = expand_dim(torch.cat([fam_buf[k] for k in sorted(fam_buf)]))
         else:
             d_now = expand_dim(rates)
+        lit = None
+        if args.lit_readouts:
+            lit = spin_glass_overlap(snaps, rates, fam_buf, fam)
         # **秩相干**（`--rank-coherence`）：同一条样本矩阵，另读三个数。
         # `D` 仍然走原来的分支（逐位不变）；这里只补纯度/熵/相干三个读数，
         # 并把熵与相干填进链上记录里那两个一直留零的字段（S、C）。
@@ -1589,6 +1654,9 @@ def main() -> int:
             "Q": 0.0,
             "C": round(rc["coherence"], 6) if rc else 0.0,
             "rho_purity": round(rc["purity"], 6) if rc else 0.0,
+            "q_sg": round(lit["q_sg"], 6) if lit else 0.0,
+            "m_sg": round(lit["m_sg"], 6) if lit else 0.0,
+            "D_split": round(dim_split(z_rc), 6) if args.rank_coherence else 0.0,
             "T": dtheta,
             "firing": last_firing,
             "E": last_e,
