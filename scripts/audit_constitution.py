@@ -74,9 +74,11 @@ def _dialog_sep(rows: list[dict]) -> float | None:
         pts.append((int(bit), [float(x) / n for x in resp]))
     if len(pts) < 8 or len({b for b, _ in pts}) < 2:
         return None
+    # **v2：时间局部**（2026-11-20）。全生命跨位对被漂移主导，恒 ≈1。
+    # 不截窗口：配对本身（相邻 ≤3 位）已经控制漂移
     cross, same = [], []
     for i in range(len(pts)):
-        for j in range(i + 1, len(pts)):
+        for j in range(i + 1, min(i + 4, len(pts))):
             bi, a = pts[i]
             bj, c = pts[j]
             d = 1.0 - sum(x * y for x, y in zip(a, c, strict=False))
