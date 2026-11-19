@@ -122,6 +122,7 @@ def run_spont(
     alive: torch.Tensor | None = None,
     record_len: int = T_LATE,
     v_add: torch.Tensor | None = None,
+    noise_sigma: float = 0.0,
     g_field: float = G_FIELD,
     field_radius: int = 32,
     hetero_tau: float = 0.0,
@@ -206,6 +207,9 @@ def run_spont(
             near = (torch.sqrt(dx * dx + dy * dy) <= float(field_radius)).float()
             fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
 
+    # **底噪（抗原）**（2026-11-20，Z-6）：以膜电位的绝对单位注入。
+    # 调用方用**她自己的 `v_std`** 定标（Z-5：零点不可借）。默认 0 = 旧行为逐位不变。
+    _ng = torch.Generator(device=dev).manual_seed(seed + 977) if noise_sigma > 0.0 else None
     # 历史期的增益更新率固定 2.0（= M6/M7 的 `run_seg`），
     # `eta_gain` 只支配**自发期**；-1 = 自发期不施加增益（M6 原样）
     eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
@@ -294,6 +298,9 @@ def run_spont(
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         nv = leak * v + cur + rec - z * 0.5
+        if noise_sigma > 0.0:
+            # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
+            nv = nv + noise_sigma * torch.randn(nv.shape, generator=_ng, device=nv.device)
         fresh = ((nv - 0.5) / 0.5 > 0).float()
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
@@ -395,6 +402,9 @@ def run_spont(
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         nv = leak * v + cur + rec - z * 0.5
+        if noise_sigma > 0.0:
+            # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
+            nv = nv + noise_sigma * torch.randn(nv.shape, generator=_ng, device=nv.device)
         fresh = ((nv - 0.5) / 0.5 > 0).float()
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if stdp_spont and stdp > 0.0:

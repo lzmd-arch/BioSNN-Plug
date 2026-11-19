@@ -2162,7 +2162,9 @@ def main() -> int:
         h.append(obs, dtheta=dtheta + wear_met * last_firing, telomerase=telo_gain)
         # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
         if args.carry_state and carry_v is not None:
-            _vb = carry_v.detach().to("cpu").float().numpy().tobytes()
+            # **digest 必须对"存下来的那个表示"算**，否则档案不可自验（2026-11-20 修）。
+            _vlist = [round(float(x), 5) for x in carry_v.flatten().tolist()]
+            _vb = torch.tensor(_vlist, dtype=torch.float32).numpy().tobytes()
             mindsea_box = {
                 "epoch": int(absep),
                 "digest": hashlib.sha256(_vb).hexdigest()[:16],
@@ -2170,7 +2172,7 @@ def main() -> int:
                 "v_norm": round(float(carry_v.norm()), 4),
                 "v_mean": round(float(carry_v.mean()), 6),
                 "v_std": round(float(carry_v.std()), 6),
-                "v": [round(float(x), 5) for x in carry_v.flatten().tolist()],
+                "v": _vlist,
                 "resume": {
                     "lesions": lesions,
                     "debt": int(debt),
