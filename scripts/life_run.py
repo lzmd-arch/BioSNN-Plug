@@ -1248,6 +1248,14 @@ def main() -> int:
                 mindsea_box["digest"] = _ms.get("digest")
             except Exception:
                 carry_v = None
+        # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
+        # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
+        _thaw_why = (
+            f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回"
+            if _ms.get("v")
+            else "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹"
+        )
+        h.mark_event("thaw", reason=_thaw_why)
         lesions = float(st.get("lesions", 0.0))
         debt = int(st.get("debt", 0))
         prev_debt = debt
