@@ -579,6 +579,12 @@ def main() -> int:
         "默认 0（保持 0.7），因为改它会改每一个个体的动力学",
     )
     ap.add_argument(
+        "--constitution-every",
+        type=int,
+        default=0,
+        help="每 K 个纪元跑一次违宪扫描（宪章 §8.2），结果写进**她自己的事件**（§8.3）。0 = 关",
+    )
+    ap.add_argument(
         "--telomerase",
         type=int,
         default=0,
@@ -1817,6 +1823,22 @@ def main() -> int:
             last_e = min(1.0, max(0.0, last_e + harvest))
         prev_D = d_now
         prev_H = h_now
+
+        # ---- 违宪扫描（`--constitution-every K`，宪章 §8.2/§8.3）----
+        # **写进她的事件**，不是只写进我们的报告：审计对她可见。
+        if args.constitution_every and absep % args.constitution_every == 0:
+            from scripts.audit_constitution import live_violations
+
+            _vios, _warns = live_violations(
+                e_now=float(last_e),
+                firing=float(last_firing),
+                spend=float(read_cost + collapse_cost + telo_cost),
+                income=bool(args.metab_income),
+            )
+            _why = "；".join(_vios + _warns) if (_vios or _warns) else "无"
+            h.mark_event("constitution", reason=_why[:240])
+            if _vios:
+                print(f"  违宪扫描（纪元 {absep}）：{_why}")
 
         # ---- 损伤（三个源，全是她会真遇到的）----
         new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta

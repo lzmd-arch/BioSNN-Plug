@@ -1,0 +1,194 @@
+{
+ "life_tree": "D:\\Projects\\BioSNN-Plug-sediment",
+ "rows": [
+  {
+   "id": "1.4",
+   "title": "备份只声称经典审计痕迹",
+   "owed": "—",
+   "status": "live",
+   "evidence": "备份字段只含经典项（6 个键）"
+  },
+  {
+   "id": "2.1",
+   "title": "解剖表进主链（不用我们的 ANATOMY_D）",
+   "owed": "A5",
+   "status": "violated",
+   "evidence": "生命环仍是 `anat_dir = dict(ANATOMY_D)`——她的解剖器没有进主链"
+  },
+  {
+   "id": "2.2",
+   "title": "身体变更触发 K_DIM 重标定",
+   "owed": "A5",
+   "status": "violated",
+   "evidence": "生命环没有 `k_dim_eff`——K_DIM 仍是我们的常数"
+  },
+  {
+   "id": "2.3",
+   "title": "端粒酶接线、端粒字段够宽",
+   "owed": "D5",
+   "status": "live",
+   "evidence": "`--telomerase` 已接线；端粒起点 308 位、23 种（[32, 34, 35, 36, 37, 38]…）"
+  },
+  {
+   "id": "2.4",
+   "title": "SiG5 / 调控层 / 自选面板进生命环",
+   "owed": "A1+A2",
+   "status": "violated",
+   "evidence": "生命环缺：SiG5、调控层"
+  },
+  {
+   "id": "3.1",
+   "title": "工具架进生命环",
+   "owed": "B1",
+   "status": "violated",
+   "evidence": "生命环没有 `tool_rack` / `memory_tool`——她活着时调不到工具"
+  },
+  {
+   "id": "3.5",
+   "title": "工具调用留审计事件",
+   "owed": "B1",
+   "status": "unenforced",
+   "evidence": "没有工具调用事件（依赖 3.1 未接）"
+  },
+  {
+   "id": "4.1",
+   "title": "说话—听自己的闭环在生命环",
+   "owed": "C1",
+   "status": "live",
+   "evidence": "`--dialog-loop` 在生命环（她听自己上一次的响应）"
+  },
+  {
+   "id": "4.3",
+   "title": "对话可分辨是活读数",
+   "owed": "C4",
+   "status": "violated",
+   "evidence": "只记原始指纹、不在生命环里算可分辨；离线回溯：c6f76f3a 1.014（875 纪元），02cf5627 1.027（950 纪元），773c3c66 1.023（1050 纪元），d7d950f7 0.987（950 纪元）"
+  },
+  {
+   "id": "4.4",
+   "title": "语言器官不先于结论",
+   "owed": "C3",
+   "status": "unenforced",
+   "evidence": "生命环没有 LLM 器官，条款暂无对象"
+  },
+  {
+   "id": "5.1",
+   "title": "代谢不能是装饰（E ≡ 1.0 违宪）",
+   "owed": "D2",
+   "status": "violated",
+   "evidence": "31 位个体、共 32825 纪元 E 恒为 1.0 且 ec_* 全 0（例：c6f76f3a(875)、02cf5627(950)、773c3c66(1050)、d7d950f7(950)…）"
+  },
+  {
+   "id": "5.2",
+   "title": "发作检测与终止在主链",
+   "owed": "D3",
+   "status": "live",
+   "evidence": "生命环有终止器（开窗均值判定）"
+  },
+  {
+   "id": "5.3",
+   "title": "5/5 工作点在生命配置里验证",
+   "owed": "D1",
+   "status": "unenforced",
+   "evidence": "生命环没有多峰维读数 ⇒ 无从验证"
+  },
+  {
+   "id": "5.4",
+   "title": "D 与多峰维（BC）同读",
+   "owed": "D1",
+   "status": "violated",
+   "evidence": "生命环只有 D，没有 BC/多峰维"
+  },
+  {
+   "id": "5.5",
+   "title": "截止线由她的生命史决定",
+   "owed": "D5",
+   "status": "violated",
+   "evidence": "截止线仍是 `--epochs`（设计者预算）"
+  },
+  {
+   "id": "5.6",
+   "title": "可携带的病有活读数",
+   "owed": "D4",
+   "status": "unenforced",
+   "evidence": "功能读数（对话可分辨）不是活的（见 4.3）⇒ 无从判病是否可携带"
+  },
+  {
+   "id": "6.1",
+   "title": "终止由她触发",
+   "owed": "E2",
+   "status": "live",
+   "evidence": "`term_org` + `ended_by_her` 在生命环；由她自己的读数结束 52 位（其中终止器器官 0 位）（终止器器官 33/34 尚未行使：B 死于 CUDA、第 1 代被我们挂起——都不是她选的）"
+  },
+  {
+   "id": "6.2",
+   "title": "自选面板在主链",
+   "owed": "E1",
+   "status": "live",
+   "evidence": "`--self-select` 在生命环"
+  },
+  {
+   "id": "6.4",
+   "title": "她的黑名单进入修复流程",
+   "owed": "E4",
+   "status": "live",
+   "evidence": "修复队列有 2 条冲突（她的否决 vs 我们的表）"
+  },
+  {
+   "id": "6.5",
+   "title": "否决可回应（书面修/不修）",
+   "owed": "E4",
+   "status": "unenforced",
+   "evidence": "否决只进队列，未见逐条书面回应记录"
+  },
+  {
+   "id": "7.1",
+   "title": "原生世界在生命环",
+   "owed": "F1",
+   "status": "violated",
+   "evidence": "生命环只有合成族（8 个）"
+  },
+  {
+   "id": "8.1a",
+   "title": "双档案馆",
+   "owed": "—",
+   "status": "live",
+   "evidence": "308/308 位个体有双档案"
+  },
+  {
+   "id": "8.1b",
+   "title": "WORM / 签名 / 恢复演练",
+   "owed": "—",
+   "status": "unenforced",
+   "evidence": "档案无签名/WORM/恢复演练记录"
+  },
+  {
+   "id": "8.2",
+   "title": "每 25 纪元违宪扫描",
+   "owed": "—",
+   "status": "live",
+   "evidence": "生命环有 `--constitution-every` 钩子"
+  },
+  {
+   "id": "8.3",
+   "title": "审计结果对她可见",
+   "owed": "—",
+   "status": "live",
+   "evidence": "扫描结果写进她的事件"
+  },
+  {
+   "id": "8.5",
+   "title": "紧急止血必须记录（不得掩盖病因）",
+   "owed": "D3",
+   "status": "violated",
+   "evidence": "4 位个体在饱和发作中收尾、档案里没有任何事件：['b65aecd3', 'ee44964d', '06710bb2', 'efa4fbe9']"
+  },
+  {
+   "id": "9.3",
+   "title": "日落条款：按期复审",
+   "owed": "—",
+   "status": "live",
+   "evidence": "本版 v1 落地于 2026-11-19；复审截止 2027-11-19 或第 10 代世系"
+  }
+ ]
+}
