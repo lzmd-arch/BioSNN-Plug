@@ -595,6 +595,13 @@ def main() -> int:
         "（对照实验用：只改一处参数、其余逐位相同）",
     )
     ap.add_argument(
+        "--t-spont",
+        type=int,
+        default=-1,
+        help="**输入停掉之后跑多少步再记录**。默认 -1 = 2048。"
+        "把它调小 ⇒ 在**她还记得的时候**量 D。这是把「遗忘」与「输入没分开」分开的那个旋钮",
+    )
+    ap.add_argument(
         "--tool-rel",
         type=float,
         default=-1.0,
@@ -1343,7 +1350,7 @@ def main() -> int:
                 0.0,
                 -1.0,
                 hist_in=toks,
-                t_spont=T_SPONT,
+                t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
                 net=net,
                 record_len=REC,
                 field_radius=radius_eff,
