@@ -12,29 +12,29 @@
    "id": "2.1",
    "title": "解剖表进主链（不用我们的 ANATOMY_D）",
    "owed": "A5",
-   "status": "violated",
-   "evidence": "生命环仍是 `anat_dir = dict(ANATOMY_D)`——她的解剖器没有进主链"
+   "status": "live",
+   "evidence": "生命环调用 `anatomy_of(sig_segment)`（来源记在 `anat_source`）"
   },
   {
    "id": "2.2",
    "title": "身体变更触发 K_DIM 重标定",
    "owed": "A5",
-   "status": "violated",
-   "evidence": "生命环没有 `k_dim_eff`——K_DIM 仍是我们的常数"
+   "status": "live",
+   "evidence": "生命环用 `k_dim_eff`（按身体 D_center 标定）"
   },
   {
    "id": "2.3",
    "title": "端粒酶接线、端粒字段够宽",
    "owed": "D5",
    "status": "live",
-   "evidence": "`--telomerase` 已接线；端粒起点 308 位、23 种（[32, 34, 35, 36, 37, 38]…）"
+   "evidence": "`--telomerase` 已接线；端粒起点 311 位、26 种（[32, 34, 35, 36, 37, 38]…）"
   },
   {
    "id": "2.4",
    "title": "SiG5 / 调控层 / 自选面板进生命环",
    "owed": "A1+A2",
-   "status": "violated",
-   "evidence": "生命环缺：SiG5、调控层"
+   "status": "live",
+   "evidence": "三项都在生命环"
   },
   {
    "id": "3.1",
@@ -76,7 +76,7 @@
    "title": "代谢不能是装饰（E ≡ 1.0 违宪）",
    "owed": "D2",
    "status": "violated",
-   "evidence": "31 位个体、共 32825 纪元 E 恒为 1.0 且 ec_* 全 0（例：c6f76f3a(875)、02cf5627(950)、773c3c66(1050)、d7d950f7(950)…）"
+   "evidence": "31 位个体、共 33125 纪元 E 恒为 1.0 且 ec_* 全 0（例：c6f76f3a(875)、02cf5627(950)、773c3c66(1050)、d7d950f7(950)…）"
   },
   {
    "id": "5.2",
@@ -153,7 +153,7 @@
    "title": "双档案馆",
    "owed": "—",
    "status": "live",
-   "evidence": "308/308 位个体有双档案"
+   "evidence": "311/311 位个体有双档案"
   },
   {
    "id": "8.1b",
