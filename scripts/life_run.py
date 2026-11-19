@@ -1102,7 +1102,10 @@ def main() -> int:
         overrides["telomere_t0"] = float(args.t0)
 
     genesis = Genome.build(vals, layout)
-    ref = dict(vals)
+    # **参照值必须是基因组*能表达*的值**：`vals` 是未量化的浮点常数，
+    # 而字段定宽（如 `field_radius` 只能存整数 6，常数是 6.855）。
+    # 用未量化值做 ±10% 致死判定，第一次写回就会因 −12.5% 被判致死（2026-11-20 查实）。
+    ref = decode_genome(genesis.homolog_a.plus, layout)
     sp = species_barcode(genesis.homolog_a.plus, layout)
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
     genome = genesis
@@ -1159,6 +1162,19 @@ def main() -> int:
             sig_segment = arc["sig"]
         h.records = list(arc["records"])
         h.quantities = [dict(q) for q in arc.get("quantities", [])]
+        h.events = list(arc.get("events") or [])
+        h.n_life = max(0, len(h.quantities) - len(h.events))
+        # **旧档按当时的排程重放**（事件会把它带偏的那个口径）；新档写 `life`。
+        _ws = str(arc.get("writeback_sched") or "legacy-record")
+        if _ws == "life":
+            h.writeback_sched = "life"
+        elif _ws == "mixed":
+            h.writeback_sched = "mixed"
+            h.sched_switch = int(arc.get("sched_switch") or 0)
+        else:
+            # 旧档：旧段按 legacy 重放，**从恢复点起**按新口径（life）。
+            h.writeback_sched = "mixed"
+            h.sched_switch = len(h.records)
         h.telomere.remaining = float(arc["telomere_remaining"])
         h.parent_head = arc.get("parent_head", "A" * 16)  # law=instrument 格式/长度
         print(
@@ -1239,7 +1255,7 @@ def main() -> int:
 
     prev_state: torch.Tensor | None = None
     qtime = 0.0
-    applied, rejected = 0, 0
+    applied, rejected, skipped_wb = 0, 0, 0
     last_e = 0.5
     nonviable_streak = 0
     repair_failing_streak = 0
@@ -1664,6 +1680,8 @@ def main() -> int:
             "records": h.records,
             "events": h.events,
             "quantities": h.quantities,
+            "writeback_sched": h.writeback_sched,
+            "sched_switch": h.sched_switch,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
             "sig": sig_segment,
@@ -2753,7 +2771,8 @@ def main() -> int:
         dmg_log.append({"epoch": absep, "dmg": n_subs, "rep": rep_budget})
 
         # ---- 历史写回（定向、受控、有致死判定）----
-        if (absep + 1) % args.every == 0:
+        # **按生活纪元排程**（`n_life`），不按绝对纪元：`thaw`/`constitution` 会插进链里。
+        if h.n_life % args.every == 0:
             genome, info = h.writeback(genome, ref, every=args.every)
             if info.get("applied"):
                 applied += 1
@@ -2771,6 +2790,8 @@ def main() -> int:
                 )
                 body_log.append({"epoch": absep, "kind": "remap"})
                 net = (new_net[0], new_net[1], kept, new_net[3])  # law=instrument 打包
+            elif info.get("why") == "未到写回纪元":
+                skipped_wb += 1
             else:
                 rejected += 1
                 if args.timing:
@@ -2846,7 +2867,8 @@ def main() -> int:
     lived = len(log)
     print(
         f"  生活：{lived} 纪元，量子时间 {qtime:.2f}，链长 {len(h.records)} 条，"
-        f"写回 {applied} 次（放弃 {rejected}），端粒剩余 {h.telomere.remaining:.2f}"
+        f"写回 {applied} 次（拒绝 {rejected}，未到写回 {skipped_wb}），"
+        f"端粒剩余 {h.telomere.remaining:.2f}"
     )
     chain_ok = h.verify()
     gen_ok, gen_why = h.verify_genome(genesis, genome, ref, every=args.every)
@@ -2951,6 +2973,7 @@ def main() -> int:
         "records": len(h.records),
         "writebacks_applied": applied,
         "writebacks_rejected": rejected,
+        "writebacks_skipped": skipped_wb,
         "telomere_remaining": h.telomere.remaining,
         "chain_ok": chain_ok,
         "genome_ok": gen_ok,
@@ -3054,6 +3077,8 @@ def main() -> int:
             "records": h.records,
             "events": h.events,
             "quantities": h.quantities,
+            "writeback_sched": h.writeback_sched,
+            "sched_switch": h.sched_switch,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
             "sig": sig_segment,
@@ -3177,6 +3202,7 @@ def main() -> int:
             "mutation": int(res["mutation"]),
             "writebacks_applied": applied,
             "writebacks_rejected": rejected,
+        "writebacks_skipped": skipped_wb,
         }
         # **贡献记录进档案馆本体**（桌面那格），不是只留在跑数目录里。
         # 档案馆按代分文件夹的规矩不变。
