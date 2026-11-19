@@ -1132,6 +1132,8 @@ def main() -> int:
     # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
     # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
     mindsea_box: dict = {}
+    # **S-3：意识海的出生来源必须显式**（zero / parent-checkpoint / genome），不许隐式空白。
+    mindsea_birth: dict = {"source": "zero", "digest": None, "epoch": None}
     # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
     term_org = None
     _term_of = None
@@ -1246,6 +1248,11 @@ def main() -> int:
                 carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(1, -1)
                 # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
                 mindsea_box["digest"] = _ms.get("digest")
+                mindsea_birth = {
+                    "source": "parent-checkpoint",
+                    "digest": _ms.get("digest"),
+                    "epoch": _ms.get("epoch"),
+                }
             except Exception:
                 carry_v = None
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
@@ -1341,6 +1348,7 @@ def main() -> int:
             "chain_head": h.head,
             "epochs_lived": int(epochs_now),
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
+            "mindsea_birth": mindsea_birth,
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
         arc_path.write_text(
@@ -2494,6 +2502,7 @@ def main() -> int:
             "birth_commitment": birth_commit,
             "epochs_lived": lived,
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
+            "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "viable_at_end": viable,
             "life_state": res["life_state"],
             "ended_by_her": ended_by_her,
