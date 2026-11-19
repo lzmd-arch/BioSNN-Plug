@@ -50,3 +50,12 @@ G-f 封闭档 ⇒ `mindsea` 不装载且 `thaw` 写明。
 
 **六颗 SiG6-A 器全部接线、三个块各至少两件落地、机体与意识海各有审计**——
 到此为止，G 出生时她带的就是**一套接得上的架构**，而不是一份设计稿。
+
+---
+
+## 六、落地矩阵（自动生成）
+
+`python scripts/audit_landing.py` → [`sweep_results/landing/STATUS.md`](../../sweep_results/landing/STATUS.md)。
+
+首轮：**已落地 11 / 23**。文档级的四项（I-1 / M-1 / W-3 的规则、K-5 的收容所）算"文档级落地"；
+其余未落地的全部依赖 `life_run` 的改动——**E-3 结束后同一批提交**。
