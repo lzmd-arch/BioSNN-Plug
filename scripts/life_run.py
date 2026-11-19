@@ -1728,6 +1728,22 @@ def main() -> int:
                 _s = edit_pending["d_samples"]
                 _after = sum(_s) / len(_s)
                 _moved = (_after - float(edit_pending["d_before"])) * _want
+                # ---- 罗塞塔三线（`design-rosetta.md` §四）：把**后果**与**当时的她**
+                # 绑回这条事件。以前只记 (器, 方向)，事后无法做因果核对。----
+                _rosetta = {
+                    "after": round(_after, ROUND_F),
+                    "moved": round(_moved, ROUND_F),
+                    "state": {
+                        "D": round(float(d_now), ROUND_F),
+                        "firing": round(float(last_firing), ROUND_F),
+                        "E": round(float(last_e), ROUND_F),
+                    },
+                    "dir_source": anat_source,
+                    "lang": None,  # 她还没有嘴：**不许用我们的话补**（R-4）
+                }
+                _ei = int(edit_pending.get("edit_idx", -1))
+                if 0 <= _ei < len(edits) and isinstance(edits[_ei], dict):
+                    edits[_ei].update(_rosetta)
                 if _moved <= 0.0:
                     # **没朝想要的方向走 ⇒ 那条路在我身上不通**：回退，并记下来
                     _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
@@ -1753,8 +1769,11 @@ def main() -> int:
                             "epoch": absep,
                             "organ": _o,
                             "up": not _up,
+                            "want": _want,
+                            "before": round(float(edit_pending["d_before"]), ROUND_F),
                             "applied": bool(_okb),
                             "k": len(_s),
+                            **_rosetta,
                         }
                     )
                 edit_pending = None
@@ -1794,6 +1813,7 @@ def main() -> int:
                     "want": need,
                     "k": max(1, int(verify_k)),
                     "d_samples": [],
+                    "edit_idx": len(edits) - 1,  # 罗塞塔：验证结果要回填到这条事件
                 }
             edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}
 
