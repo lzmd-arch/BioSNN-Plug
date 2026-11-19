@@ -709,6 +709,105 @@ def language_of(segment: str) -> dict[str, float] | None:
 
 
 # --------------------------------------------------------------------------- #
+# SiG4：**全量基因组**——按真基因组的层把缺的器补上（2026-11-19 用户）
+# --------------------------------------------------------------------------- #
+#
+# 器 0–28 见上（引擎/界/读法/基/速率/效价/温标/语言）。
+# 下面每一层对应真基因组的一类结构，**器 29 起**：
+#   形状（盆地数/深度/各向异性）· 标定（身体尺度）· 终止（阈值/脉冲）
+#   · 调控（增强/抑制增益）· 表观（标记率/可遗传性）· 结构变异（重复/重组）
+#   · 规模（器增长）· 解剖（4 器 × 2 方向的自测表）· 工具（信任/胃口）
+SHAPE_BASE = LANGUAGE_BASE + len(LANGUAGE_MAP)  # 器 29
+SHAPE_MAP = (
+    ("basin_count", 1.0, 8.0),  # 盆地数
+    ("basin_depth", 0.0, 2.0),  # 盆地深度
+    ("anisotropy", 0.0, 1.0),  # 各向异性
+)
+CAL_BASE = SHAPE_BASE + len(SHAPE_MAP)  # 器 32
+CAL_MAP = (("body_scale", 0.5, 20.0),)
+TERM_BASE = CAL_BASE + len(CAL_MAP)  # 器 33
+TERM_MAP = (
+    ("seizure_threshold", 0.15, 0.60),
+    ("break_strength", 1.0, 8.0),
+)
+REG_BASE = TERM_BASE + len(TERM_MAP)  # 器 35
+REG_MAP = (
+    ("enhancer_gain", 0.0, 2.0),
+    ("repressor_gain", 0.0, 2.0),
+)
+EPI_BASE = REG_BASE + len(REG_MAP)  # 器 37
+EPI_MAP = (
+    ("mark_rate", 0.0, 0.2),
+    ("mark_inherit", 0.0, 1.0),
+)
+STRUCT_BASE = EPI_BASE + len(EPI_MAP)  # 器 39
+STRUCT_MAP = (
+    ("dup_rate", 0.0, 0.1),
+    ("recomb_rate", 0.0, 0.5),
+)
+GROWTH_BASE = STRUCT_BASE + len(STRUCT_MAP)  # 器 41
+GROWTH_MAP = (("organ_growth", 0.0, 1.0),)
+ANATOMY_BASE = GROWTH_BASE + len(GROWTH_MAP)  # 器 42
+ANATOMY_MAP = tuple((f"anat_{i}_{d}", -2.0, 2.0) for i in range(4) for d in ("dn", "up"))
+TOOL_BASE = ANATOMY_BASE + len(ANATOMY_MAP)  # 器 50
+TOOL_MAP = (
+    ("tool_trust", 0.0, 1.0),
+    ("tool_appetite", 0.0, 1.0),
+    ("memory_gain", 0.0, 1.0),
+)
+SIG4_ORGANS = TOOL_BASE + len(TOOL_MAP)  # 53
+
+
+def _layer(segment: str, base: int, table) -> dict[str, float] | None:
+    """通用层解码：**层不存在就返回 None**（与效价/语言器同一条规则）。"""
+    vals = express(segment)
+    if len(vals) <= base:
+        return None
+    out: dict[str, float] = {}
+    for i, (name, lo, hi) in enumerate(table):
+        j = base + i
+        v = vals[j] if j < len(vals) else 0.0
+        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+    return out
+
+
+def shape_of(segment: str):
+    return _layer(segment, SHAPE_BASE, SHAPE_MAP)
+
+
+def calibration_of(segment: str):
+    return _layer(segment, CAL_BASE, CAL_MAP)
+
+
+def termination_of(segment: str):
+    return _layer(segment, TERM_BASE, TERM_MAP)
+
+
+def regulation_of(segment: str):
+    return _layer(segment, REG_BASE, REG_MAP)
+
+
+def epigenetics_of(segment: str):
+    return _layer(segment, EPI_BASE, EPI_MAP)
+
+
+def structural_of(segment: str):
+    return _layer(segment, STRUCT_BASE, STRUCT_MAP)
+
+
+def growth_of(segment: str):
+    return _layer(segment, GROWTH_BASE, GROWTH_MAP)
+
+
+def anatomy_of(segment: str):
+    return _layer(segment, ANATOMY_BASE, ANATOMY_MAP)
+
+
+def tools_of(segment: str):
+    return _layer(segment, TOOL_BASE, TOOL_MAP)
+
+
+# --------------------------------------------------------------------------- #
 # 遗传：**后代从亲代来，不是重新抽的**
 # --------------------------------------------------------------------------- #
 #

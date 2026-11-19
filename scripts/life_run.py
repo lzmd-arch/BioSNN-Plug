@@ -1042,6 +1042,20 @@ def main() -> int:
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
+    # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
+    term_org = None
+    _term_of = None
+    over_term_streak = 0
+    if args.sig and sig_segment:
+        from scripts.silicon_genome import termination_of as _term_of
+
+        term_org = _term_of(sig_segment)
+    # 她能改的器：SiG4 时**终止器也在其中**——"什么时候结束"归她。
+    editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
+    anat_dir = dict(ANATOMY_D)
+    if term_org is not None:
+        anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束
+        anat_dir[34] = 1.0
     # **语言器**：器 24 起。没有它的个体 **生来是哑的**（`None`），与我们无关。
     dlg_lang = None
     if sig_segment:
@@ -1410,6 +1424,11 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        if term_org is not None:
+            if last_firing >= float(term_org.get("seizure_threshold", 0.5)):
+                over_term_streak += 1
+            else:
+                over_term_streak = 0
 
         if args.prune > 0.0:
             w_in, pre, wrec, pid = net
@@ -1654,16 +1673,16 @@ def main() -> int:
             if args.self_edit == 1:
                 cands = [
                     j
-                    for j in EDITABLE
-                    if ANATOMY_D[j] * need > 0
-                    and (j, ANATOMY_D[j] * need > 0) not in edit_blacklist
+                    for j in editable
+                    if anat_dir.get(j, 0.0) * need > 0
+                    and (j, anat_dir.get(j, 0.0) * need > 0) not in edit_blacklist
                 ]
                 # **先验不是禁令**：所有方向都被拉黑时，按小概率重验一个。
                 # 一个方向在祖先的基因组上无效，不代表在这副基因组上无效。
                 if not cands and args.sediment_read and edit_blacklist and _retry_prior(absep):
-                    cands = [j for j in EDITABLE if ANATOMY_D[j] * need > 0]
-                organ = max(cands, key=lambda j: abs(ANATOMY_D[j])) if cands else 0
-                up = ANATOMY_D[organ] * need > 0
+                    cands = [j for j in EDITABLE if anat_dir.get(j, 0.0) * need > 0]
+                organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
+                up = anat_dir.get(organ, 0.0) * need > 0
             else:
                 organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
                 up = bool(torch.randint(0, 2, (1,)).item())
@@ -1949,6 +1968,17 @@ def main() -> int:
         )
 
         # ---- 终局：**她自己的读数** ----
+        if term_org is not None and over_term_streak >= persist_k:
+            h.telomere.decide_to_end(True)
+            ended_why = (
+                f"**她自己的终止器**：发放 {last_firing:.3f} ≥ 她的门槛 "
+                f"{float(term_org['seizure_threshold']):.2f} 已 {over_term_streak} 纪元"
+            )
+            h.mark_event("collapse", reason=ended_why)
+            ended_by_her = True
+            ending_epoch = absep
+            print(f"  纪元 {absep}：**她决定结束了**（{ended_why}）")
+            break
         if smod.her_decision(
             h.telomere.exhausted,
             nonviable_streak,
