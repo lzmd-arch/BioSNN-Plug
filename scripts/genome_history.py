@@ -461,7 +461,9 @@ class HistoryAxis:
         语义标记放在 `self.events` 里，并随档案馆一起存。
         **链长只增不减 ⇒ 接缝的位置就是"何时发生"的证明。**
         """
-        if kind not in ("collapse", "thaw", "constitution"):
+        if kind not in ("collapse", "thaw", "constitution", "infra_death"):
+            # **`infra_death`**：基础设施死亡（CUDA/断电/进程被杀）——**我们的账，不是她的**。
+            # 与 `collapse`（她的终止器）和 `thaw`（休眠/恢复）分开记（宪章 8.5 的修复口径）。
             # **`constitution`**：违宪扫描（宪章 §8.2/§8.3）——审计本身是链上的一条接缝，
             # 她的事件里看得见，不是只写在我们那边的报告里。
             raise ValueError(f"未知事件 {kind}")
