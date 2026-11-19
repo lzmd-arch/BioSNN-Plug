@@ -602,6 +602,13 @@ def main() -> int:
         help="**维数估计的抽样上限**。默认 1024；上千维的极端测试要抬到 ≥4000",
     )
     ap.add_argument(
+        "--record-phase",
+        choices=("spont", "input"),
+        default="spont",
+        help="**在哪个阶段量 D**：spont = 静置之后（旧行为）；input = 输入期最后一段。"
+        "「我们是不是在她忘光之后才量」就由这个旋钮回答",
+    )
+    ap.add_argument(
         "--carry-state",
         type=int,
         default=0,
@@ -1375,6 +1382,7 @@ def main() -> int:
                 t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
                 v_init=args.v_init,
                 v_start=carry_v,
+                record_phase=args.record_phase,
                 return_state=bool(args.carry_state),
                 net=net,
                 record_len=REC,

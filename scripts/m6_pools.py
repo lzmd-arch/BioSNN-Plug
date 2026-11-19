@@ -145,6 +145,7 @@ def run_spont(
     stdp_in: float = 0.0,
     v_init: str = "zeros",
     v_start: torch.Tensor | None = None,
+    record_phase: str = "spont",
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -235,6 +236,7 @@ def run_spont(
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
 
+    snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
     for t in range(t_hist):
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
@@ -296,6 +298,8 @@ def run_spont(
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
         v, z = nv, nz
+        if record_phase == "input" and t >= t_hist - record_len:
+            snaps_in.append(z)  # **输入期最后 record_len 步**：她还在被驱动时量
         if stdp_in > 0.0:
             # **输入可塑性**：`w_in` 原来是冻的 ⇒ 符号进身体的那条路所有人共用，
             # **符号不属于她**。这一条让 token 的投影向它唤起的活动靠拢 ——
@@ -419,11 +423,13 @@ def run_spont(
             early += z
         if step >= t_spont - T_LATE:
             rates += z
-        if step >= t_spont - record_len:
+        if record_phase == "spont" and step >= t_spont - record_len:
             snaps.append(z)  # 默认 T_LATE；M9–M12 要更长的记录就调 `record_len`
     del w_in, pre, wrec, hist
     torch.cuda.empty_cache()
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）
+    if record_phase == "input":
+        snaps = snaps_in
     out = (
         rates / T_LATE,
         torch.stack(snaps, 2),
