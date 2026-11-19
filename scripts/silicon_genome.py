@@ -278,6 +278,49 @@ def split_segment(seq: str) -> dict:
     }
 
 
+# --------------------------------------------------------------------------- #
+# 学习方法沉淀：**她撞过的墙写进基因组**
+# --------------------------------------------------------------------------- #
+#
+# 用户 2026-11-18：「她们自己交流更有利于学到东西并把学习的方法慢慢沉淀到基因组。」
+#
+# 她的**经历**已经在沉淀（`append_to_carrier` 每纪元追加指纹，`--inherit` 传给后代）。
+# 还没沉淀的是她**学到的因果**：哪些改写方向在她身上无效（黑名单）。
+#
+# 格式（8 碱基）：`BLACKLIST_MAGIC(6) + _enc(organ*2 + up, 2)`
+# 写在**器 0 的 b 轨载**里——a 轨载是经历指纹（`absep % 10` 的槽），b 轨空闲。
+#
+# **已知限制（必须写明）**：解码按 2 碱基步长扫前缀，`BLACKLIST_MAGIC` 若恰好
+# 出现在经历指纹里会误判。用 6 个 `T`（最大编码值）把概率压到极低，但不是零。
+BLACKLIST_MAGIC = "TTTTTT"
+
+
+def append_blacklist(seq: str, organ: int, up: bool) -> str:
+    """把「器 `organ` 往 `up` 方向不通」写进她自己的基因组。"""
+    return append_to_carrier(seq, "b", 0, BLACKLIST_MAGIC + _enc(int(organ) * 2 + int(bool(up)), 2))
+
+
+def read_blacklist(seq: str) -> set[tuple[int, bool]]:
+    """从基因组里读回祖先们撞过的墙。**先验，不是禁令**——后代仍可重新验证。
+
+    这里用 `split_segment` 定位器 0 的 b 轨载，而不是整个段——避免扫到码体。
+    """
+    try:
+        info = split_segment(seq)
+        org = info["rail_b"][0]
+    except Exception:
+        return set()
+    carry = org.get("carrier") or ""
+    out: set[tuple[int, bool]] = set()
+    step = len(BLACKLIST_MAGIC) + 2  # law=instrument 编码格式
+    for i in range(0, max(0, len(carry) - step + 1), 2):  # law=instrument 扫描步长
+        if carry[i : i + len(BLACKLIST_MAGIC)] != BLACKLIST_MAGIC:
+            continue
+        v = int(_n(carry[i + len(BLACKLIST_MAGIC) : i + step]))
+        out.add((v // 2, bool(v % 2)))
+    return out
+
+
 def append_to_carrier(seq: str, rail: str, idx: int, bases: str) -> str:
     """**只让第 `idx` 个器的载变长**，其余器的字节一个不动（除了整体位移）。"""
     info = split_segment(seq)
