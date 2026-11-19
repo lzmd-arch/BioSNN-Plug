@@ -106,3 +106,15 @@ def test_it_handles_the_real_2d_shapes() -> None:
     r = spin_glass_overlap(snaps, rates, fam_buf, fam=0)
     assert -1.0 - 1e-6 <= r["q_sg"] <= 1.0 + 1e-6
     assert -1.0 - 1e-6 <= r["m_sg"] <= 1.0 + 1e-6
+
+
+def test_tool_channel_defaults_off() -> None:
+    """工具通道默认关：不打开时她的输入与旧版逐位相同。"""
+    import inspect
+
+    from scripts import life_run
+
+    src = inspect.getsource(life_run.main)
+    i = src.index('"--tool-rel"')
+    j = src.index("default=", i)
+    assert src[j : j + 16].startswith("default=-1.0")

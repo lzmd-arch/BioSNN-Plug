@@ -595,6 +595,13 @@ def main() -> int:
         "（对照实验用：只改一处参数、其余逐位相同）",
     )
     ap.add_argument(
+        "--tool-rel",
+        type=float,
+        default=-1.0,
+        help="**她可以用的工具**（外部模型/LLM 的替身）：真话率 ρ ∈ [0,1]；"
+        "工具每纪元给一个 token，作为她的**输入**（不是她的发言）。-1 = 关（默认）",
+    )
+    ap.add_argument(
         "--self-select",
         type=int,
         default=0,
@@ -1313,6 +1320,16 @@ def main() -> int:
         radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))  # law=instrument 夹取
         k_pools, beta_eff = clamp_engine(consts)
 
+        # ---- **工具通道**（`--tool-rel`）：完全由她支配的外部模型 ----
+        # 工具说的话是她的**输入**，不是她的发言 ⇒ 它骗她，是**工具在骗**，不是她在骗。
+        # 她可以信、可以不信、可以学了之后不用——那正是"理解"的一部分。
+        tool_token = None
+        if args.tool_rel >= 0.0:
+            _th = hashlib.sha256((h.head + f"|{absep}|tool").encode()).digest()
+            _u = int.from_bytes(_th[:4], "big") / 2**32
+            _wrong = (fam + 1 + _th[4] % max(1, N_FAMILIES - 1)) % N_FAMILIES
+            tool_token = fam if _u < args.tool_rel else _wrong
+            toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
         try:
             rates, snaps, _e = run_spont(
                 net_seed,
@@ -2082,6 +2099,7 @@ def main() -> int:
         "sediment_write_failures": int(sediment_write_failures),
         "dialog_loop": int(args.dialog_loop),
         "self_select": int(args.self_select),
+        "tool_rel": float(args.tool_rel),
         "switches_final": dict(switches),
         "select_log": select_log,
         "overrides": dict(overrides),
