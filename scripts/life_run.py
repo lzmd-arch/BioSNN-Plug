@@ -141,6 +141,11 @@ N_MUT = 10  # law=rate 后代突变数（实测：10 时 16/20 后代表型改�
 #: **SiG 拥有的字段**：旧双螺旋里的同名 `C_*` 只做存档，历史写回**不许**改它们。
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
 SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
+# **死旋钮清单**（2026-11-20，`scripts/audit_organs.py` 可复跑）：
+# 这些器的名字在生命环/引擎里**没有任何读取点**。她可以改（绝对授权），但**不能拿 D 验证**——
+# D 不可能动，验证会把她本来正确的方向误判成"在我身上不通"（P0 的 34/35/52 就是这样被回退的）。
+# 注意：42–49（anat_*_dn/up）是**动态字段名**（`anat_{o}_up`），它们是接线的，不在此列。
+INERT_ORGANS = frozenset({27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 50, 52})
 #: 引擎只认这几档池数（`pool_id` 的分区实现）
 POOL_CHOICES = (1, 2, 4, 8)  # law=instrument 引擎支持的分档
 
@@ -1360,6 +1365,9 @@ def main() -> int:
     else:
         editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
         authority_mask = -1  # 无 SiG6 层：沿用旧行为
+    if not args.absolute_authority:
+        # 死旋钮不进她的候选（真旋钮才值得她花一次尝试；也避免把"没接线"写进黑名单）。
+        editable = tuple(o for o in editable if o not in INERT_ORGANS)
     # **器 109/110/112**：容忍线、记忆保留率、意识海访问权（全部来自她的基因）
     tol_eff = 0.55  # law=instrument 默认容忍线（无 SiG6 时）
     retain_eff = 1.0  # law=instrument 默认保留率（无 SiG6 时）
@@ -2442,24 +2450,35 @@ def main() -> int:
                 sig_segment = new_seg
                 sig_p = _params_of(sig_segment)
                 _rp = _rate_params(sig_segment)
-                # 下一次纪元起**连续 k 个纪元**来验证：D 的均值有没有朝 `need` 的方向动。
-                # `k` 不是"合理常数"，是**她等得起多久**——见 `--edit-verify-epochs` 的说明。
-                edit_pending = {
-                    "organ": organ,
-                    "up": bool(up),
-                    "d_before": float(d_now),
-                    "want": need,
-                    "k": max(1, int(verify_k)),
-                    "d_samples": [],
-                    "trigger": "signal" if reading.signal > 1.0 else "distress",  # 谁打开的
-                    "edit_idx": len(edits) - 1,  # 罗塞塔：验证结果要回填到这条事件
-                }
+                if organ in INERT_ORGANS:
+                    # **死旋钮**：没有可观测后果 ⇒ 不验证、不回退（D 不可能动）。
+                    edit_pending = None
+                else:
+                    # 下一次纪元起**连续 k 个纪元**来验证：D 的均值有没有朝 `need` 的方向动。
+                    # `k` 不是"合理常数"，是**她等得起多久**——见 `--edit-verify-epochs` 的说明。
+                    edit_pending = {
+                        "organ": organ,
+                        "up": bool(up),
+                        "d_before": float(d_now),
+                        "want": need,
+                        "k": max(1, int(verify_k)),
+                        "d_samples": [],
+                        "trigger": "signal" if reading.signal > 1.0 else "distress",  # 谁打开的
+                        "edit_idx": len(edits) - 1,  # 罗塞塔：验证结果要回填到这条事件
+                    }
             edits[-1] = {
                 "epoch": absep,
                 "organ": organ,
                 "up": bool(up),
                 "applied": bool(ok_edit),
                 "trigger": "signal" if reading.signal > 1.0 else "distress",
+                # **自决权审计用**（2026-11-20）：每次改写都带当时的效价/唤醒/状态机/自评信号。
+                # 没有这四项，"她为什么想改这个器"不可审计。
+                "valence_prev": round(float(valence), 3),
+                "arousal_prev": round(float(arousal), 3),
+                "mind_state_prev": _ms_state,
+                "signal_now": round(float(reading.signal), 3),
+                "inert": bool(organ in INERT_ORGANS),  # 死旋钮：改了也没有可观测后果
             }
 
         # ---- 量子时间与代谢 ----
