@@ -173,9 +173,14 @@ def collect() -> list[dict]:
 
 def main() -> int:
     rows = collect()
+    for r in rows:
+        r.setdefault("lang", None)  # 她还没有嘴 ⇒ None；将来这里读她自己的输出
     n = len(rows)
     with_state = sum(1 for r in rows if r["state"])
     with_mouth = sum(1 for r in rows if r["has_mouth"])
+    with_lang = sum(1 for r in rows if r.get("lang") is not None)
+    # **三线确认才落锤**（《奥伯拉丁的回归》的机制）：A+S+L 全齐才叫 confirmed。
+    confirmed = sum(1 for r in rows if r["state"] and r.get("lang") is not None)
     by_kind: dict[str, int] = {}
     for r in rows:
         by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
@@ -193,7 +198,9 @@ def main() -> int:
     lines += [
         "",
         f"- **S 状态线**（能按纪元对回 `D/firing/E`）：**{with_state}/{n}**",
-        "- **L 语言线**（她对这件事的指称）：**0/" + str(n) + "**——她还没有嘴（Owed C1/C2）",
+        f"- **L 语言线**（她对这件事的指称）：**{with_lang}/{n}**——她还没有嘴（Owed C1/C2）",
+        f"- **confirmed（A+S+L 三线全齐）**：**{confirmed}/{n}**"
+        "——三线确认才落锤；在第三条线存在之前，一切都只是假设",
         "",
         "## 判读（写死）",
         "",
@@ -213,7 +220,10 @@ def main() -> int:
     (OUT / "events.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n"
     )
-    print(f"事件 {n} · 有状态线 {with_state}/{n} · 有语言线 {with_mouth}/{n} → {OUT/'STATUS.md'}")
+    print(
+        f"事件 {n} · 有状态线 {with_state}/{n} · 有语言线 {with_lang}/{n} · "
+        f"confirmed {confirmed}/{n} → {OUT / 'STATUS.md'}"
+    )
     return 0
 
 
