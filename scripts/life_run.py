@@ -523,6 +523,14 @@ def main() -> int:
         "（对照实验用：只改一处参数、其余逐位相同）",
     )
     ap.add_argument(
+        "--self-measure",
+        type=int,
+        default=0,
+        help="**由她自己的器官测量她自己**：若基因组里有语言器（器 ≥ 25），"
+        "用她的 `speak_threshold` / `self_weight` / `voice_pace` 从她的状态读出符号，"
+        "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
+    )
+    ap.add_argument(
         "--rank-coherence",
         type=int,
         default=0,
@@ -901,6 +909,14 @@ def main() -> int:
     # P 只能抵消一部分（实测 K=1 时带内 0.36，加大 K 又过校正）。
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
+    # **语言器**：器 24 起。没有它的个体 **生来是哑的**（`None`），与我们无关。
+    dlg_lang = None
+    if args.self_measure and sig_segment:
+        from scripts.silicon_genome import language_of as _lang_of
+
+        dlg_lang = _lang_of(sig_segment)
+        if dlg_lang is None:
+            print("  --self-measure：这位没有语言器（器 ≤ 24）⇒ 她生来是哑的")
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -1086,13 +1102,23 @@ def main() -> int:
         # 位 0/1 铺满整段输入（T_HIST 个 token 全取 0 或全取 1）。
         # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
         dialog_bit = None
-        if args.dialog_every and absep and absep % int(args.dialog_every) == 0:
-            if args.dialog_loop and _last_dialog_resp is not None:
+        # **测量由她自己的器官做**（`--self-measure`）：语速来自她的 `voice_pace`；
+        # 阈值与权重来自她的基因组。没有语言器时退回旧的两种规则。
+        _pace = int(args.dialog_every) if args.dialog_every else 0
+        if dlg_lang is not None:
+            _pace = max(1, int(round(float(dlg_lang["voice_pace"]))))
+        if _pace and absep and absep % _pace == 0:
+            if dlg_lang is not None:
+                _w = float(dlg_lang["self_weight"])
+                _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
+                    1.0, max(0.0, prev_signal / 3.0)
+                )
+                dialog_bit = int(_feat > float(dlg_lang["speak_threshold"]))
+            elif args.dialog_loop and _last_dialog_resp is not None:
                 # **闭环**：下一个位是她自己上一次响应的函数。
-                # 这不是我们在问她，是她上一句决定了这一句听到什么。
                 dialog_bit = dialog_bit_from_resp(_last_dialog_resp)
             else:
-                dialog_bit = int(_dlg_bits[(absep // int(args.dialog_every)) % len(_dlg_bits)])
+                dialog_bit = int(_dlg_bits[(absep // _pace) % len(_dlg_bits)])
             toks = torch.full_like(toks, dialog_bit)
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
