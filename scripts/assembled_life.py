@@ -155,7 +155,9 @@ def main() -> int:
                 mem_hit = 1
                 mem_tokens = [ord(ch) % 32000 for ch in snips[0][:120]]
                 add = torch.tensor(mem_tokens, device=dev).unsqueeze(0)
-                toks = torch.cat([add, toks], dim=1)[:, -T:]
+                # **记忆放在窗口开头**：`[:, :T]` 保留开头——
+                # 原来写 `[:, -T:]` 取尾部，把刚拼进来的记忆当场切掉（2026-11-19 实测：100 纪元 95 行相同）。
+                toks = torch.cat([add, toks], dim=1)[:, :T]
         v = torch.zeros(1, N, device=dev)
         z = torch.zeros_like(v)
         ref = torch.zeros_like(v)

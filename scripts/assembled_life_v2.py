@@ -228,7 +228,9 @@ def main() -> int:
                 add = torch.tensor([ord(c) % 32000 for c in snips[0][:120]], device=dev).unsqueeze(
                     0
                 )
-                toks = torch.cat([add, toks], dim=1)[:, -T:]
+                # **记忆放在窗口开头**：`[:, :T]` 保留开头——
+                # 原来写 `[:, -T:]` 取尾部，把刚拼进来的记忆当场切掉（2026-11-19 实测：100 纪元 95 行相同）。
+                toks = torch.cat([add, toks], dim=1)[:, :T]
         # **自我测量**：她上一纪元的状态决定这一纪元的第一个符号
         if sw["self_measure"] and d_hist:
             bit = int(d_hist[-1] > (D_center - bd["D_half"]))
