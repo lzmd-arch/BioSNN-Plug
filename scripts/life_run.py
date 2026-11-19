@@ -173,6 +173,7 @@ K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 #: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
 SCALE_BASE = 0.35  # law=instrument 由 0.7 / 2.0 推得，不是独立测量
 AMP_GATE_REF = 2.0  # law=genome 物种现行的 amp_gate（她的，不是我们的）
+FB_I_CLAMP = 5.0  # law=instrument 积分抗饱和上限（控制实现，不是生物速率）
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 #: **读出的代价**（Landauer 的粗糙对应）：每纪元被读一次，按她的熵计费。
 #: 她本来就每纪元被读一次（我们算可观测量）⇒ 这一项是**常流水**，∝ `log D`。
@@ -466,6 +467,13 @@ def main() -> int:
         default=0.0,
         help="**恒温器**：场增益按「当前发放离 f_target 多远」双向调节，倍数 ∈ [e^-K, e^K]。"
         "0 = 关（默认）。三条要求都在实现里：双向、有界、目标来自 f_target",
+    )
+    ap.add_argument(
+        "--homeostat-integral",
+        type=float,
+        default=0.0,
+        help="**恒温器的积分增益**。比例控制有稳态误差：衰老持续把她往下推，"
+        "P 只能抵消一部分。积分项消掉那一截。0 = 纯比例（默认）",
     )
     ap.add_argument(
         "--gain-form",
@@ -784,6 +792,10 @@ def main() -> int:
     #: **回退单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，记在那里等于没记
     #: （2026-11-18 实测：28 次改写显示 0 次回退，而 `gloc` 明明回落了）。
     revert_log: list = []
+    # **恒温器的积分项**：比例控制有稳态误差——衰老持续把她往下推，
+    # P 只能抵消一部分（实测 K=1 时带内 0.36，加大 K 又过校正）。
+    # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
+    fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -1025,8 +1037,14 @@ def main() -> int:
         #   ③ **目标由 `f_target` 给**，而它此前只出现在成本项里，从没当过控制目标。
         if args.homeostat:
             _err = (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)
-            # 乘法、双向、有界：`exp(±K)` ⇒ 最多 K 倍压缩 / 放大
-            g_field_eff = g_field_eff * math.exp(args.homeostat * math.tanh(_err))
+            # **比例项**：双向、有界（`tanh`），最多 e^{±K} 倍
+            _u = args.homeostat * math.tanh(_err)
+            # **积分项**：消掉恒定的稳态误差（衰老是一个持续的推力）。
+            # 抗饱和：夹在 ±FB_I_CLAMP 内，否则一次大偏差会把积分永久推满。
+            if args.homeostat_integral:
+                fb_integral = max(-FB_I_CLAMP, min(FB_I_CLAMP, fb_integral + _err))
+                _u += args.homeostat_integral * fb_integral
+            g_field_eff = g_field_eff * math.exp(_u)
         # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
         # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
         # **它既不在基因组里、也没有任何个体差异**，与"启动子恒 0.25"是同一个形状。
@@ -1646,6 +1664,7 @@ def main() -> int:
         "metab_income": int(args.metab_income),
         "gain_form": args.gain_form,
         "homeostat": float(args.homeostat),
+        "homeostat_integral": float(args.homeostat_integral),
         "telomerase": int(args.telomerase),
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
