@@ -921,6 +921,50 @@ for _c, _a in CODON_TABLE.items():
         _AA_CODONS.setdefault(_a, []).append(_c)
 
 
+def set_organ(
+    segment: str, idx: int, value: float, rail: str = "ab", seed: int = 0
+) -> tuple[str, dict]:
+    """**定向写入**：把一个器的表达值**设成她算好的值**（不是盲推一格）。
+
+    用户 2026-11-19：「她的基因组不必像我们一样达尔文……这只是我们物种在现实世界的无奈选择。」
+
+    - `value` ∈ [0,1]：器表达值（与 `express()` 同口径）；
+    - `rail`：`"ab"` 两条轨一起写（纯合）、`"a"` / `"b"` 只写一条（杂合）；
+    - 码体长度决定分辨率：`4^L − 1` 档。
+
+    这是**拉马克式**的通道：她可以先用工具（slope / 孪生）算出该写什么，再写进去；
+    后果验证仍然保留——**写进去不等于有效**。
+    """
+    info = split_segment(segment)
+    rail_list = info["rail_a"] if rail == "a" else info["rail_b"] if rail == "b" else None
+    if rail_list is None:
+        for org in (info["rail_a"][idx], info["rail_b"][idx]):
+            pass
+        targets = [info["rail_a"][idx], info["rail_b"][idx]]
+    else:
+        targets = [rail_list[idx]]
+    v = max(0.0, min(1.0, float(value)))
+    for org in targets:
+        # **码体是整串碱基的 base-4 整数**（`param_from_code` 除以 `4^len−1`），
+        # 不是每个密码子一位——2026-11-19 第一次写错，值写不进去（param 仍是 0.25）。
+        # **码体的"值"是氨基酸组成，不是 base-4 整数**：`param_from_code` =
+        # 翻译产物里疏水氨基酸的比例。所以写入 = **找/造一组密码子使比例最接近目标**。
+        # 分辨率 = 1/密码子数（她的器是 8 个密码子 ⇒ **只有 8 档**）。
+        L = len(org["code"]) // CODON
+        if L <= 0:
+            continue
+        k = max(0, min(L, round(v * L)))
+        _g = __import__("random").Random(seed * 7919 + idx + 13)
+        _hyd = [c for c, a in CODON_TABLE.items() if a != "*" and a in "AVLIMFWCY"]
+        _pol = [c for c, a in CODON_TABLE.items() if a != "*" and a not in "AVLIMFWCY"]
+        _cod = [_g.choice(_hyd) for _ in range(k)] + [_g.choice(_pol) for _ in range(L - k)]
+        _g.shuffle(_cod)
+        org["code"] = "".join(_cod)
+        achieved = k / L
+    out = _rebuild(segment, info["rail_a"], info["rail_b"])
+    return out, {"set": True, "organ": idx, "value": v, "achieved": achieved, "rail": rail}
+
+
 def nudge_organ(segment: str, idx: int, up: bool, seed: int = 0) -> tuple[str, bool]:
     """**定向改写一个器**：把它的**表达值**往上/往下推一格。
 
