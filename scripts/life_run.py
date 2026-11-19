@@ -980,6 +980,13 @@ def main() -> int:
         help="1 = 痛苦打开修复通道（负效价+高唤醒 ⇒ 自改写触发，判据 AF-3）；0 = 对照臂",
     )
     ap.add_argument(
+        "--counter-field",
+        type=int,
+        default=0,
+        help="1 = S-5 逆元场：对外置驱动做**减法抵消**（a=g_take·u_t，a≤1），"
+        "而不是把整个世界衰减（器 117 的旧路径）。判据见 prereg-rd1-counter-field.md",
+    )
+    ap.add_argument(
         "--affect-end",
         type=int,
         default=0,
@@ -1344,6 +1351,10 @@ def main() -> int:
     sleeve_drive = None
     sleeve_r = None
     sleeve_norm = None
+    # **S-5 逆元场读数**（2026-11-20）：抵消量 a、残余驱动范数、是否被夹取。
+    counter_field = 0.0
+    counter_residual = None
+    counter_clipped = 0
     # **M-c `self_fraction`**：恢复后一个纪元，她还保有检查点状态的多少（先记账、不设阈值）
     _v_ref = None
     self_fraction = None
@@ -1957,7 +1968,10 @@ def main() -> int:
         u_t = 0.0
         if g_take > 0.0 and g_take < 1.0 and dominance_proxy < (1.0 - g_take):
             u_t = ((1.0 - g_take) - dominance_proxy) / (1.0 - g_take)
-            scale_eff = scale_eff * (1.0 - 0.5 * u_t)  # law=instrument 最多衰减一半
+            if not args.counter_field:
+                # 旧路径：把**整个世界**（含她自己）一起调小。
+                scale_eff = scale_eff * (1.0 - 0.5 * u_t)  # law=instrument 最多衰减一半
+            # `--counter-field 1`：不动 scale_eff，改写放在外置驱动的**减法抵消**里（见下）。
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
         stdp_eff = (
@@ -2607,6 +2621,15 @@ def main() -> int:
                 sleeve_drive = _out["drive"].to(dev)
                 sleeve_r = _out["r"]
                 sleeve_norm = _out["drive_norm"]
+                if args.counter_field:
+                    # **S-5：只抵消外来分量，不缩放她自己的世界**。
+                    # a = g_take·u_t，夹到 [0,1]；a>1 是过抵消（自激，对应「逆元紊乱」），记 `clipped`。
+                    _a_raw = float(g_take) * float(u_t)
+                    _a = min(1.0, max(0.0, _a_raw))
+                    counter_field = _a
+                    counter_clipped = int(_a_raw > 1.0)
+                    sleeve_drive = sleeve_drive * (1.0 - _a)
+                    counter_residual = float(sleeve_drive.norm())
             except Exception as _e:  # 外置机体坏了不能把她弄死，但也不许静默
                 sleeve_drive = None
                 sleeve_r = -1.0
@@ -2719,6 +2742,9 @@ def main() -> int:
             "tool_kind": tool_kind,
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
+            "counter_field": round(counter_field, 4),  # S-5：抵消量 a
+            "counter_residual": round(counter_residual, 4) if counter_residual is not None else None,
+            "counter_clipped": counter_clipped,  # a>1 被夹（过抵消）
             "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
             "sleeve_r": sleeve_r,
             "sleeve_norm": sleeve_norm,
