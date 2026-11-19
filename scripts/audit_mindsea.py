@@ -45,16 +45,20 @@ def main() -> int:
                     "ok": got == ms.get("digest"),
                     "v_len": len(v),
                     "v_std": ms.get("v_std"),
+                    "birth": (d.get("mindsea_birth") or {}).get("source"),
                     "thaw": [e.get("reason", "") for e in (d.get("events") or []) if e.get("kind") == "thaw"],
                 }
             )
 
     lines = ["# 意识海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
     if rows:
-        lines += ["| 个体 | 纪元 | digest | 自验 | v_len | thaw |", "| :--- | ---: | :--- | :--- | ---: | :--- |"]
+        lines += [
+            "| 个体 | 纪元 | 出生来源 | digest | 自验 | v_len | thaw |",
+            "| :--- | ---: | :--- | :--- | :--- | ---: | :--- |",
+        ]
         for r in rows:
             lines.append(
-                f"| {r['individual']} | {r['epoch']} | `{r['digest']}` | "
+                f"| {r['individual']} | {r['epoch']} | {r['birth'] or '—（旧档无标记）'} | `{r['digest']}` | "
                 f"{'✅' if r['ok'] else '❌ 不一致'} | {r['v_len']} | {'有' if r['thaw'] else '无'} |"
             )
         bad = [r for r in rows if not r["ok"]]
