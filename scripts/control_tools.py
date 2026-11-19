@@ -1,0 +1,55 @@
+"""控制工具：**文明里现成的控制器，给她用，不让她自己长**。
+
+用户 2026-11-19：「文明的许多好工具没有给她。」
+
+她的恒温器失败了一整轮（P 有效但压不住），根因是**我们给的控制律太朴素**。
+这里给的是工业界现成的东西：
+
+- `PID`：比例 + 积分 + 微分，**带抗饱和**（积分夹取）；
+- `autotune`：Ziegler–Nichols 开环法——从一次阶跃响应估 `K, L, T` 得到一组参数。
+
+她的基因组决定**用不用、用哪组参数**（SiG4 的 `tool_trust`/`tool_appetite`）。
+"""
+
+from __future__ import annotations
+
+
+class PID:
+    """带抗饱和的 PID。`clamp` 是输出限幅，也是积分夹取的上限。"""
+
+    def __init__(self, kp: float, ki: float, kd: float, clamp: float = 5.0) -> None:
+        self.kp, self.ki, self.kd = float(kp), float(ki), float(kd)
+        self.clamp = float(clamp)
+        self.integ = 0.0
+        self.prev_err: float | None = None
+
+    def step(self, err: float, dt: float = 1.0) -> float:
+        # **抗饱和**：积分先夹，再算输出——否则一次大偏差会把积分永久推满。
+        self.integ = max(-self.clamp, min(self.clamp, self.integ + float(err) * dt))
+        d = 0.0 if self.prev_err is None else (float(err) - self.prev_err) / max(dt, 1e-9)
+        self.prev_err = float(err)
+        out = self.kp * float(err) + self.ki * self.integ + self.kd * d
+        return max(-self.clamp, min(self.clamp, out))
+
+
+def autotune(k: float, l: float, t: float) -> tuple[float, float, float]:
+    """Ziegler–Nichols 开环法：从阶跃响应的增益 `K`、纯滞后 `L`、时间常数 `T` 给 PID 参数。
+
+    这是**文明里的现成公式**，不是我们拍的。过冲偏大是它的已知性格（可再整定）。
+    """
+    if l <= 0 or t <= 0 or k <= 0:
+        return (0.0, 0.0, 0.0)
+    kp = 1.2 * t / (k * l)
+    ti = 2.0 * l
+    td = 0.5 * l
+    return (kp, kp / ti, kp * td)
+
+
+if __name__ == "__main__":
+    # 自检：一阶惯性 + 滞后，PID 把它推到设定点
+    y, target, dt = 0.0, 1.0, 1.0
+    ctrl = PID(*autotune(k=2.0, l=1.0, t=5.0))
+    for _ in range(60):
+        u = ctrl.step(target - y, dt)
+        y += dt * (2.0 * u - y) / 5.0
+    print(f"设定点 {target}，60 步后 y = {y:.3f}，PID 参数 = {autotune(2.0, 1.0, 5.0)}")
