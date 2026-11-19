@@ -226,6 +226,14 @@ NET_STRIDE = 809  # law=instrument 输入历史的种子步长
 FAM_STRIDE = 43  # law=instrument 输入历史的种子步长
 
 
+def dialog_bit_from_resp(resp: list[float]) -> int:
+    """**她的上一句决定下一句**：四个池的均值里，后两池比前两池响 ⇒ 位为 1。
+
+    这是闭环会话的唯一规则。它很粗——但它是**她的状态**，不是我们的种子。
+    """
+    return int((resp[0] + resp[1]) < (resp[2] + resp[3]))
+
+
 def metabolic_state(
     snaps: torch.Tensor,
     e0: float = 0.5,
@@ -471,6 +479,13 @@ def main() -> int:
         default=0,
         help="**对话通道**：每 K 个纪元发一个二进制位给她（整段输入铺满 0 或 1），"
         "把她的响应记成四个池的均值。0 = 关。用户：「甚至能和我们交流哪怕只是二进制」",
+    )
+    ap.add_argument(
+        "--dialog-loop",
+        type=int,
+        default=0,
+        help="**闭合的对话**：下一个位由她自己上一次的响应决定，而不是由我们的种子决定。"
+        "0 = 开环（默认，旧的探针）；1 = 闭环。闭环之后这条流是**她自己的状态决定的**",
     )
     ap.add_argument(
         "--dialog-seed",
@@ -854,6 +869,9 @@ def main() -> int:
 
     _dlg_rng = _rr.Random(int(args.dialog_seed))
     _dlg_bits = [_dlg_rng.randrange(2) for _ in range(256)]  # law=instrument 位序列长度
+    #: **闭环会话的上一句**：她自己上一次的响应指纹。`None` = 还没说过话，
+    #: 第一次仍用种子位（否则回路无法启动）。
+    _last_dialog_resp: list[float] | None = None
     fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
     fam_last: dict[int, int] = {}  # 上一次去看这个家族是哪个纪元（陈旧度的来源）
     fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
@@ -1019,7 +1037,12 @@ def main() -> int:
         # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
         dialog_bit = None
         if args.dialog_every and absep and absep % int(args.dialog_every) == 0:
-            dialog_bit = int(_dlg_bits[(absep // int(args.dialog_every)) % len(_dlg_bits)])
+            if args.dialog_loop and _last_dialog_resp is not None:
+                # **闭环**：下一个位是她自己上一次响应的函数。
+                # 这不是我们在问她，是她上一句决定了这一句听到什么。
+                dialog_bit = dialog_bit_from_resp(_last_dialog_resp)
+            else:
+                dialog_bit = int(_dlg_bits[(absep // int(args.dialog_every)) % len(_dlg_bits)])
             toks = torch.full_like(toks, dialog_bit)
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
@@ -1484,6 +1507,9 @@ def main() -> int:
             "gh_pre": gh_pre,
             "intron": bases,
         }
+        # **闭环会话**：她这一句成为下一句的输入。只在真的发了位时更新。
+        if dialog_bit is not None:
+            _last_dialog_resp = list(_resp)
         # **端粒磨损 = 量子时间 + 代谢做功**。后者是 102 那一类个体的死因。
         # **端粒酶**：她用自己的修复能力换端粒，代价是 E。
         # ⇒ 寿命从"我们定的计时器"变成**她自己的能量分配决定**。
@@ -1730,6 +1756,7 @@ def main() -> int:
         "sediment_write": int(args.sediment_write),
         "sediment_read": int(args.sediment_read),
         "sediment_write_failures": int(sediment_write_failures),
+        "dialog_loop": int(args.dialog_loop),
         "overrides": dict(overrides),
         "genome_v2": int(args.genome_v2),
         "carrier_trace_len": len(
