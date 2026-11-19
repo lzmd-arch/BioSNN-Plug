@@ -980,6 +980,14 @@ def main() -> int:
         help="1 = 痛苦打开修复通道（负效价+高唤醒 ⇒ 自改写触发，判据 AF-3）；0 = 对照臂",
     )
     ap.add_argument(
+        "--llm",
+        type=int,
+        default=0,
+        help="1 = **千问 4B 作她的世界之声**：每 K 纪元按她的状态回一句，映射成 token 进输入",
+    )
+    ap.add_argument("--llm-url", default="http://127.0.0.1:56201", help="本机 llama-server 地址")
+    ap.add_argument("--llm-every", type=int, default=10, help="每 K 纪元向世界之声要一句话")
+    ap.add_argument(
         "--absolute-authority",
         type=int,
         default=0,
@@ -1422,6 +1430,7 @@ def main() -> int:
     valence = 0.0
     arousal = 0.0
     affect_tripped = False
+    _ms_state = None  # 上一纪元的状态机读数（给世界之声的提示词用）
     prev_firing = None
     # **L-12：外置机体的开关归她**（2026-11-20）。`--sleeve` 只是"机构提供"；
     # 接不接由她的访问政策（器 112）判：封闭档 ⇒ 不接外置驱动，事件写 `sleeve_refused`。
@@ -1893,6 +1902,36 @@ def main() -> int:
             # **随机化外部输入**：每一行独立打乱时间顺序 ⇒ 保留边际分布、毁掉时间结构。
             g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
             toks = torch.stack([row[torch.randperm(row.numel(), generator=g_sh)] for row in toks])
+
+        # ---- **千问 4B：世界之声**（2026-11-20）----
+        # 她的状态 → 提示词 → 本机千问 → 一句话 → token → 她的输入。
+        # **她是因，世界是果**：她不直接写世界，她改变自己，世界据此回话。
+        llm_txt = None
+        llm_ok = None
+        if args.llm and absep % max(1, int(args.llm_every)) == 0:
+            try:
+                from scripts.llm_world import speak as _speak
+                from scripts.llm_world import to_ids as _to_ids
+
+                _txt = _speak(
+                    args.llm_url,
+                    {
+                        "epoch": absep,
+                        "D": prev_D,
+                        "firing": prev_firing,
+                        "E": last_e,
+                        "valence": valence,
+                        "arousal": arousal,
+                        "state": _ms_state,
+                    },
+                )
+                _ids = _to_ids(_txt)
+                if _ids:
+                    toks[:, -len(_ids) :] = torch.tensor(_ids, device=toks.device, dtype=toks.dtype)
+                llm_txt, llm_ok = _txt, True
+            except Exception as _e:
+                llm_ok = False
+                print(f"  世界之声失败（{type(_e).__name__}: {_e}），本纪元不发声")
 
         # ---- 供给与衰老（2026-11-17）----
         # 衰老是三样并起来：① 端粒预算 ② 代谢恢复 ③ 组织健康。
@@ -2783,6 +2822,8 @@ def main() -> int:
             "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
+            "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
+            "llm_ok": llm_ok,
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
             "counter_field": round(counter_field, 4),  # S-5：抵消量 a
