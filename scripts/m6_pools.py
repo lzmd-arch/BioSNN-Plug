@@ -27,7 +27,12 @@ from scripts.bio_all import make_task
 from scripts.m7_history import A_HIGH, A_LOW, T_HIST
 
 OUT = _pathlib.Path("sweep_results/m6_pools")
-L, RAD, V, DEG = 32, 8, 64, 8
+import os as _os
+
+#: **格点边长可配置**（`SIG_LATTICE`）。默认 32 ⇒ N=1024，与旧行为逐位相同。
+#: 12 000 神经元的极端测试用 `SIG_LATTICE=110`（110²=12100）。
+L = int(_os.environ.get("SIG_LATTICE", "32"))
+RAD, V, DEG = 8, 64, 8
 N = L * L
 T_SPONT = 256
 T_LATE = 64
@@ -138,6 +143,8 @@ def run_spont(
     stdp_spont: bool = False,
     stdp_trace_tau: float = 0.0,
     stdp_in: float = 0.0,
+    v_init: str = "zeros",
+    v_start: torch.Tensor | None = None,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -173,15 +180,30 @@ def run_spont(
     # **局部场**：`field_radius < L` 时，每个神经元被自己邻域的平均活动压住，
     # 而不是被全网络的标量压住。全局标量只允许一个活动水平 ⇒ 状态必然低维。
     fmat = None
+    near_idx = None
     if field_radius < L:
-        ii = torch.arange(N, device=dev)
-        xi, yi = (ii % L).float(), (ii // L).float()
-        dx = (xi.unsqueeze(1) - xi.unsqueeze(0)).abs()
-        dx = torch.minimum(dx, L - dx)
-        dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
-        dy = torch.minimum(dy, L - dy)
-        near = (torch.sqrt(dx * dx + dy * dy) <= float(field_radius)).float()
-        fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
+        if N > 4096:
+            # **大 N 走索引**：稠密 fmat 是 N×N，12K 神经元要 576 MB、构造临时量翻三倍。
+            # 索引版只存每个神经元的邻居下标（N × 邻域数），数值上是同一个均值。
+            ii = torch.arange(N, device=dev)
+            xi, yi = ii % L, ii // L
+            r = int(field_radius)
+            offs = [
+                (a, b) for a in range(-r, r + 1) for b in range(-r, r + 1) if a * a + b * b <= r * r
+            ]
+            nb = torch.empty((N, len(offs)), dtype=torch.long, device=dev)
+            for k, (a, b) in enumerate(offs):
+                nb[:, k] = ((yi + a) % L) * L + ((xi + b) % L)
+            near_idx = nb
+        else:
+            ii = torch.arange(N, device=dev)
+            xi, yi = (ii % L).float(), (ii // L).float()
+            dx = (xi.unsqueeze(1) - xi.unsqueeze(0)).abs()
+            dx = torch.minimum(dx, L - dx)
+            dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
+            dy = torch.minimum(dy, L - dy)
+            near = (torch.sqrt(dx * dx + dy * dy) <= float(field_radius)).float()
+            fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
 
     # 历史期的增益更新率固定 2.0（= M6/M7 的 `run_seg`），
     # `eta_gain` 只支配**自发期**；-1 = 自发期不施加增益（M6 原样）
@@ -193,7 +215,17 @@ def run_spont(
         t_hist = hist.shape[1]  # **外部历史的长度说了算**
     # **batch 必须跟着历史走** —— 写死 32 时外部给 8 条历史会形状不匹配
     B = hist.shape[0] if hist is not None else B_BATCH
-    v = torch.zeros((B, N), device=dev)
+    if v_start is not None:
+        # **跨纪元延续**（`--carry-state`）：上一纪元的末态就是这一纪元的初值。
+        # ⇒ 她的一生从"一串独立模拟"变成**一条轨迹**。形状必须对齐 (B, N)。
+        v = v_start.to(dev).clone()
+        if v.shape != (B, N):
+            v = torch.zeros((B, N), device=dev)
+    elif v_init == "randn":
+        _gv = torch.Generator().manual_seed(seed + 7717)
+        v = (torch.randn((B, N), generator=_gv) * 0.25).to(dev)
+    else:
+        v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
     gain = torch.ones(N, device=dev)
@@ -212,7 +244,11 @@ def run_spont(
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
-        loc = phi_g if fmat is None else (z @ fmat)
+        loc = (
+            phi_g
+            if fmat is None
+            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+        )
         # **状态门控**（用户 2026-11-17）：两种场按当前活动交替，不静态混合。
         # 高活动 ⇒ λ→1 ⇒ 走局部；低活动 ⇒ λ→0 ⇒ 走全局。
         # **激素：自己的释放/清除动力学**（不是固定乘性系数）
@@ -306,7 +342,11 @@ def run_spont(
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
         phk = z @ onehot
         phi_g = phk.mean()
-        loc = phi_g if fmat is None else (z @ fmat)
+        loc = (
+            phi_g
+            if fmat is None
+            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+        )
         if hormone_sweep > 0.0:
             # **自主节律**：锯齿波扫过两个 regime。
             # 用 φ 做门控必然锁死（两个 regime 的发放范围不相交），

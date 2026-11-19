@@ -494,6 +494,7 @@ def rank_coherence(z: torch.Tensor) -> dict[str, float]:
 
 
 def main() -> int:
+    global SAMPLE_CAP
     ap = argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=40)  # law=instrument CLI
     ap.add_argument(
@@ -593,6 +594,25 @@ def main() -> int:
         default=-1,
         help="**继承时的突变数**。默认 -1 = 用 `N_MUT`；0 = 原样继承"
         "（对照实验用：只改一处参数、其余逐位相同）",
+    )
+    ap.add_argument(
+        "--dim-samples",
+        type=int,
+        default=1024,
+        help="**维数估计的抽样上限**。默认 1024；上千维的极端测试要抬到 ≥4000",
+    )
+    ap.add_argument(
+        "--carry-state",
+        type=int,
+        default=0,
+        help="**状态跨纪元延续**：上一纪元的末态膜电位就是下一纪元的初值。"
+        "0 = 关（旧行为：每纪元从零起跳）",
+    )
+    ap.add_argument(
+        "--v-init",
+        choices=("zeros", "randn"),
+        default="zeros",
+        help="**她的初值**：zeros（旧行为）或 randn（**起点就是高维的**）",
     )
     ap.add_argument(
         "--t-spont",
@@ -791,6 +811,7 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    SAMPLE_CAP = int(args.dim_samples)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -1013,6 +1034,7 @@ def main() -> int:
     # P 只能抵消一部分（实测 K=1 时带内 0.36，加大 K 又过校正）。
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
+    carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
     # **语言器**：器 24 起。没有它的个体 **生来是哑的**（`None`），与我们无关。
     dlg_lang = None
     if sig_segment:
@@ -1338,7 +1360,7 @@ def main() -> int:
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
         try:
-            rates, snaps, _e = run_spont(
+            _out = run_spont(
                 net_seed,
                 0.5,
                 0,
@@ -1351,6 +1373,9 @@ def main() -> int:
                 -1.0,
                 hist_in=toks,
                 t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
+                v_init=args.v_init,
+                v_start=carry_v,
+                return_state=bool(args.carry_state),
                 net=net,
                 record_len=REC,
                 field_radius=radius_eff,
@@ -1364,6 +1389,10 @@ def main() -> int:
                 # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                 # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
             )
+            if args.carry_state:
+                rates, snaps, _e, carry_v = _out
+            else:
+                rates, snaps, _e = _out
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
             print(f"  纪元 {absep}：动力学失败（{exc}），沿用上一纪元的窗口")
             if prev_rates is None:
