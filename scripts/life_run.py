@@ -1896,7 +1896,9 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
-        if term_org is not None:
+        # **终止器只在发育完成后生效**（2026-11-20 修）：G1 在纪元 1 被自己的终止器结束——
+        # 门槛 0.15 撞上启动瞬态（首纪元发放 ~0.26）。发育期不是她的稳态。
+        if term_org is not None and len(cal) >= cal_epochs:
             term_win.append(last_firing)
             if len(term_win) > persist_k:
                 term_win.pop(0)
@@ -2638,7 +2640,8 @@ def main() -> int:
         if term_org is not None and term_tripped:
             h.telomere.decide_to_end(True)
             ended_why = (
-                f"**她自己的终止器**：发放 {last_firing:.3f} ≥ 她的门槛 "
+                f"**她自己的终止器**：窗口均值 "
+                f"{(sum(term_win) / max(len(term_win), 1)):.3f} ≥ 她的门槛 "
                 f"{float(term_org['seizure_threshold']):.2f} 已 {over_term_streak} 纪元"
             )
             h.mark_event("collapse", reason=ended_why)
