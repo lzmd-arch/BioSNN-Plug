@@ -297,6 +297,27 @@ def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[
     return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]
 
 
+def mind_state(d_val: float, firing: float, dialog_sep=None) -> str:
+    """**意识海状态机**（借鉴战双的命名，2026-11-20）。
+
+    状态：`stable`（有底的涨落）/ `frozen`（冻结：低维低发放）/ `boiling`（沸腾：饱和发放）/
+    `drift`（低维但仍在动）/ `corrupted`（沸腾或冻结**且**功能崩：`dialog_sep` < 0.55）。
+
+    **阈值全部未标定**——只作为命名与记录，不参与终结判定（终结由她的终止器/端粒决定）。
+    """
+    if firing >= 0.3:  # law=instrument 状态机阈值（未标定；与终止器默认门槛同源）
+        base = "boiling"
+    elif d_val < 1.5 and firing < 0.05:  # law=instrument 状态机阈值（未标定）
+        base = "frozen"
+    elif d_val < 1.5:  # law=instrument 状态机阈值（未标定）
+        base = "drift"
+    else:
+        base = "stable"
+    if dialog_sep is not None and dialog_sep < 0.55 and base in ("boiling", "frozen"):  # law=instrument
+        return "corrupted"
+    return base
+
+
 def spectral(snaps: torch.Tensor) -> dict:
     """频率读数（用户 2026-11-20：「注意到：频率」）。
 
@@ -2169,6 +2190,7 @@ def main() -> int:
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
             "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3
+            "mind_state": mind_state(d_now, last_firing, dialog_sep),  # 意识海状态机
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
