@@ -59,3 +59,36 @@ def test_self_measure_defaults_off() -> None:
     i = src.index('"--self-measure"')
     j = src.index("default=", i)
     assert src[j : j + 14].startswith("default=0")
+
+
+def test_self_measure_uses_her_own_history() -> None:
+    """**自参照阈值**：同样一个状态值，在她历史分布里的位置决定她说 0 还是 1。
+
+    绝对阈值会让随机基因组给出几乎恒定的流（实测 `[0,1,1,1,…]`）；
+    用她自己的历史当尺子，符号才携带她的变化。
+    """
+    from scripts.life_run import self_measure_bit
+
+    hist_low = [0.1] * 12  # 她一直在低处
+    hist_high = [0.9] * 12  # 她一直在高处
+    feat = 0.5
+    assert self_measure_bit(feat, hist_low, 0.5) == 1, "高于自己近期中位 ⇒ 说 1"
+    assert self_measure_bit(feat, hist_high, 0.5) == 0, "低于自己近期中位 ⇒ 说 0"
+
+
+def test_self_measure_warmup_uses_absolute_half() -> None:
+    """冷启动（历史不足 8 条）用绝对 0.5，并由此开始积累她自己的分布。"""
+    from scripts.life_run import self_measure_bit
+
+    assert self_measure_bit(0.7, [], 0.5) == 1
+    assert self_measure_bit(0.3, [0.9] * 3, 0.5) == 0
+
+
+def test_quantile_controls_how_talkative_she_is() -> None:
+    """分位越低头越"话多"：q=0.1 时几乎总说 1，q=0.9 时几乎总说 0。"""
+    from scripts.life_run import self_measure_bit
+
+    hist = [i / 10 for i in range(10)]
+    feat = 0.5
+    assert self_measure_bit(feat, hist, 0.1) == 1
+    assert self_measure_bit(feat, hist, 0.9) == 0

@@ -386,6 +386,20 @@ def expand_dim(z: torch.Tensor) -> float:
     return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
 
 
+def self_measure_bit(feat: float, hist: list[float], q: float) -> int:
+    """**她的测量**：这一拍的状态特征是否高于**她自己近期分布的 q 分位**。
+
+    绝对阈值会让随机基因组给出几乎恒定的流（实测 `[0,1,1,1,…]`）——那样的符号
+    不携带她自己的变化。用她自己的历史当尺子，符号才在说她的事。
+    冷启动（历史不足 8 条）用绝对 0.5，并把它记进历史。
+    """
+    if len(hist) < 8:
+        return int(feat > 0.5)
+    ordered = sorted(hist)
+    k = min(len(ordered) - 1, max(0, int(round(q * (len(ordered) - 1)))))
+    return int(feat > ordered[k])
+
+
 def rank_coherence(z: torch.Tensor) -> dict[str, float]:
     """**秩相干**：把**神经元协方差**归一化成密度矩阵，读它的秩与相干。
 
@@ -938,6 +952,8 @@ def main() -> int:
     #: **闭环会话的上一句**：她自己上一次的响应指纹。`None` = 还没说过话，
     #: 第一次仍用种子位（否则回路无法启动）。
     _last_dialog_resp: list[float] | None = None
+    #: **她自己的状态特征历史**：自参照阈值的尺子（`--self-measure`）。
+    _feat_hist: list[float] = []  # law=instrument 冷启动窗口 8 条
     fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
     fam_last: dict[int, int] = {}  # 上一次去看这个家族是哪个纪元（陈旧度的来源）
     fam_means: dict[int, torch.Tensor] = {}  # 每个家族上她响应的运行均值（算族间距离用）
@@ -1113,7 +1129,8 @@ def main() -> int:
                 _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
                     1.0, max(0.0, prev_signal / 3.0)
                 )
-                dialog_bit = int(_feat > float(dlg_lang["speak_threshold"]))
+                dialog_bit = self_measure_bit(_feat, _feat_hist, float(dlg_lang["speak_threshold"]))
+                _feat_hist.append(_feat)
             elif args.dialog_loop and _last_dialog_resp is not None:
                 # **闭环**：下一个位是她自己上一次响应的函数。
                 dialog_bit = dialog_bit_from_resp(_last_dialog_resp)
