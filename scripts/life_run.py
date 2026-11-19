@@ -1258,9 +1258,11 @@ def main() -> int:
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
         # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
         _thaw_why = (
-            f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回"
+            f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
+            "**机体从基因组重建（无机体存档，不是原来那具机体）**"
             if _ms.get("v")
-            else "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹"
+            else "从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；"
+            "机体从基因组重建"
         )
         h.mark_event("thaw", reason=_thaw_why)
         lesions = float(st.get("lesions", 0.0))
@@ -1319,6 +1321,24 @@ def main() -> int:
     else:
         arc_path = ARCHIVE_DIR / arch_gen / "arc" / f"{_short}-{_life}.json"
 
+    def _body_digest(net_tuple) -> dict | None:
+        """表达体摘要（B-1）：接线 `pre` 与权重 `wrec` 的哈希 + 形状。
+
+        **机体目前不存档**——`--restore` 会从基因组重建一具新机体。
+        先记摘要，是为了让"重建"这件事**可被看见**（B-2：不许静默替换）。
+        """
+        try:
+            _w = net_tuple[2].detach().to("cpu").float().numpy().tobytes()
+            _p = net_tuple[1].detach().to("cpu").numpy().tobytes()
+            return {
+                "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],
+                "pre_digest": hashlib.sha256(_p).hexdigest()[:16],
+                "shape": list(net_tuple[2].shape),
+                "archived": False,
+            }
+        except Exception:
+            return None
+
     def _checkpoint_arc(epochs_now: int) -> None:
         """**够重启就写**。没有末态统计——那些只有活完才有。
 
@@ -1349,6 +1369,7 @@ def main() -> int:
             "epochs_lived": int(epochs_now),
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
             "mindsea_birth": mindsea_birth,
+            "body": _body_digest(net),
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
         arc_path.write_text(
@@ -2503,6 +2524,7 @@ def main() -> int:
             "epochs_lived": lived,
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
+            "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "viable_at_end": viable,
             "life_state": res["life_state"],
             "ended_by_her": ended_by_her,
