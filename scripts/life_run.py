@@ -349,11 +349,16 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     written = []
     short = rec["individual"][:16]  # law=instrument 切片
+    # **出生档案的文件名必须带上出生承诺**：`individual` 只由旧双螺旋决定，不含 SiG 段。
+    comm = str(rec.get("birth_commitment") or "")[:8]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
     # 一格之内再按**文件种类**分：`birth/` 出生档案、`contribution/` 贡献记录、`arc/` 可重启档案。
     # 三类文件曾经平铺在一起，两套命名（individual 与链头）对不上号，肉眼分不清谁是谁。
-    for t in (work_dir / "BIRTH-RECORD.json", ARCHIVE_DIR / gen / "birth" / f"{short}.json"):
+    for t in (
+        work_dir / "BIRTH-RECORD.json",
+        ARCHIVE_DIR / gen / "birth" / f"{short}-{comm}.json",
+    ):
         try:
             t.parent.mkdir(parents=True, exist_ok=True)
             t.write_text(text, encoding="utf-8", newline="\n")
@@ -404,12 +409,19 @@ def spin_glass_overlap(
     a = snaps[:, :, :h].mean(dim=(0, 2)).float()
     b = snaps[:, :, h:].mean(dim=(0, 2)).float()
     q = float(torch.dot(a, b) / (a.norm() * b.norm()).clamp(min=1e-24))  # law=instrument 数值守卫
-    r = rates.float()
+
+    # **真实调用里 `rates` 是 (B, N)**（单元测试里是 (N,)）：统一按列平均压成 1-D。
+    # 2026-11-19 第一次跑真实探针就崩在这里——守卫用的是合成一维输入，没盖住真实形状。
+    def _flat(x: torch.Tensor) -> torch.Tensor:
+        x = x.float()
+        return x.mean(dim=0) if x.dim() > 1 else x
+
+    r = _flat(rates)
     m = 0.0
     for k, v in fam_buf.items():
         if k == fam:
             continue
-        vv = v.float().squeeze()
+        vv = _flat(v)
         if vv.shape != r.shape:
             continue
         c = float(
@@ -1005,6 +1017,9 @@ def main() -> int:
     select_pending: dict | None = None
     _good_hist: list[float] = []
     SS_FIRST, SS_EVERY, SS_VERIFY = 64, 32, 16  # law=instrument 她自己选的节奏
+    #: **归她管的增益**（`--self-select 2` 时她会改它们）。初值来自命令行。
+    homeostat_k = float(args.homeostat)
+    verify_k = int(args.edit_verify_epochs)
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -1270,10 +1285,10 @@ def main() -> int:
         # 三条硬要求（每条都是今天踩过的坑）：
         #   ① **双向**——只增不减的通道把她掐死过；② **有界**——增益跑到过 10.6；
         #   ③ **目标由 `f_target` 给**，而它此前只出现在成本项里，从没当过控制目标。
-        if args.homeostat:
+        if homeostat_k:
             _err = (last_firing - f_tgt) / max(f_tgt, EPS_TARGET)
             # **比例项**：双向、有界（`tanh`），最多 e^{±K} 倍
-            _u = args.homeostat * math.tanh(_err)
+            _u = homeostat_k * math.tanh(_err)
             # **积分项**：消掉恒定的稳态误差（衰老是一个持续的推力）。
             # 抗饱和：夹在 ±FB_I_CLAMP 内，否则一次大偏差会把积分永久推满。
             if switches["homeostat_i"]:
@@ -1398,8 +1413,9 @@ def main() -> int:
         prev_signal = reading.signal
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
         # ---- **开不开交给她**（`--self-select`）----
-        # 她翻一个开关 → 等 `SS_VERIFY` 个纪元 → 用**她自己的维持指标**判 → 不好就翻回去。
-        # 判据是她的界（`drift`，界心由她自己校准）与可维持的发放，**不是我们的 G 量**。
+        # 她翻一个开关 / 改一个器 / 换一个增益 → 等 `SS_VERIFY` 个纪元 →
+        # 用**她自己的维持指标**判 → 不好就翻回去。
+        # `1` = 面板开关；`2` = **全能**：连她的身体（器 0–3）与控制增益也归她。
         if args.self_select:
             _good = -float(reading.drift) - (
                 0.0 if 0.01 <= last_firing <= 0.20 else 0.5  # law=instrument 可维持范围
@@ -1411,10 +1427,29 @@ def main() -> int:
                     after = sum(tail) / max(1, len(tail))
                     keep = after > float(select_pending["before"])
                     if not keep:
-                        switches[str(select_pending["name"])] = select_pending["old"]
+                        _kind = select_pending["kind"]
+                        if _kind == "switch":
+                            switches[str(select_pending["name"])] = select_pending["old"]
+                        elif _kind == "organ" and sig_segment:
+                            _s2, _ok2 = _nudge(
+                                sig_segment,
+                                int(select_pending["name"]),
+                                not bool(select_pending["up"]),
+                                seed=absep,
+                            )
+                            if _ok2:
+                                sig_segment = _s2
+                                sig_p = _sig_params(sig_segment)
+                                _rp = _rate_params(sig_segment)
+                        elif _kind == "gain":
+                            if select_pending["name"] == "homeostat_k":
+                                homeostat_k = float(select_pending["old"])
+                            else:
+                                verify_k = int(select_pending["old"])
                     select_log.append(
                         {
                             "epoch": absep,
+                            "kind": select_pending["kind"],
                             "name": select_pending["name"],
                             "old": select_pending["old"],
                             "new": select_pending["new"],
@@ -1425,25 +1460,73 @@ def main() -> int:
                     )
                     select_pending = None
             elif absep >= SS_FIRST and absep % SS_EVERY == 0:
-                cands = ["dialog_loop", "homeostat_i"]
-                if dlg_lang is not None:
-                    cands.append("self_measure")
                 hh = hashlib.sha256((h.head + f"|{absep}|select").encode()).digest()
-                name = cands[hh[0] % len(cands)]
-                old = switches[name]
-                if name == "homeostat_i":
-                    new = 0.05 if float(old) == 0.0 else 0.0
-                else:
-                    new = 0 if old else 1
-                switches[name] = new
+                acts: list[tuple[str, object]] = [
+                    ("switch", "dialog_loop"),
+                    ("switch", "homeostat_i"),
+                ]
+                if dlg_lang is not None:
+                    acts.append(("switch", "self_measure"))
+                if args.self_select >= 2:
+                    acts += [
+                        ("organ", 0),
+                        ("organ", 1),
+                        ("organ", 2),
+                        ("organ", 3),
+                        ("gain", "homeostat_k"),
+                        ("gain", "verify_k"),
+                    ]
+                kind, name = acts[hh[1] % len(acts)]
                 base = _good_hist[-SS_VERIFY:]
-                select_pending = {
-                    "name": name,
-                    "old": old,
-                    "new": new,
-                    "epoch": absep,
-                    "before": sum(base) / max(1, len(base)),
-                }
+                before = sum(base) / max(1, len(base))
+                if kind == "switch":
+                    old = switches[str(name)]
+                    if name == "homeostat_i":
+                        new_v = 0.05 if float(old) == 0.0 else 0.0
+                    else:
+                        new_v = 0 if old else 1
+                    switches[str(name)] = new_v
+                    select_pending = {
+                        "kind": "switch",
+                        "name": name,
+                        "old": old,
+                        "new": new_v,
+                        "epoch": absep,
+                        "before": before,
+                    }
+                elif kind == "organ" and sig_segment:
+                    up = bool(hh[2] & 1)
+                    _s2, _ok2 = _nudge(sig_segment, int(name), up, seed=absep)
+                    if _ok2:
+                        sig_segment = _s2
+                        sig_p = _sig_params(sig_segment)
+                        _rp = _rate_params(sig_segment)
+                        select_pending = {
+                            "kind": "organ",
+                            "name": int(name),
+                            "up": up,
+                            "old": "nudge",
+                            "new": "nudge",
+                            "epoch": absep,
+                            "before": before,
+                        }
+                elif kind == "gain":
+                    if name == "homeostat_k":
+                        old = homeostat_k
+                        new_v = {0.0: 0.5, 0.5: 1.0, 1.0: 2.0, 2.0: 0.0}.get(float(old), 1.0)
+                        homeostat_k = float(new_v)
+                    else:
+                        old = verify_k
+                        new_v = {4: 8, 8: 16, 16: 4}.get(int(old), 8)
+                        verify_k = int(new_v)
+                    select_pending = {
+                        "kind": "gain",
+                        "name": name,
+                        "old": old,
+                        "new": new_v,
+                        "epoch": absep,
+                        "before": before,
+                    }
 
         # ---- **她自己改写自己的基因组**（用户 2026-11-18）----
         # 1 = 用**测出来的**解剖表，朝她**自己的界**的方向改；2 = 随机改（对照）。
@@ -1535,7 +1618,7 @@ def main() -> int:
                     "up": bool(up),
                     "d_before": float(d_now),
                     "want": need,
-                    "k": max(1, int(args.edit_verify_epochs)),
+                    "k": max(1, int(verify_k)),
                     "d_samples": [],
                 }
             edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}

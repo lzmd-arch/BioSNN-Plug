@@ -92,3 +92,17 @@ def test_self_select_defaults_off() -> None:
     i = src.index('"--self-select"')
     j = src.index("default=", i)
     assert src[j : j + 14].startswith("default=0")
+
+
+def test_it_handles_the_real_2d_shapes() -> None:
+    """**守卫必须盖住真实形状**：`rates` 是 (B, N)，`fam_buf` 的值也是 (B, N)。
+
+    2026-11-19 第一次跑真实探针就崩在这里——单元测试用的是合成一维输入。
+    """
+    g = torch.Generator().manual_seed(1)
+    snaps = torch.randn(1, 8, 6, generator=g)  # (B=1, N=8, T=6)
+    rates = torch.randn(4, 8, generator=g)  # (B=4, N=8)
+    fam_buf = {1: torch.randn(4, 8, generator=g)}
+    r = spin_glass_overlap(snaps, rates, fam_buf, fam=0)
+    assert -1.0 - 1e-6 <= r["q_sg"] <= 1.0 + 1e-6
+    assert -1.0 - 1e-6 <= r["m_sg"] <= 1.0 + 1e-6
