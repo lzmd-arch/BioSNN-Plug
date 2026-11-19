@@ -95,3 +95,55 @@
 | 「救她出低维要靠世界变宽 + 输入尺度」 | **不完整**：**连续振幅门控**（G-1）已经在 M6 配置里把 PR 做到 29 且其余四条同时成立。她身上塌（G-4）是接线/配置，不是机制不成立。 |
 | 「`g_field` 钝、`g_local` 锐」 | 这正是**秩-相干桥的经典侧**（G-7）：秩 1 的全局场换来整合但压死维数；高秩的局部场换来分化。**连续门控是两者之间的内部点。** |
 | 闭环产出 93 个不同 token = 丰富 | **必须先过 G-6 的检验**（熵匹配 shuffle、LZ、自相关、压缩）。熵大 ≠ 丰富；m6ay 已经在这里栽过一次。 |
+
+---
+
+## I 关键补录（2026-11-19 深夜，来自静默审计）
+
+### I-1 **概率云的精确判据早就有**：`sweep_results/probability_cloud`
+
+工作点 `fr=12, g_local=2.0`，64 个状态样本：
+
+- **有效维数 D = 18.51**；
+- 前 8 个主方向的**双峰系数 BC = [0.239, 0.218, 0.203, 0.187, 0.196, 0.278, 0.175, 0.167]**；
+- 按 `BC > 0.555` 判多峰位形 = **[1×8]**；**容量乘积 = 1**。
+
+> **判：全部单峰 ⇒ 每维一个值，容量 = 1；她是一个高维的点，不是云。**
+
+⇒ **"概率云" = D 高 ∧ 每维多峰（BC>0.555）。只有 D 高不算云。** 今天 0.5B 身体上的 D=35 也**还没有做过这个检验**。
+
+### I-2 **信息在路径里**：`sweep_results/no_collapse`
+
+40 个不同输入 × 512 步：终态 D **1.84**，**轨迹 D 3.00（1.63×）**。
+⇒ **按轨迹读就有字母表**，不必要求多个盆地。
+
+### I-3 `tell_her` / `symbol_consequence` / `swap_mouth`
+
+- `tell_her`：用语言告诉她字母含义（608 bit 等长说明 vs 600 bit 基因组）——已有实验；
+- `symbol_consequence`：符号 × 后果（2.0/0.5）的对照表——已有实验；
+- `swap_mouth`：**未判读、已归档、不许引用**（README 自带横幅）。
+
+### I-4 未归并清单（**显式列出，不许静默**）
+
+以下 76 个产物台账尚未归并。**规则：下一次会话必须逐个归并或显式归档，不许再沉底。**
+
+- 千岁/SiG 线（优先归并）：`gene_search` `genome_through_her` `geom_fix` `geom_hyperbolic`
+  `global_field` `identity` `integration` `le4_optimal_dim` `lifespan_from_genome`
+  `m11_integration` `m12_selfmodel` `m3_entropy_cost` `m4_plasticity` `m5_record_restore`
+  `m5_regeneration` `m5b_lesion_target` `manifold_big` `memory_depth` `memory_health`
+  `metabolic_core` `night-2026-11-16` `night_2026-11-17` `no_collapse` `phase4_energy`
+  `phase4_scale` `probability_cloud` `probe_ab` `probe_curve_effect` `quantum_collapse`
+  `quantum_phase` `random_collapse` `spatial_dim` `swap_mouth` `symbol_consequence`
+  `synthetic_channel` `tell_her` `termination_head_v1` `turnover` `prereg_gaps`
+  `r1_spike_decoding`
+- 旧线（Semprea/世界模型/发布）：`hallucination` `kb_sources` `knowledge_retention`
+  `model_pick` `liquid_lif` `readout_cl` `second_backbone` `sensor_task` `spiking_512_tilif`
+  `t3` `v2_s0` `persona_train` `predictive_eprop` `predictive_eprop_curriculum`
+  `world_model_*`（14 个）
+- 审计文档：`AMEND-lifespan-censoring` `audit-autonomy-repair-selfmodel` `audit-whose-parameter`
+  ——**这三份是生命的审计，必须归并**。
+
+### I-5 机械化
+
+`scripts/audit_conclusions.py`：622 个结论产物，按行/按前缀归类；
+**引用 179 / 归档 367 / 未归并 76**。未归并数为 0 才算"没有静默"。
