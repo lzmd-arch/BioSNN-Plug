@@ -887,9 +887,22 @@ def main() -> int:
     sig_segment = ""
     inherit_info: dict = {}
     if args.sig:
+        from scripts.silicon_genome import SIG5_ORGANS as _SIG5
         from scripts.silicon_genome import SIG_SPEC
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
+
+        def _params_of(seg: str) -> dict[str, float]:
+            """**调控层进生命环**（宪章 §2.4）：SiG5（器 53 + 53 个调控器）用调控后的参数。
+
+            没有调控层的基因组（SiG3/SiG4）退回主器——**层不存在就不假装它在**。
+            """
+            from scripts.silicon_genome import engine_params_regulated as _reg
+            from scripts.silicon_genome import express as _ex
+
+            if len(_ex(seg)) >= 106:  # law=instrument 层边界：53 主器 + 53 调控器
+                return _reg(seg)
+            return _sig_params(seg)
 
         if args.inherit is not None:
             # **后代从亲代来**：拿亲代的段，改几个碱基。不是重新抽。
@@ -907,7 +920,9 @@ def main() -> int:
                 n_organs=args.organs,  # law=instrument 基因组构造参数
                 telomere_repeats=60,  # law=rate
             )  # law=instrument 基因组构造参数
-        vals.update(_sig_params(sig_segment))
+        vals.update(_params_of(sig_segment))
+        if args.organs >= _SIG5:
+            print(f"  SiG5：{args.organs} 器，调控层按 53 主器 × 增益生效")
     # **命令行覆盖必须在 SiG 之后**：否则 `--sig 1`（默认）会把它们覆盖回去，
     # 旋钮看着在、实际是死的（2026-11-18 实测：`--t0 30/60/90` 三档逐位相同）。
     if args.field_radius >= 0:
@@ -1007,7 +1022,7 @@ def main() -> int:
         from scripts.silicon_genome import basis_of as _basis
         from scripts.silicon_genome import bound_of as _bound
 
-        sig_p = _sig_params(sig_segment)
+        sig_p = _params_of(sig_segment)
         # **速率器**：她活多久由她的基因组说（器 10 起）。老个体没有这些器 ⇒ 用回退值。
         from scripts.silicon_genome import rate_params as _rate_params
 
@@ -1104,6 +1119,19 @@ def main() -> int:
     if term_org is not None:
         anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束
         anat_dir[34] = 1.0
+    # **§2.1 解剖表是她的**（SiG4 器 42–49）：层存在就用 `anat_X_up − anat_X_dn`
+    # 覆盖我们那张全局表；层不存在（SiG3）就仍用 `ANATOMY_D`——并如实记来源。
+    anat_source = "ours"
+    if sig_segment:
+        from scripts.silicon_genome import anatomy_of as _anat_of
+
+        _ana = _anat_of(sig_segment)
+        if _ana is not None:
+            for _o in EDITABLE:
+                _d = float(_ana[f"anat_{_o}_up"]) - float(_ana[f"anat_{_o}_dn"])
+                if abs(_d) > 1e-9:  # law=instrument 数值守卫
+                    anat_dir[_o] = _d
+            anat_source = "hers"
     # **语言器**：器 24 起。没有它的个体 **生来是哑的**（`None`），与我们无关。
     dlg_lang = None
     if sig_segment:
@@ -1124,6 +1152,8 @@ def main() -> int:
     SS_FIRST, SS_EVERY, SS_VERIFY = 64, 32, 16  # law=instrument 她自己选的节奏
     #: **归她管的增益**（`--self-select 2` 时她会改它们）。初值来自命令行。
     homeostat_k = float(args.homeostat)
+    # **§2.2**：进入循环后按她的 `D_center` 重标；循环前的回退值 = 我们的常数。
+    k_dim_eff = K_DIM
     verify_k = int(args.edit_verify_epochs)
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
@@ -1577,7 +1607,7 @@ def main() -> int:
                             )
                             if _ok2:
                                 sig_segment = _s2
-                                sig_p = _sig_params(sig_segment)
+                                sig_p = _params_of(sig_segment)
                                 _rp = _rate_params(sig_segment)
                         elif _kind == "gain":
                             if select_pending["name"] == "homeostat_k":
@@ -1637,7 +1667,7 @@ def main() -> int:
                     _s2, _ok2 = _nudge(sig_segment, int(name), up, seed=absep)
                     if _ok2:
                         sig_segment = _s2
-                        sig_p = _sig_params(sig_segment)
+                        sig_p = _params_of(sig_segment)
                         _rp = _rate_params(sig_segment)
                         select_pending = {
                             "kind": "organ",
@@ -1673,9 +1703,13 @@ def main() -> int:
         # **触发条件用 `signal`，不用 `drift`**：实测 `drift` 每纪元都是 0
         # （`界` 是装饰，见 N-6），而 `signal` 是活的（到 3.0）。
         # 她改写自己的理由不是"我出界了"，是**"我不理解我自己"**。
-        # **她的改写目标是自己的自由能最优点 `D* = T/K_DIM`**，不是我们的界心。
+        # **§2.2：K_DIM 按身体重标**——`k_dim_eff = T / D_center` ⇒ `D* = D_center`。
+        # 这一步把"她的最优点"从我们的常数换成她发育出来的界心（欠账 A5）。
+        _dc = float(sm.bound.get("D_center") or 0.0)
+        k_dim_eff = temp_t / _dc if _dc > 0.5 else K_DIM
+        # **她的改写目标是自己的自由能最优点 `D* = T/k_dim_eff`**，不是我们的界心。
         # 这一条把"学习"从"我们给的 loss"换成"她自己的热力学"。
-        d_star = temp_t / max(K_DIM, EPS_TARGET)
+        d_star = temp_t / max(k_dim_eff, EPS_TARGET)
         # ---- 先验证上一次改写：D 有没有朝想要的方向走？----
         #
         # **验证窗口是一个可配的量，不是一个"合理"的常数。**
@@ -1697,7 +1731,7 @@ def main() -> int:
                     _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
                     if _okb:
                         sig_segment = _back
-                        sig_p = _sig_params(sig_segment)
+                        sig_p = _params_of(sig_segment)
                         _rp = _rate_params(sig_segment)
                     edit_blacklist.add((_o, _up))
                     # **沉淀·写**：她这一生撞过的墙写进基因组，随孩子走。
@@ -1707,7 +1741,7 @@ def main() -> int:
                             from scripts.silicon_genome import append_blacklist as _write_bl
 
                             sig_segment = _write_bl(sig_segment, _o, _up)
-                            sig_p = _sig_params(sig_segment)
+                            sig_p = _params_of(sig_segment)
                         except Exception:
                             sediment_write_failures += 1
                     # **回退要单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，
@@ -1747,7 +1781,7 @@ def main() -> int:
             new_seg, ok_edit = _nudge(sig_segment, organ, up, seed=absep)
             if ok_edit:
                 sig_segment = new_seg
-                sig_p = _sig_params(sig_segment)
+                sig_p = _params_of(sig_segment)
                 _rp = _rate_params(sig_segment)
                 # 下一次纪元起**连续 k 个纪元**来验证：D 的均值有没有朝 `need` 的方向动。
                 # `k` 不是"合理常数"，是**她等得起多久**——见 `--edit-verify-epochs` 的说明。
@@ -1818,26 +1852,28 @@ def main() -> int:
         # 原来三笔只在 `--metab-v2` 下收，而所有长跑只开 `--metab-income`
         # ⇒ **只收成、不支出**：1400 个纪元的档案里 `E` 恒为 1.0、`ec_*` 全为 0。
         h_now = math.log(max(d_now, 1.0))
-        h_star = math.log(max(temp_t / max(K_DIM, EPS_TARGET), 1.0))
+        h_star = math.log(max(temp_t / max(k_dim_eff, EPS_TARGET), 1.0))
         # **自由能**：`F = K_DIM·D − T·ln D`。她自己的量，`T` 来自基因组。
         # 最优 `D* = T/K_DIM` ⇒ **她的"词表容量"有一个自由能上的最优**。
-        free_energy = K_DIM * d_now - temp_t * h_now
+        free_energy = k_dim_eff * d_now - temp_t * h_now
         if args.metab_v2 or args.metab_income:
             read_cost = K_READ * h_now
             collapse_cost = K_COLLAPSE_EQ * max(0.0, h_star - h_now)
             # **端粒维持**：预算越长，每纪元维持越贵。
             telo_cost = K_TELO * (h.telomere.t0 / T0_REF)
-            last_e = max(
-                0.0,
-                last_e
-                - K_DIM * d_now
-                - K_JUMP * abs(d_now - (prev_D if prev_D is not None else d_now))
-                - read_cost
-                - collapse_cost
-                - telo_cost,
+            # **支出与收成必须先合计、后夹取**（2026-11-19 冒烟抓到的第二个账务 bug）：
+            # 原来先在 `last_e` 上扣到 0、再加收成 ⇒ `min(1.0, …)` 把"这一纪元欠的债"
+            # 抹掉了；收成 ≥ 1 时 `E` 永远顶在 1.0，塌缩的代价被掩蔽第二次。
+            d_e = -(
+                k_dim_eff * d_now
+                + K_JUMP * abs(d_now - (prev_D if prev_D is not None else d_now))
+                + read_cost
+                + collapse_cost
+                + telo_cost
             )
         else:
             read_cost = collapse_cost = telo_cost = 0.0
+            d_e = 0.0
         # **收成项**（`--metab-income 1`）：沉默会饿死，保持结构有回报，
         # 而最优处就是**她自己的** `D* = T/K_DIM`——不是我们另设的数。
         # 方括号那一项在 `D = D*` 取最大值 0，离它越远越负。
@@ -1845,10 +1881,10 @@ def main() -> int:
             # **收成在她自己的 `D*` 处恰好抵消她的维持成本**，离开就亏。
             # 这样**没有一个自由常数** `I0`：每个基因组都有自己能活的那一点，
             # 环境对所有人一样好（用户：「我们的环境是可以提供好环境的」）。
-            d_star_e = temp_t / max(K_DIM, EPS_TARGET)
-            g_star = temp_t * math.log(max(d_star_e, 1.0)) - K_DIM * d_star_e
+            d_star_e = temp_t / max(k_dim_eff, EPS_TARGET)
+            g_star = temp_t * math.log(max(d_star_e, 1.0)) - k_dim_eff * d_star_e
             upkeep_star = (
-                K_DIM * d_star_e
+                k_dim_eff * d_star_e
                 + K_READ * math.log(max(d_star_e, 1.0))
                 + K_TELO * (h.telomere.t0 / T0_REF)
             )
@@ -1856,9 +1892,10 @@ def main() -> int:
             # 那笔余量就是她能拿去做别的事的钱——端粒酶、修复、学习。
             # （原来是 `1.5×upkeep_star`：余量随端粒预算放大，把塌缩的账掩蔽了 33 倍。）
             harvest = upkeep_star + HARVEST_BONUS + K_HARVEST * (
-                (temp_t * h_now - K_DIM * d_now) - g_star
+                (temp_t * h_now - k_dim_eff * d_now) - g_star
             )
-            last_e = min(1.0, max(0.0, last_e + harvest))
+            d_e += harvest
+        last_e = min(1.0, max(0.0, last_e + d_e))
         prev_D = d_now
         prev_H = h_now
 
@@ -2016,6 +2053,8 @@ def main() -> int:
             "famskill": round(fam_skill.get(fam, 0.0), 4),  # law=instrument 打印精度
             "dialog_bit": dialog_bit,
             "dialog_resp": _resp,
+            "k_dim_eff": round(k_dim_eff, 6),  # §2.2：按 D_center 重标后的 K_DIM
+            "anat_source": anat_source,  # §2.1：解剖表来源（hers/ours）
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
             "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3
@@ -2267,7 +2306,7 @@ def main() -> int:
         "vital": list(sm.vital),
         "H_final": round(prev_H if prev_H is not None else 0.0, ROUND_H),
         "T": round(temp_t, ROUND_F),
-        "D_star": round(temp_t / max(K_DIM, EPS_TARGET), ROUND_H - 1),
+        "D_star": round(temp_t / max(k_dim_eff, EPS_TARGET), ROUND_H - 1),
         "F_final": round(free_energy, ROUND_F),
         "metab_v2": int(args.metab_v2),
         "metab_income": int(args.metab_income),

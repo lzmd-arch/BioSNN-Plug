@@ -461,7 +461,9 @@ class HistoryAxis:
         语义标记放在 `self.events` 里，并随档案馆一起存。
         **链长只增不减 ⇒ 接缝的位置就是"何时发生"的证明。**
         """
-        if kind not in ("collapse", "thaw"):
+        if kind not in ("collapse", "thaw", "constitution"):
+            # **`constitution`**：违宪扫描（宪章 §8.2/§8.3）——审计本身是链上的一条接缝，
+            # 她的事件里看得见，不是只写在我们那边的报告里。
             raise ValueError(f"未知事件 {kind}")
         bases = self.append({"D": 0.0, "S": 0.0, "Q": 0.0, "C": 0.0, "T": 0.0}, dtheta=dtheta)
         self.events.append(

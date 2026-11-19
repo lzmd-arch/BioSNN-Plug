@@ -368,6 +368,40 @@ def _draw_code(g, codons: int) -> str:
     return "GTT" * codons
 
 
+# --------------------------------------------------------------------------- #
+# SiG5：**尺度**——码体加长、器数放大（2026-11-19 用户：「她的基因组甚至不如一个蚊子」）
+# --------------------------------------------------------------------------- #
+#
+# 两件事一起改：
+#   ① **分辨率**：码体 8 → 64 密码子（24 → 192 碱基），器值从 **8 档**变成 **64 档**；
+#   ② **器数**：53 → 512（53 个主器 + 459 个**调控器**：每个主器有一个调控器，
+#      其余是空的/待用的——真基因组里绝大多数也是这样，不是每个碱基都有活）。
+SIG5_CODONS = 64  # law=instrument 码体长度（格式，不是测量）
+SIG5_ORGANS = 512  # law=instrument 器数上限（格式，不是测量）
+REG_ORGANS = 53  # law=instrument 主器数（格式，不是测量；0–52）
+
+
+def regulatory_gain(segment: str) -> list[float]:
+    """**调控层**：器 53 起，每个主器配一个调控器，增益 ∈ [0.5, 1.5]。"""
+    vals = express(segment)
+    out = []
+    for i in range(REG_ORGANS):
+        j = REG_ORGANS + i
+        v = vals[j] if j < len(vals) else 0.0
+        out.append(0.5 + max(0.0, min(1.0, v)))
+    return out
+
+
+def engine_params_regulated(segment: str) -> dict[str, float]:
+    """带调控层的引擎参数：主器值 × 调控增益。"""
+    base = engine_params(segment)
+    gains = regulatory_gain(segment)
+    out: dict[str, float] = {}
+    for i, (name, _lo, _hi) in enumerate(ORGAN_MAP):
+        out[name] = base[name] * (gains[i] if i < len(gains) else 1.0)
+    return out
+
+
 def birth(
     seed: int,
     n_organs: int = 24,  # law=instrument 基因组构造参数（10 结构 + 12 速率）

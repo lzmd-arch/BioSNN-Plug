@@ -118,8 +118,8 @@ def _(c):
 @check("2.1", "解剖表进主链（不用我们的 ANATOMY_D）", "A5")
 def _(c):
     src = c["life_src"]
-    if "anatomy_of(" in src:
-        return LIVE, "生命环调用 `anatomy_of(sig_segment)`"
+    if "anatomy_of" in src:
+        return LIVE, "生命环调用 `anatomy_of(sig_segment)`（来源记在 `anat_source`）"
     return VIOL, "生命环仍是 `anat_dir = dict(ANATOMY_D)`——她的解剖器没有进主链"
 
 
@@ -146,7 +146,7 @@ def _(c):
     missing = [
         n
         for n, s in (
-            ("SiG5", "sig5"),
+            ("SiG5", "SIG5_ORGANS"),
             ("调控层", "engine_params_regulated"),
             ("自选面板", "self_select"),
         )
