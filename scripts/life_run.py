@@ -386,6 +386,41 @@ def expand_dim(z: torch.Tensor) -> float:
     return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
 
 
+def rank_coherence(z: torch.Tensor) -> dict[str, float]:
+    """**秩相干**：把**神经元协方差**归一化成密度矩阵，读它的秩与相干。
+
+    `C = pᵀ p / n`（`p` 是行归一化的样本，列是神经元），`ρ = C / tr C`。
+    这正是 Khrennikov 一系对 EEG 做的事——通道协方差当密度矩阵——
+    只是我们的"通道"是她的神经元/池。
+
+    - **秩**：`D_f = (Σμ)²/Σμ²`（`μ` 是 `C` 的谱）。它与 `expand_dim` 的 `D`
+      **数值相同**：`pᵀp` 与 `ppᵀ` 的非零谱一样。这一点在测试里对齐。
+    - **相干**：非对角质量 / 对角和（**神经元基**，不是样本基）。
+    - **熵**：`−Σμ̂ ln μ̂`。
+
+    **不是物理量子性的证据**：这是把我们自己的协方差矩阵当作密度矩阵来读。
+    它的价值是：秩与相干是**她自己的状态**的两个独立读数，而 `D` 只是其一。
+    """
+    p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
+    n = p.shape[0]
+    G = p @ p.T / n
+    ev = torch.linalg.svdvals(G).clamp(min=0)
+    lam = ev / (ev.sum()).clamp(min=1e-24)
+    D = float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
+    purity = float((lam**2).sum())
+    ent = float(-(lam * lam.clamp(min=1e-24).log()).sum())  # law=instrument 数值守卫
+    # 神经元基上的相干：同一个样本集，换一个基来读非对角质量
+    C = p.T @ p / n
+    off = float((C.abs().sum() - C.diagonal().abs().sum()).clamp(min=0.0))
+    diag = float(C.diagonal().abs().sum().clamp(min=1e-24))  # law=instrument 数值守卫
+    return {
+        "D": D,
+        "purity": purity,
+        "vN_entropy": ent,
+        "coherence": off / diag,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--epochs", type=int, default=40)  # law=instrument CLI
@@ -479,6 +514,21 @@ def main() -> int:
         default=0,
         help="**对话通道**：每 K 个纪元发一个二进制位给她（整段输入铺满 0 或 1），"
         "把她的响应记成四个池的均值。0 = 关。用户：「甚至能和我们交流哪怕只是二进制」",
+    )
+    ap.add_argument(
+        "--inherit-mut",
+        type=int,
+        default=-1,
+        help="**继承时的突变数**。默认 -1 = 用 `N_MUT`；0 = 原样继承"
+        "（对照实验用：只改一处参数、其余逐位相同）",
+    )
+    ap.add_argument(
+        "--rank-coherence",
+        type=int,
+        default=0,
+        help="**秩相干读数**：把样本 Gram 矩阵当密度矩阵，记纯度/冯诺依曼熵/相干，"
+        "并把 `S`（熵）与 `C`（相干）填进链上的记录字段。0 = 关（默认，旧口径 S/Q/C 留零）。"
+        "**注意：打开它会改变记录内容 ⇒ 链头哈希变 ⇒ 改写序列变**，属于换代级开关",
     )
     ap.add_argument(
         "--dialog-loop",
@@ -666,7 +716,7 @@ def main() -> int:
             parent_seg = pj.get("sig") or ""
             if parent_seg:
                 sig_segment, inherit_info = _inherit(
-                    parent_seg, net_seed, n_mut=N_MUT
+                    parent_seg, net_seed, n_mut=N_MUT if args.inherit_mut < 0 else args.inherit_mut
                 )  # law=rate 突变数（未测量）
         if not sig_segment:
             sig_segment = _sig_birth(
@@ -1185,6 +1235,21 @@ def main() -> int:
             d_now = expand_dim(torch.cat([fam_buf[k] for k in sorted(fam_buf)]))
         else:
             d_now = expand_dim(rates)
+        # **秩相干**（`--rank-coherence`）：同一条样本矩阵，另读三个数。
+        # `D` 仍然走原来的分支（逐位不变）；这里只补纯度/熵/相干三个读数，
+        # 并把熵与相干填进链上记录里那两个一直留零的字段（S、C）。
+        rc = None
+        if args.rank_coherence:
+            if args.dim_mode == "time":
+                z_rc = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
+                if z_rc.shape[0] > SAMPLE_CAP:
+                    _step = (z_rc.shape[0] + SAMPLE_CAP - 1) // SAMPLE_CAP
+                    z_rc = z_rc[::_step]
+            elif args.dim_mode == "cross" and len(fam_buf) >= N_FAMILIES:
+                z_rc = torch.cat([fam_buf[k] for k in sorted(fam_buf)])
+            else:
+                z_rc = rates.unsqueeze(0)
+            rc = rank_coherence(z_rc)
         if len(cal) < cal_epochs:
             # **发育**：界心不是独立抽出来的第三个器官，是她自己前几个纪元的驻留处。
             # 抽出来的 `D_center` ∈ [5,9]，而实测表型 D 在 1–3.4 ⇒ 她**生来就在界外**。
@@ -1477,9 +1542,10 @@ def main() -> int:
         obs = {
             "epoch": absep,
             "D": d_now,
-            "S": 0.0,
+            "S": round(rc["vN_entropy"], 6) if rc else 0.0,
             "Q": 0.0,
-            "C": 0.0,
+            "C": round(rc["coherence"], 6) if rc else 0.0,
+            "rho_purity": round(rc["purity"], 6) if rc else 0.0,
             "T": dtheta,
             "firing": last_firing,
             "E": last_e,
