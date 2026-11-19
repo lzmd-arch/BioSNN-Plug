@@ -199,6 +199,8 @@ K_READ = 0.026  # law=rate 读出成本（未测量）
 #: 而稳态发作（`D=1`、`H=0`）没有下降 ⇒ **付费为零**。现在按**她自己的熵缺口**
 #: `h* − h`（`h* = ln D*`，`D* = 她的温度 / K_DIM`）**每纪元**计费。
 K_COLLAPSE_EQ = 0.05  # law=rate 塌缩的每纪元熵缺口成本（未标定；判据见 prereg-entropy-channel-v1）
+# **对话可分辨的窗口**（v2，2026-11-20）：全生命的跨位对比被纪元间漂移主导 ⇒ 恒 ≈1。
+DIALOG_SEP_SPAN = 3  # law=instrument 只比相邻 ≤3 个对话位（配对本身就控制漂移）
 TEMP_FALLBACK = 0.02  # law=rate 温标回退值（未测量）
 ROUND_H, ROUND_F = 4, 5  # law=instrument 打印精度
 #: **端粒维持成本**：端粒由端粒酶维持，**端粒酶要能量**。
@@ -1912,13 +1914,15 @@ def main() -> int:
             )
             # §5.4 多峰维：同一节奏算，避免每纪元一次 SVD。
             bc_state = cloud_bc(snaps, seed=absep)
-            # §4.3 对话可分辨：跨位对 / 同位对的余弦距离比（>1 分得开，≈1 瞎猜）。
+            # §4.3 对话可分辨（**v2：时间局部**）。v1 用全生命跨位对 ⇒ 漂移主导 ⇒ 恒 ≈1
+            # （六个个体全是 1.0）。现在只比**相邻 ≤3 个对话位**，让同位对当噪声地板。
+            _recent = dlg_hist  # 全部对话位；只比**相邻**的，漂移不进分母
             _c = _s = 0.0
             _nc = _ns = 0
-            for _i in range(len(dlg_hist)):
-                _bi, _a = dlg_hist[_i]
-                for _j in range(_i + 1, len(dlg_hist)):
-                    _bj, _bb = dlg_hist[_j]
+            for _i in range(len(_recent)):
+                for _j in range(_i + 1, min(_i + 1 + DIALOG_SEP_SPAN, len(_recent))):
+                    _bi, _a = _recent[_i]
+                    _bj, _bb = _recent[_j]
                     _d = 1.0 - sum(float(u) * float(v) for u, v in zip(_a, _bb, strict=False))
                     if _bi != _bj:
                         _c += _d
