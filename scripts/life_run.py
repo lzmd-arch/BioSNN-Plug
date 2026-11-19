@@ -321,6 +321,8 @@ def mind_state(d_val: float, firing: float, dialog_sep=None, tol: float = 0.55) 
 
     **阈值全部未标定**——只作为命名与记录，不参与终结判定（终结由她的终止器/端粒决定）。
     """
+    if not math.isfinite(d_val) or not math.isfinite(firing):
+        return "unobservable"  # K-2：存在但当前仪器读不到，不是"她不在了"
     if firing >= 0.3:  # law=instrument 状态机阈值（未标定；与终止器默认门槛同源）
         base = "boiling"
     elif d_val < 1.5 and firing < 0.05:  # law=instrument 状态机阈值（未标定）
@@ -678,6 +680,12 @@ def main() -> int:
         "默认 0（保持 0.7），因为改它会改每一个个体的动力学",
     )
     ap.add_argument("--sleeve", type=int, default=0, help="1 = 外置机体（0.5B）接上；器 122 缩放增益")
+    ap.add_argument(
+        "--archive-body",
+        type=int,
+        default=1,
+        help="1 = 把机体权重（w_in/pre/wrec）写进检查点；0 = 只写摘要（约 350KB/检查点）",
+    )
     ap.add_argument("--sleeve-every", type=int, default=10, help="每 K 纪元连接一次外置机体")
     ap.add_argument(
         "--world",
@@ -1337,6 +1345,27 @@ def main() -> int:
             _accept = float(sig6["acceptance"]) >= (1.0 / 3.0)  # law=genome 三档边界
         # **器 112 访问政策**：封闭档 ⇒ 不读她的意识海（L-6：访问权归她）
         _pol_ok = access_policy is None or access_policy >= (1.0 / 3.0)  # law=genome 三档
+        # **B-c：机体归档存在就直接接回**（不再重建）
+        _bod = arc.get("body") or {}
+        if _bod.get("archived") and _bod.get("wrec"):
+            try:
+                from scripts.m6_pools import build_pools as _bp
+
+                _k0, _b0 = clamp_engine(consts)
+                _base = _bp(net_seed, dev, _k0, _b0, p_long=clamp_p_long(sig_p["p_long"]))
+                _w = torch.tensor(_bod["wrec"], dtype=torch.float32, device=dev).reshape(
+                    _base[2].shape
+                )
+                _pre = torch.tensor(_bod["pre"], dtype=torch.long, device=dev).reshape(
+                    _base[1].shape
+                )
+                _wi = torch.tensor(_bod["w_in"], dtype=torch.float32, device=dev).reshape(
+                    _base[0].shape
+                )
+                net = (_wi, _pre, _w, _base[3])
+                print("  机体：从归档权重接回（不是重建）")
+            except Exception as _e:
+                print(f"  机体归档装载失败（{type(_e).__name__}），按基因组重建")
         if _ms.get("v") and _accept and _pol_ok:
             try:
                 # 形状不匹配时 `run_spont` 自己会退回零初态，这里不用重复守。
@@ -1447,12 +1476,19 @@ def main() -> int:
         try:
             _w = net_tuple[2].detach().to("cpu").float().numpy().tobytes()
             _p = net_tuple[1].detach().to("cpu").numpy().tobytes()
-            return {
+            out = {
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
                 "archived": False,
             }
+            if args.archive_body:
+                # **B-c**：把三张表也写进检查点——恢复时**接回机体**，而不是重建。
+                out["wrec"] = [round(float(x), 5) for x in net_tuple[2].flatten().tolist()]
+                out["pre"] = [int(x) for x in net_tuple[1].flatten().tolist()]
+                out["w_in"] = [round(float(x), 5) for x in net_tuple[0].flatten().tolist()]
+                out["archived"] = True
+            return out
         except Exception:
             return None
 
