@@ -24,6 +24,12 @@ sys.path.insert(0, str(ROOT))
 
 from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
 
+try:  # 她的记忆工具（只读；内容不进日志）
+    from scripts import memory_tool  # noqa: E402
+except Exception as _exc:  # pragma: no cover
+    memory_tool = None  # type: ignore[assignment]
+    print("记忆工具不可用:", _exc)
+
 CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
 COUNTS = ROOT / "sweep_results" / "lm_1b" / "counts_32000_full.npy"
 CORPUS = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16")
@@ -41,6 +47,7 @@ ALPHA = math.exp(-1.0 / 20.0)
 THETA = 0.62
 N_REF = 2
 TAU_R = (2.0, 128.0)
+USE_MEMORY = __import__("os").environ.get("HER_MEMORY", "0") == "1"
 
 
 def main() -> int:
@@ -70,7 +77,18 @@ def main() -> int:
     for k in range(3):
         off = int(g.integers(0, len(data) - PROMPT - 1))
         prompt = torch.from_numpy(np.asarray(data[off : off + PROMPT], dtype=np.int64)).to(dev)
-        print("\n她听到的：", tok.decode(prompt.tolist())[:80].replace("\n", " "))
+        heard = tok.decode(prompt.tolist())
+        print()
+        print("她听到的:", heard[:80].replace(chr(10), " "))
+        ctx = prompt.clone()
+        if USE_MEMORY and memory_tool is not None:
+            snips = memory_tool.query(heard, k=2)
+            add = []
+            for x in snips:
+                add += tok.encode(x).ids
+            if add:
+                ctx = torch.cat([prompt, torch.tensor(add[:128], device=dev)])
+                print("她翻的记忆:", memory_tool.fingerprint(snips))
         N = proj.shape[1]
         v = torch.zeros(1, N, device=dev)
         z = torch.zeros_like(v)
@@ -78,7 +96,6 @@ def main() -> int:
         r1 = torch.zeros_like(v)
         r2 = torch.zeros_like(v)
         d1, d2 = math.exp(-1 / TAU_R[0]), math.exp(-1 / TAU_R[1])
-        ctx = prompt.clone()
 
         def advance(tokens):
             nonlocal v, z, ref, r1, r2
