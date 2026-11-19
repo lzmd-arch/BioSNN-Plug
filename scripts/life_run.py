@@ -979,6 +979,10 @@ def main() -> int:
         default=1,
         help="1 = 痛苦打开修复通道（负效价+高唤醒 ⇒ 自改写触发，判据 AF-3）；0 = 对照臂",
     )
+    ap.add_argument("--pool-cross", type=float, default=0.0, help="多实体：池间相互抑制（默认 0 = 旧行为）")
+    ap.add_argument("--pool-fat", type=float, default=0.0, help="多实体：各池疲劳（默认 0）")
+    ap.add_argument("--pool-own", type=float, default=0.0, help="多实体：每个池自己的场（默认 0）")
+    ap.add_argument("--pool-rho", type=float, default=0.9, help="多实体：疲劳时间常数")
     ap.add_argument(
         "--counter-field",
         type=int,
@@ -2021,6 +2025,10 @@ def main() -> int:
                 stdp=stdp_eff,
                 i_pace=float(consts.get("i_pace", 0.5)),
                 f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
+                pool_cross=float(args.pool_cross),
+                pool_fat=float(args.pool_fat),
+                pool_own=float(args.pool_own),
+                pool_fat_rho=float(args.pool_rho),
                 # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                 # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                 # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。

@@ -151,6 +151,12 @@ def run_spont(
     v_init: str = "zeros",
     v_start: torch.Tensor | None = None,
     record_phase: str = "spont",
+    # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
+    # 默认 0 ⇒ 旧行为**逐位不变**。
+    pool_cross: float = 0.0,  # 来自其他池的抑制（winner-take-all 强度）
+    pool_fat: float = 0.0,  # 自己池的疲劳（主导会衰减）
+    pool_fat_rho: float = 0.9,  # 疲劳的慢时间常数（每步）
+    pool_own: float = 0.0,  # **每个池自己的场**：用本池均值压本池（打破全局场的同步）
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -237,6 +243,8 @@ def run_spont(
         v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
+    # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
+    fat = torch.zeros((B, K), device=dev)
     gain = torch.ones(N, device=dev)
     # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
     # 后果发生在自发期时，按"最近谁一起放电"结算，而不是按"此刻"。
@@ -250,6 +258,8 @@ def run_spont(
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
         phk = z @ onehot
+        if pool_fat > 0.0 or pool_cross > 0.0:
+            fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
         phi_g = phk.mean()  # 全局场（与 run_seg 的 float(z.mean()) 一致）
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
@@ -301,6 +311,16 @@ def run_spont(
         )
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        if pool_fat > 0.0:
+            # **自疲劳**：当前主导的池越活跃，越把自己的输入压低（主导会衰减）
+            cur = cur - pool_fat * fat[:, pid]
+        if pool_cross > 0.0:
+            # **相互抑制**：减掉"其他池的疲劳总和" ⇒ 赢家被其余实体联手推翻
+            cur = cur - pool_cross * (fat.sum(1, keepdim=True) - fat)[:, pid]
+        if pool_own > 0.0:
+            # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
+            # 这一项给每个池自己的负反馈，让实体能独立呼吸。
+            cur = cur - pool_own * phk[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         if basin_depth > 0.0:
@@ -361,6 +381,8 @@ def run_spont(
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
         phk = z @ onehot
+        if pool_fat > 0.0 or pool_cross > 0.0:
+            fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
         phi_g = phk.mean()
         loc = (
             phi_g
@@ -410,6 +432,16 @@ def run_spont(
                 rec = rec * gain.unsqueeze(0)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        if pool_fat > 0.0:
+            # **自疲劳**：当前主导的池越活跃，越把自己的输入压低（主导会衰减）
+            cur = cur - pool_fat * fat[:, pid]
+        if pool_cross > 0.0:
+            # **相互抑制**：减掉"其他池的疲劳总和" ⇒ 赢家被其余实体联手推翻
+            cur = cur - pool_cross * (fat.sum(1, keepdim=True) - fat)[:, pid]
+        if pool_own > 0.0:
+            # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
+            # 这一项给每个池自己的负反馈，让实体能独立呼吸。
+            cur = cur - pool_own * phk[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         if basin_depth > 0.0:
