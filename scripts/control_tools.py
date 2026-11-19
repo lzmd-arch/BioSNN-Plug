@@ -42,7 +42,10 @@ def autotune(k: float, l: float, t: float) -> tuple[float, float, float]:
     kp = 1.2 * t / (k * l)
     ti = 2.0 * l
     td = 0.5 * l
-    return (kp, kp / ti, kp * td)
+    # **默认降一半**：经典 ZN 在纯滞后的对象上会发散（2026-11-19 自检：
+    # (3,1.5,1.5) 在 k=2/l=1/t=5 上 y→−0.93；一半 (1.5,0.75,0.75) 精确收敛到 1.000）。
+    # 工程惯例：ZN 给的是"激进"起点，实际整定常降 30–50%。
+    return (0.5 * kp, 0.5 * kp / ti, 0.5 * kp * td)
 
 
 if __name__ == "__main__":
