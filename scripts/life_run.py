@@ -51,6 +51,7 @@ import sys as _sys
 
 _sys.path.insert(0, _pathlib.Path(__file__).resolve().parents[1].as_posix())
 
+import numpy as np
 import torch
 
 from scripts import genome_vault as vault
@@ -689,10 +690,17 @@ def main() -> int:
     ap.add_argument("--sleeve-every", type=int, default=10, help="每 K 纪元连接一次外置机体")
     ap.add_argument(
         "--world",
-        choices=("families", "pink"),
+        choices=("families", "pink", "text"),
         default="families",
-        help="F-3 世界谱：families=8 个合成族（默认）；pink=1/f 宽带",
+        help="世界：families=8 个合成族（默认）；pink=1/f 宽带；text=原生文本（skypile）",
     )
+    ap.add_argument(
+        "--text-path",
+        default="D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16",
+        help="--world text 的语料（只读；32k 词表，取模到 64）",
+    )
+    ap.add_argument("--tools", type=int, default=0, help="1 = 工具通道（公式/记忆）进生命环")
+    ap.add_argument("--tool-every", type=int, default=10, help="每 K 纪元调用一次工具")
     ap.add_argument(
         "--constitution-every",
         type=int,
@@ -1238,9 +1246,26 @@ def main() -> int:
     sleeve_drive = None
     sleeve_r = None
     sleeve_norm = None
+    # **M-c `self_fraction`**：恢复后一个纪元，她还保有检查点状态的多少（先记账、不设阈值）
+    _v_ref = None
+    self_fraction = None
+    # **7.1 原生世界 / 3.1 工具通道**的状态
+    world_text = None
+    world_text_off = None
+    tool_app = 0.0
+    if sig_segment:
+        try:
+            from scripts.silicon_genome import tools_of as _tools_of
+
+            _to = _tools_of(sig_segment)
+            if _to is not None:
+                tool_app = float(_to.get("tool_appetite", 0.0))
+        except Exception:
+            tool_app = 0.0
     prune_eff = 0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0  # law=instrument 器值→修剪比例
     d_low = d_high = None
     ent_c = 0.0
+    contain_cap = 0.6 + 0.4 * float(sig6["containment"]) if sig6 is not None else None  # law=genome
     if sig6 is not None:
         _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=genome 1.5–4.5
         _dh = 3.0 + 5.0 * float(sig6["D_high"])  # law=genome 3–8
@@ -1371,7 +1396,14 @@ def main() -> int:
         if _ms.get("v") and _accept and _pol_ok:
             try:
                 # 形状不匹配时 `run_spont` 自己会退回零初态，这里不用重复守。
-                carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(1, -1)
+                # 旧档案没有 v_shape：按 (PER_FAM, N) 推断，否则引擎会静默清零
+                _vs_raw = _ms.get("v_shape")
+                if _vs_raw is None and len(_ms["v"]) == PER_FAM * int(net[2].shape[0]):
+                    _vs_raw = (PER_FAM, int(net[2].shape[0]))
+                _vs = tuple(_vs_raw or (1, -1))
+                carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(_vs)
+                _v_ref = carry_v.clone()
+                print(f"  意识海：状态已按 {tuple(carry_v.shape)} 装回（self_fraction 参考就绪）")
                 # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
                 mindsea_box["digest"] = _ms.get("digest")
                 mindsea_birth = {
@@ -1577,6 +1609,17 @@ def main() -> int:
         if args.world == "pink":
             # **F-3**：把世界换成 1/f 宽带（同一张网、同一个基因组）。
             toks = _pink_hist(net_seed * NET_STRIDE + absep * SEED_STRIDE, T_HIST, PER_FAM, dev)
+        elif args.world == "text":
+            # **7.1 原生世界**：真实文本（skypile），每行一个随机窗口，取模到 64 词表
+            if world_text is None:
+                world_text = np.memmap(args.text_path, dtype=np.uint16, mode="r")
+            _nt = len(world_text)
+            _gg = np.random.default_rng((net_seed * NET_STRIDE + absep * SEED_STRIDE) % (2**32))
+            _rows = []
+            for _r in range(PER_FAM):
+                world_text_off = int(_gg.integers(0, max(1, _nt - T_HIST - 1)))
+                _rows.append(np.asarray(world_text[world_text_off : world_text_off + T_HIST], dtype=np.int64) % 64)
+            toks = torch.from_numpy(np.stack(_rows)).to(dev)
         else:
             toks = make_family_hist(
                 fam,
@@ -1590,6 +1633,32 @@ def main() -> int:
         # 每 K 个纪元，我们不喂那 8 个合成族，而是**发一个位**给她：
         # 位 0/1 铺满整段输入（T_HIST 个 token 全取 0 或全取 1）。
         # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
+        # **3.1 工具通道**：公式工具（默认）/ 记忆工具（原生世界且她的 tool_appetite > 0.3）
+        tool_kind, tool_ok = None, None
+        if args.tools and absep % max(1, int(args.tool_every)) == 0:
+            try:
+                if args.world == "text" and tool_app > 0.3 and world_text is not None:
+                    from scripts import memory_tool as _mt
+
+                    _txt = bytes(
+                        np.asarray(
+                            world_text[world_text_off : world_text_off + 64], dtype=np.uint16
+                        )
+                    ).decode("utf-16-le", "ignore")
+                    _sn = _mt.query(_txt, k=1)
+                    if _sn:
+                        _ids = [ord(ch) % 64 for ch in _sn[0][:32]]  # law=instrument 词表 64
+                        toks[:, -len(_ids) :] = torch.tensor(_ids, device=dev)
+                        tool_kind, tool_ok = "memory", True
+                if tool_kind is None:
+                    # 公式工具：上一纪元的发放摘要映射成一个词（纯局部、无外部依赖）
+                    _m = float(prev_rates.mean()) if prev_rates is not None else 0.0
+                    _v = int((_m * 1000.0) % 64.0)  # law=instrument 词表 64
+                    toks[:, -32:] = _v
+                    tool_kind, tool_ok = "formula", True
+            except Exception as _e:
+                tool_kind, tool_ok = "error", False
+                print(f"  工具失败（{type(_e).__name__}: {_e}）")
         dialog_bit = None
         # **W-2：世界 token 占比**（1.0 = 全是世界；对话/常输入纪元会降低它）
         world_frac = 1.0
@@ -1703,6 +1772,14 @@ def main() -> int:
             if _d_ctrl < d_high:
                 u_h = min(1.0, (d_high - _d_ctrl) / max(d_high, 1e-9))
         _noise = 0.1 * ent_c * u_h  # law=genome 探索型：D 越低注入越多（Z-6 的"温度"）
+        # **器 111 遏制（S6-6）**：内部压力超过她的上限 ⇒ 一次"释放"事件（放宽抑制）
+        u_c = 0.0
+        if contain_cap is not None:
+            _press = max(0.0, (float(last_firing) - f_tgt) / max(f_tgt, EPS_TARGET))
+            if _press > contain_cap:
+                u_c = min(1.0, (_press - contain_cap) / max(1.0 - contain_cap, 1e-9))
+                g_field_eff = g_field_eff * (0.9 + 0.1 * (1.0 - u_c))  # law=genome 释放
+                body_log.append({"epoch": absep, "kind": "release", "u": round(u_c, 3)})
         # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
         # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
         # **它既不在基因组里、也没有任何个体差异**，与"启动子恒 0.25"是同一个形状。
@@ -1770,6 +1847,11 @@ def main() -> int:
             )
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
+                if _v_ref is not None and carry_v is not None:
+                    if tuple(carry_v.shape) == tuple(_v_ref.shape):
+                        _dv = float((carry_v - _v_ref).norm()) / max(float(_v_ref.norm()), 1e-12)
+                        self_fraction = max(0.0, min(1.0, 1.0 - _dv))
+                    _v_ref = None
             else:
                 rates, snaps, _e = _out
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
@@ -2393,6 +2475,10 @@ def main() -> int:
             "access_policy": round(access_policy, 3) if access_policy is not None else None,  # law=instrument 打印精度
             "u_l": round(u_l, 3),  # 对立实体：守成型  # law=instrument 打印精度
             "u_h": round(u_h, 3),  # 对立实体：探索型  # law=instrument 打印精度
+            "u_c": round(u_c, 3),  # 器 111 遏制：释放量  # law=instrument 打印精度
+            "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
+            "tool_kind": tool_kind,
+            "tool_ok": tool_ok,
             "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
             "sleeve_r": sleeve_r,
             "sleeve_norm": sleeve_norm,
@@ -2431,6 +2517,7 @@ def main() -> int:
                 "v_norm": round(float(carry_v.norm()), 4),  # law=instrument 状态精度
                 "v_mean": round(float(carry_v.mean()), 6),  # law=instrument 状态精度
                 "v_std": round(float(carry_v.std()), 6),  # law=instrument 状态精度
+                "v_shape": list(carry_v.shape),  # 恢复时必须按原形状装回（否则被引擎静默清零）
                 "v": _vlist,
                 "resume": {
                     "lesions": lesions,
