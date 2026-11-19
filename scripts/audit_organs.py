@@ -22,7 +22,7 @@ import sys as _sys
 
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
-from scripts import silicon_genome as sg  # noqa: E402
+from scripts import silicon_genome as sg
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "sweep_results" / "organs"
