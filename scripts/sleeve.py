@@ -20,7 +20,8 @@ import pathlib as _pathlib
 import torch
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
-CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
+CKPT_MAIN = _pathlib.Path("D:/Projects/BioSNN-Plug/sweep_results/lm_1b/run05b_ckpt.pt")
+CKPT = CKPT_MAIN if CKPT_MAIN.exists() else ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
 ALPHA = math.exp(-1.0 / 20.0)  # law=instrument 与她身体同族的膜常数
 THETA = 0.62  # law=instrument 阈值（与 assembled_life 一致）
 N_REF = 2  # law=instrument 不应期步数
