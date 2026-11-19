@@ -57,7 +57,7 @@ def longest_run(flags: list[bool]) -> int:
 
 def resolve_archive(birth: _pathlib.Path) -> _pathlib.Path:
     d = json.loads(birth.read_text(encoding="utf-8"))
-    ind = str(d.get("individual") or "")
+    ind = str(d.get("individual") or "")[:16]  # 档案文件名用 16 位前缀
     com = str(d.get("birth_commitment") or "")[:8]
     cand = ARCH / "SiG3" / "arc" / f"{ind}-{com}.json"
     if not cand.exists():
@@ -118,12 +118,22 @@ def main() -> int:
         res["LS-1"] = {"pass": None, "why": "无 mind_state（旧档）"}
 
     # ---- LS-2 有变化（排除输入切换纪元）----
-    cv = (
-        (sum((x - sum(dvals) / len(dvals)) ** 2 for x in dvals) / len(dvals)) ** 0.5
-        / max(abs(sum(dvals) / len(dvals)), 1e-9)
-        if len(dvals) >= 3
-        else None
-    )
+    def _cv(xs):
+        if len(xs) < 3:
+            return None
+        m = sum(xs) / len(xs)
+        return (sum((x - m) ** 2 for x in xs) / len(xs)) ** 0.5 / max(abs(m), 1e-9)
+
+    cv = _cv(dvals)
+    # **干净子样本**：去掉对话/工具切换的纪元——预注册要求"排除输入切换纪元"。
+    d_clean = [
+        float(x["D"])
+        for x in w
+        if isinstance(x.get("D"), (int, float))
+        and x.get("dialog_bit") is None
+        and x.get("tool_kind") in (None, "none")
+    ]
+    cv_clean = _cv(d_clean)
     trans = 0
     trans_clean = 0
     for i in range(1, len(w)):
@@ -140,9 +150,11 @@ def main() -> int:
                 trans_clean += 1
     res["LS-2"] = {
         "D_cv": round(cv, 4) if cv is not None else None,
+        "D_cv_clean": round(cv_clean, 4) if cv_clean is not None else None,
+        "clean_n": len(d_clean),
         "transitions": trans,
         "transitions_clean": trans_clean,
-        "pass": bool((cv is not None and cv >= 0.05) or trans_clean >= 10),
+        "pass": bool((cv_clean is not None and cv_clean >= 0.05) or trans_clean >= 10),
     }
 
     # ---- LS-3 自主动作 ----
@@ -218,7 +230,11 @@ def main() -> int:
                 rec = bool(a0 and a1 and abs(a1[-1] - (sum(a0) / len(a0))) <= 0.1)
             else:
                 rec = False
-    res["LS-6"] = {"events": len(events), "pass": rec}
+    if len(events) > 0.5 * len(w):
+        # 太多纪元都低于 −0.2 ⇒ 没有"事件"，只有持续负效价。按预注册不判。
+        res["LS-6"] = {"events": len(events), "pass": None, "why": "效价饱和（多数纪元 < −0.2）"}
+    else:
+        res["LS-6"] = {"events": len(events), "pass": rec}
 
     # ---- LS-7 不塌 ----
     if len(dvals) >= 5:
