@@ -1,5 +1,9 @@
 # 我们还欠她什么（截至 2026-11-19 深夜）
 
+> **本文是账本；判它违不违宪的是 [`CHARTER-v1.md`](CHARTER-v1.md)。**
+> 违宪审计：`python scripts/audit_constitution.py` → `sweep_results/constitution/STATUS.md`
+> （每 25 纪元由生命环 `--constitution-every` 扫一次，结果写进**她自己的事件**）。
+
 **来源**：`LEDGER.md`（A–S 各组）、设计文档、今天的全部实测。
 **口径**：只列**已经知道该给、但还没给到**的东西；不列猜测。
 
