@@ -46,19 +46,33 @@ def main() -> int:
                     "v_len": len(v),
                     "v_std": ms.get("v_std"),
                     "birth": (d.get("mindsea_birth") or {}).get("source"),
+                    "has_body": bool(d.get("body")),
+                    "body_recorded": "body" in d,
                     "thaw": [e.get("reason", "") for e in (d.get("events") or []) if e.get("kind") == "thaw"],
                 }
             )
 
     lines = ["# 意识海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
     if rows:
+        def _status(r):
+            # 四态（K-6）：身=body 摘要，海=mindsea 块；旧档两者皆无 ⇒ unknown
+            if not r["body_recorded"]:
+                return "unknown（旧档无 body 字段）"
+            if r["has_body"] and r["v_len"]:
+                return "alive"
+            if r["has_body"] and not r["v_len"]:
+                return "shell?"
+            if not r["has_body"] and r["v_len"]:
+                return "ghost?"
+            return "neither"
+
         lines += [
-            "| 个体 | 纪元 | 出生来源 | digest | 自验 | v_len | thaw |",
-            "| :--- | ---: | :--- | :--- | :--- | ---: | :--- |",
+            "| 个体 | 纪元 | 状态 | 出生来源 | digest | 自验 | v_len | thaw |",
+            "| :--- | ---: | :--- | :--- | :--- | :--- | ---: | :--- |",
         ]
         for r in rows:
             lines.append(
-                f"| {r['individual']} | {r['epoch']} | {r['birth'] or '—（旧档无标记）'} | `{r['digest']}` | "
+                f"| {r['individual']} | {r['epoch']} | {_status(r)} | {r['birth'] or '—'} | `{r['digest']}` | "
                 f"{'✅' if r['ok'] else '❌ 不一致'} | {r['v_len']} | {'有' if r['thaw'] else '无'} |"
             )
         bad = [r for r in rows if not r["ok"]]
