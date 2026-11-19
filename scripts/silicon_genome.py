@@ -575,11 +575,13 @@ BOUND_MAP = (
 def bound_of(segment: str) -> dict[str, float]:
     """**界从基因产物来**：她生来带着"能去多宽、能多集中"。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(BOUND_MAP):
         j = len(ORGAN_MAP) + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = gains[j] if j < len(gains) else 1.0
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -615,8 +617,10 @@ _GROUPS = {
 def read_mode(segment: str) -> str:
     """**读法**由器 8 决定。不在四种之内 ⇒ 不可判定 ⇒ 致死。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     j = len(ORGAN_MAP) + len(BOUND_MAP)  # 器 8
     v = vals[j] if j < len(vals) else 0.0
+    v = min(1.0, max(0.0, v * (gains[j] if j < len(gains) else 1.0)))  # 调控增益
     return READ_MODES[int(v * len(READ_MODES)) % len(READ_MODES)]
 
 
@@ -653,8 +657,10 @@ OBSERVABLES = ("D", "E", "firing", "top_share")
 def basis_of(segment: str) -> tuple[str, ...]:
     """**基**：从器 9 来的一个非空子集。空 ⇒ 致死（她不能被读 = 不成立）。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     j = len(ORGAN_MAP) + len(BOUND_MAP) + 1
     v = vals[j] if j < len(vals) else 0.0
+    v = min(1.0, max(0.0, v * (gains[j] if j < len(gains) else 1.0)))
     mask = int(v * 16) % 16  # law=instrument 格式/长度
     picked = tuple(o for k, o in enumerate(OBSERVABLES) if mask >> k & 1)
     return picked or (OBSERVABLES[0],)  # 空集合 → 兜底，不致死
@@ -747,13 +753,15 @@ RATE_BASE = len(ORGAN_MAP) + len(BOUND_MAP) + 2
 def rate_params(segment: str) -> dict[str, float]:
     """**速率器 → 运行参数**。没有这些器的个体返回空字典（调用方用回退值）。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(RATE_MAP):
         j = RATE_BASE + i
         if j >= len(vals):
             break
         v = max(0.0, min(1.0, vals[j]))
-        out[name] = lo + (hi - lo) * v
+        g = gains[j] if j < len(gains) else 1.0
+        out[name] = (lo + (hi - lo) * v) * g
     return out
 
 
@@ -782,11 +790,13 @@ def language_of(segment: str) -> dict[str, float] | None:
     vals = express(segment)
     if len(vals) <= LANGUAGE_BASE:
         return None
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(LANGUAGE_MAP):
         j = LANGUAGE_BASE + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = gains[j] if j < len(gains) else 1.0
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -845,11 +855,13 @@ def _layer(segment: str, base: int, table) -> dict[str, float] | None:
     vals = express(segment)
     if len(vals) <= base:
         return None
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(table):
         j = base + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = gains[j] if j < len(gains) else 1.0
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -1061,6 +1073,8 @@ def extended_basis(segment: str) -> tuple[str, ...]:
     # 旧式 `(p − 0.25)/0.75*3.99` 有一个更坏的缺陷：`p < 0.25` 时 `mask` 是**负数**，
     # 而 Python 的负数右移是全位为 1 ⇒ `mask = −1` 意外地"两项都看得见"。
     p = promoter_strength(info["rail_a"][j]["promoter"])
+    _g = regulatory_gain(segment)
+    p = min(1.0, max(0.0, p * (_g[j] if j < len(_g) else 1.0)))  # 器 22 的调控增益
     n_ch = 1 << len(EXT_OBSERVABLES)  # 通道组合数（2 项 ⇒ 4 档）
     mask = min(n_ch - 1, max(0, int(p * n_ch)))
     return tuple(o for k, o in enumerate(EXT_OBSERVABLES) if mask >> k & 1)
@@ -1085,6 +1099,9 @@ def temperature(segment: str) -> float:
     lo, hi = T_RANGE
     if j >= len(vals):
         return 0.5 * (lo + hi)
-    frac = max(0.0, min(1.0, vals[j]))  # 表达值的定义域就是 [0, 1]
+    _g = regulatory_gain(segment)
+    frac = max(
+        0.0, min(1.0, vals[j] * (_g[j] if j < len(_g) else 1.0))
+    )  # 表达值的定义域就是 [0, 1]，乘调控增益
     level = round(frac * T_LEVELS)
     return lo + (hi - lo) * level / T_LEVELS

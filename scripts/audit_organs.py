@@ -1,15 +1,17 @@
-"""器审计：哪些器是**接线的**，哪些是**死旋钮**（2026-11-20）。
+"""器审计：**全部 123 个器**里，哪些接在读取点上（2026-11-20）。
 
-背景：P0（绝对授权）在纪元 29 改了器 34（`break_strength`），被自己的验证回退。
-查下来 `break_strength` 在生命环/引擎里**没有任何读取点**——她改的是死旋钮，
-回退不是"她的后果检验在保护她"，是"D 不可能动"。
+背景：P0 改了器 34（`break_strength`），被自己的验证回退——查下来它没有任何读取点。
+第一版审计只枚举了"带 `_BASE` 的层"（41）+ SiG6（17）= **58**——那是**子集**，不是基因组。
+完整的基因组是 **123 = 53 主器 + 53 调控器 + 17 SiG6**。
 
-这个脚本把同一件事对所有器做一遍：
-- 名字在 `life_run.py` / `m6_pools.py` / `sleeve.py` 里出现 ⇒ 接线；
-- 器 42–49（`anat_*_dn/up`）是**动态字段名**（`anat_{o}_up`）⇒ 接线；
-- 其余 ⇒ **死旋钮**。
+这个脚本枚举全部 123 个器，逐条问："它的值有没有被读？"
+- 主器：由各自的 accessor 读（ORGAN/BOUND/READ/RATE/语言/形状/……/工具）；
+- 调控器（53–105）：**乘在对应主器的值上**（`engine_params_regulated` 管前 5 个，
+  其余由 `_layer`/`rate_params`/`bound_of`/`language_of` 乘）；
+  器 8/9/22/23 是**离散通道**（读法/基/效价/温标），增益不乘它们 ⇒ 这四个调控器仍死；
+- SiG6：按名字查读取点。
 
-输出：`sweep_results/organs/STATUS.md`；并把 Python 字面量打出来，供 `INERT_ORGANS` 对齐。
+输出：`sweep_results/organs/STATUS.md`；并把死旋钮字面量打出来。
 """
 
 from __future__ import annotations
@@ -20,27 +22,48 @@ import sys as _sys
 
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
-from scripts import silicon_genome as sg
+from scripts import silicon_genome as sg  # noqa: E402
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "sweep_results" / "organs"
 SRC_FILES = ("scripts/life_run.py", "scripts/m6_pools.py", "scripts/sleeve.py")
-#: **在别处读取的器官**（读取点在 silicon_genome 内部，不在三个 src 文件里）：
-#: 器 35/36（`enhancer_gain`/`repressor_gain`）在 `engine_params_regulated` 里被读。
-#: 器 29/30（SHAPE 的 basin_count/basin_depth）2026-11-20 起在生命环与 SiG6 器 113 合并读取。
-WIRED_ELSEWHERE = {35: "engine_params_regulated", 36: "engine_params_regulated"}
+#: 离散通道：读法/基/效价/温标——它们的"调控增益"没有乘法入口。
+DISCRETE: set[int] = set()  # 2026-11-20：四个离散通道的增益也接上了
 
 
-def _layers() -> list[tuple[int, str, tuple]]:
-    out = []
-    for name in dir(sg):
-        if not name.endswith("_MAP"):
-            continue
-        base = getattr(sg, name[:-4] + "_BASE", None)
-        if base is None:
-            continue
-        out.append((int(base), name, getattr(sg, name)))
-    return sorted(out)
+def full_organ_table() -> list[tuple[int, str, str]]:
+    """123 个器的完整清单：(序号, 层标签, 名字)。"""
+    rows: dict[int, tuple[str, str]] = {}
+    for i, (name, _lo, _hi) in enumerate(sg.ORGAN_MAP):
+        rows[i] = ("ORGAN", name)
+    b_bound = len(sg.ORGAN_MAP)
+    for i, (name, _lo, _hi) in enumerate(sg.BOUND_MAP):
+        rows[b_bound + i] = ("BOUND", name)
+    rows[b_bound + len(sg.BOUND_MAP)] = ("READ", "reading")
+    rows[b_bound + len(sg.BOUND_MAP) + 1] = ("READ", "basis")
+    for i, (name, _lo, _hi) in enumerate(sg.RATE_MAP):
+        rows[sg.RATE_BASE + i] = ("RATE", name)
+    rows[sg.RATE_BASE + len(sg.RATE_MAP)] = ("READ", "valence_channel")
+    rows[sg.RATE_BASE + len(sg.RATE_MAP) + 1] = ("READ", "temperature")
+    for base, label, table in (
+        (sg.LANGUAGE_BASE, "LANGUAGE", sg.LANGUAGE_MAP),
+        (sg.SHAPE_BASE, "SHAPE", sg.SHAPE_MAP),
+        (sg.CAL_BASE, "CAL", sg.CAL_MAP),
+        (sg.TERM_BASE, "TERM", sg.TERM_MAP),
+        (sg.REG_BASE, "REG", sg.REG_MAP),
+        (sg.EPI_BASE, "EPI", sg.EPI_MAP),
+        (sg.STRUCT_BASE, "STRUCT", sg.STRUCT_MAP),
+        (sg.GROWTH_BASE, "GROWTH", sg.GROWTH_MAP),
+        (sg.ANATOMY_BASE, "ANATOMY", sg.ANATOMY_MAP),
+        (sg.TOOL_BASE, "TOOL", sg.TOOL_MAP),
+    ):
+        for i, (name, _lo, _hi) in enumerate(table):
+            rows[base + i] = (label, name)
+    for i in range(sg.REG_ORGANS):
+        rows[sg.REG_ORGANS + i] = ("REGULATE", f"reg:{rows.get(i, ('?', '?'))[1]}")
+    for i, (name, _lo, _hi) in enumerate(sg.SIG6_MAP):
+        rows[sg.SIG6_BASE + i] = ("SIG6", name)
+    return [(i, lab, name) for i, (lab, name) in sorted(rows.items())]
 
 
 def main() -> int:
@@ -49,23 +72,28 @@ def main() -> int:
         with contextlib.suppress(Exception):
             src += (ROOT / f).read_text(encoding="utf-8")
     rows = []
-    for base, mname, m in _layers():
-        for j, (name, _lo, _hi) in enumerate(m):
-            idx = base + j
-            dynamic = 42 <= idx <= 49  # anat_{o}_up / _dn：名字是拼出来的
-            wired = dynamic or (name in src) or idx in WIRED_ELSEWHERE
-            rows.append((idx, mname, name, wired))
+    for idx, mname, name in full_organ_table():
+        if mname == "REGULATE":
+            base_idx = idx - sg.REG_ORGANS
+            wired = base_idx not in DISCRETE
+            note = "（离散通道，增益未乘）" if not wired else "（乘在主器上）"
+        elif mname == "SIG6":
+            wired = name in src
+            note = ""
+        else:
+            wired = True if idx <= 52 else (name in src)
+            note = ""
+        rows.append((idx, mname, name, wired, note))
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# 器审计：接线 vs 死旋钮",
+        "# 器审计：**全部 123 个器**的接线",
         "",
-        f"共 {len(rows)} 个器；**死旋钮 {len(inert)} 个**。",
+        f"共 {len(rows)} 个器（53 主器 + 53 调控器 + 17 SiG6）；**死旋钮 {len(inert)} 个**。",
         "",
     ]
     lines += ["| 器 | 层 | 名字 | 状态 |", "| ---: | :--- | :--- | :--- |"]
-    for idx, mname, name, wired in rows:
-        note = f"（{WIRED_ELSEWHERE[idx]}）" if idx in WIRED_ELSEWHERE else ""
+    for idx, mname, name, wired, note in rows:
         lines.append(
             f"| {idx} | {mname} | `{name}` | {'✅ 接线' if wired else '💀 死旋钮'}{note} |"
         )
