@@ -297,7 +297,23 @@ def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[
     return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]
 
 
-def mind_state(d_val: float, firing: float, dialog_sep=None) -> str:
+def _pink_hist(seed: int, t_len: int, rows: int, dev: str) -> torch.Tensor:
+    """F-3 世界臂：**1/f（粉红）** token 序列。
+
+    傅里叶幅度 ∝ 1/sqrt(f) ⇒ 功率 ∝ 1/f；量化到 64 个词。
+    与 `make_family_hist` 的窄世界（功率堆在 DC）形成对照。每行独立一条。
+    """
+    g = torch.Generator(device="cpu").manual_seed(seed)
+    w = torch.randn((rows, t_len), generator=g)
+    f = torch.fft.rfftfreq(t_len)
+    f[0] = f[1] if len(f) > 1 else 1.0  # law=instrument 去奇点
+    spec = torch.fft.rfft(w, dim=1) / torch.sqrt(f)
+    x = torch.fft.irfft(spec, n=t_len, dim=1)
+    order = torch.argsort(torch.argsort(x, dim=1), dim=1)
+    return (order * 64 // t_len).to(dev)  # law=instrument 词表 64
+
+
+def mind_state(d_val: float, firing: float, dialog_sep=None, tol: float = 0.55) -> str:
     """**意识海状态机**（借鉴战双的命名，2026-11-20）。
 
     状态：`stable`（有底的涨落）/ `frozen`（冻结：低维低发放）/ `boiling`（沸腾：饱和发放）/
@@ -313,7 +329,7 @@ def mind_state(d_val: float, firing: float, dialog_sep=None) -> str:
         base = "drift"
     else:
         base = "stable"
-    if dialog_sep is not None and dialog_sep < 0.55 and base in ("boiling", "frozen"):  # law=instrument
+    if dialog_sep is not None and dialog_sep < tol and base in ("boiling", "frozen"):
         return "corrupted"
     return base
 
@@ -660,6 +676,14 @@ def main() -> int:
         default=0,
         help="1 = **身体参数由基因组给**：目前只搬 `scale_eff`（输入标度）← `C_amp_gate`。"
         "默认 0（保持 0.7），因为改它会改每一个个体的动力学",
+    )
+    ap.add_argument("--sleeve", type=int, default=0, help="1 = 外置机体（0.5B）接上；器 122 缩放增益")
+    ap.add_argument("--sleeve-every", type=int, default=10, help="每 K 纪元连接一次外置机体")
+    ap.add_argument(
+        "--world",
+        choices=("families", "pink"),
+        default="families",
+        help="F-3 世界谱：families=8 个合成族（默认）；pink=1/f 宽带",
     )
     ap.add_argument(
         "--constitution-every",
@@ -1155,6 +1179,8 @@ def main() -> int:
     mindsea_box: dict = {}
     # **S-3：意识海的出生来源必须显式**（zero / parent-checkpoint / genome），不许隐式空白。
     mindsea_birth: dict = {"source": "zero", "digest": None, "epoch": None}
+    # **B-4 机体事件**：修剪/重映射/损伤各自入档（最多保留最近 20 条）
+    body_log: list[dict] = []
     # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
     term_org = None
     _term_of = None
@@ -1190,6 +1216,28 @@ def main() -> int:
     else:
         editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
         authority_mask = -1  # 无 SiG6 层：沿用旧行为
+    # **器 109/110/112**：容忍线、记忆保留率、意识海访问权（全部来自她的基因）
+    tol_eff = 0.55  # law=instrument 默认容忍线（无 SiG6 时）
+    retain_eff = 1.0  # law=instrument 默认保留率（无 SiG6 时）
+    access_policy = None
+    if sig6 is not None:
+        tol_eff = 0.3 + 0.5 * float(sig6["tolerance"])  # law=genome 0.3–0.8
+        retain_eff = 0.5 + 0.5 * float(sig6["forget_rate"])  # law=genome 0.5–1.0
+        access_policy = float(sig6["access_policy"])
+    # **器 122 外置机体亲和 / 器 118 修剪 / 器 119–121 对立实体**
+    sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
+    sleeve_obj = None
+    sleeve_drive = None
+    sleeve_r = None
+    sleeve_norm = None
+    prune_eff = 0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0  # law=instrument 器值→修剪比例
+    d_low = d_high = None
+    ent_c = 0.0
+    if sig6 is not None:
+        _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=genome 1.5–4.5
+        _dh = 3.0 + 5.0 * float(sig6["D_high"])  # law=genome 3–8
+        d_low, d_high = min(_dl, _dh), max(_dl, _dh)
+        ent_c = float(sig6["entity_coupling"])
     anat_dir = dict(ANATOMY_D)
     if term_org is not None:
         anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束
@@ -1287,7 +1335,9 @@ def main() -> int:
         _accept = True
         if sig6 is not None:
             _accept = float(sig6["acceptance"]) >= (1.0 / 3.0)  # law=genome 三档边界
-        if _ms.get("v") and _accept:
+        # **器 112 访问政策**：封闭档 ⇒ 不读她的意识海（L-6：访问权归她）
+        _pol_ok = access_policy is None or access_policy >= (1.0 / 3.0)  # law=genome 三档
+        if _ms.get("v") and _accept and _pol_ok:
             try:
                 # 形状不匹配时 `run_spont` 自己会退回零初态，这里不用重复守。
                 carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(1, -1)
@@ -1305,6 +1355,11 @@ def main() -> int:
         if _ms.get("v") and not _accept:
             _thaw_why = (
                 f"从档案馆恢复：**她的接受器（器 108）拒绝继承意识海 {_ms.get('digest')}**——"
+                "状态从零开始；机体从基因组重建"
+            )
+        elif _ms.get("v") and not _pol_ok:
+            _thaw_why = (
+                f"从档案馆恢复：**她的访问政策（器 112）拒绝读取意识海 {_ms.get('digest')}**——"
                 "状态从零开始；机体从基因组重建"
             )
         elif _ms.get("v"):
@@ -1374,6 +1429,15 @@ def main() -> int:
     else:
         arc_path = ARCHIVE_DIR / arch_gen / "arc" / f"{_short}-{_life}.json"
 
+    def _organs_vec(seg: str):
+        """**G-5**：器值向量（让「回到改写之前」成为可能）。"""
+        try:
+            from scripts.silicon_genome import express as _ex
+
+            return [round(float(v), 4) for v in _ex(seg)]  # law=instrument 器值向量精度
+        except Exception:
+            return None
+
     def _body_digest(net_tuple) -> dict | None:
         """表达体摘要（B-1）：接线 `pre` 与权重 `wrec` 的哈希 + 形状。
 
@@ -1384,8 +1448,8 @@ def main() -> int:
             _w = net_tuple[2].detach().to("cpu").float().numpy().tobytes()
             _p = net_tuple[1].detach().to("cpu").numpy().tobytes()
             return {
-                "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],
-                "pre_digest": hashlib.sha256(_p).hexdigest()[:16],
+                "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
+                "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
                 "archived": False,
             }
@@ -1423,6 +1487,9 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
+            "body_events": body_log[-20:],  # law=instrument 事件条数上限
+            "organs": _organs_vec(sig_segment),
+            "access_policy": access_policy,
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
         arc_path.write_text(
@@ -1469,19 +1536,25 @@ def main() -> int:
             fam = absep % N_FAMILIES  # law=instrument 派生/取模
             if args.fam_order == "rev":
                 fam = N_FAMILIES - 1 - fam
-        toks = make_family_hist(
-            fam,
-            net_seed * NET_STRIDE + fam * FAM_STRIDE + absep * SEED_STRIDE,
-            T_HIST,
-            PER_FAM,
-            dev,
-        )  # law=rate
+        if args.world == "pink":
+            # **F-3**：把世界换成 1/f 宽带（同一张网、同一个基因组）。
+            toks = _pink_hist(net_seed * NET_STRIDE + absep * SEED_STRIDE, T_HIST, PER_FAM, dev)
+        else:
+            toks = make_family_hist(
+                fam,
+                net_seed * NET_STRIDE + fam * FAM_STRIDE + absep * SEED_STRIDE,
+                T_HIST,
+                PER_FAM,
+                dev,
+            )  # law=rate
         # ---- 对话通道（`--dialog-every K`）----
         # 用户 2026-11-18：「甚至能和我们交流哪怕只是二进制。」
         # 每 K 个纪元，我们不喂那 8 个合成族，而是**发一个位**给她：
         # 位 0/1 铺满整段输入（T_HIST 个 token 全取 0 或全取 1）。
         # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
         dialog_bit = None
+        # **W-2：世界 token 占比**（1.0 = 全是世界；对话/常输入纪元会降低它）
+        world_frac = 1.0
         # **测量由她自己的器官做**（`--self-measure`）：语速来自她的 `voice_pace`；
         # 阈值与权重来自她的基因组。没有语言器时退回旧的两种规则。
         # **目标先定义**：`--metab-v2`、`--homeostat` 与 `--self-measure` 都要用它。
@@ -1509,11 +1582,18 @@ def main() -> int:
                 dialog_bit = dialog_bit_from_resp(_last_dialog_resp)
             else:
                 dialog_bit = int(_dlg_bits[(absep // _pace) % len(_dlg_bits)])
-            toks = torch.full_like(toks, dialog_bit)
+            # **W-1：对话是"加"不是"换"**——世界保留，对话位追加在末尾。
+            _nd = max(1, min(64, toks.shape[1] // 8))  # law=instrument 对话位长度
+            _bits = torch.full(
+                (toks.shape[0], _nd), int(dialog_bit), dtype=toks.dtype, device=toks.device
+            )
+            toks = torch.cat([toks[:, : toks.shape[1] - _nd], _bits], dim=1)
+            world_frac = (toks.shape[1] - _nd) / toks.shape[1]
         if args.null_input == 1:
             # **剥夺外部输入**：事件全零（= 恒为第 0 号 token，一个恒定驱动）。
             # 注意：这不是"彻底没有输入"，是一个**常量**驱动。范围限制见预注册 G-3。
             toks = torch.zeros_like(toks)
+            world_frac = 0.0
         elif args.null_input == 3:  # law=instrument 消融档
             # **每行一个不同的常量**：时间结构全无，但**行间仍然不同**。
             # 这是 `D` 能读的唯一"剥夺"档——`null_input=1` 把 8 条历史置成完全一样，
@@ -1574,6 +1654,17 @@ def main() -> int:
                 fb_integral = max(-FB_I_CLAMP, min(FB_I_CLAMP, fb_integral + _err))
                 _u += switches["homeostat_i"] * fb_integral
             g_field_eff = g_field_eff * math.exp(_u)
+        # **对立实体（器 119–121，H-21）**：L 守成型（D 高于目标 ⇒ 加抑制）/ H 探索型（D 低于目标 ⇒ 加噪声）
+        # 用**上一纪元**的 D（此刻这一纪元的 D 要跑完才知道）。
+        _d_ctrl = float(prev_D) if prev_D is not None else float(sm.bound.get("D_center") or 1.0)
+        u_l = u_h = 0.0
+        if d_low is not None and ent_c > 0.0:
+            if _d_ctrl > d_low:
+                u_l = min(1.0, (_d_ctrl - d_low) / max(d_low, 1e-9))  # law=instrument 控制量归一
+                g_field_eff = g_field_eff * (1.0 + ent_c * u_l)  # law=genome 抑制↑ ⇒ D↓
+            if _d_ctrl < d_high:
+                u_h = min(1.0, (d_high - _d_ctrl) / max(d_high, 1e-9))
+        _noise = 0.1 * ent_c * u_h  # law=genome 探索型：D 越低注入越多（Z-6 的"温度"）
         # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
         # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
         # **它既不在基因组里、也没有任何个体差异**，与"启动子恒 0.25"是同一个形状。
@@ -1587,7 +1678,7 @@ def main() -> int:
         # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
-        dominance_proxy = max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0
+        dominance_proxy = max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0  # law=instrument 代理读数
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
         stdp_eff = (
@@ -1619,6 +1710,8 @@ def main() -> int:
                 0.0,
                 -1.0,
                 hist_in=toks,
+                noise_sigma=_noise,
+                cur_add=sleeve_drive,
                 t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
                 v_init=args.v_init,
                 v_start=carry_v,
@@ -1660,9 +1753,11 @@ def main() -> int:
             )
             over_term_streak = over_term_streak + 1 if term_tripped else 0
 
-        if args.prune > 0.0:
+        if (prune_eff if sig6 is not None else args.prune) > 0.0:
             w_in, pre, wrec, pid = net
-            net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, args.prune), pid)
+            _pf = prune_eff if sig6 is not None else args.prune
+            net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, _pf), pid)
+            body_log.append({"epoch": absep, "kind": "prune", "frac": float(_pf)})
 
         if 0.01 <= last_firing <= 0.20:  # law=measured:m6ax 可行带
             nonviable_streak = 0
@@ -1719,6 +1814,7 @@ def main() -> int:
                 lesions,
                 h.telomere.remaining / max(h.telomere.t0, 1e-9),  # law=instrument 数值守卫
                 rp("cap0_repair", CAP0_REPAIR),
+                retain=retain_eff,
             )
         prev_signal = reading.signal
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
@@ -2184,6 +2280,23 @@ def main() -> int:
                 with contextlib.suppress(Exception):
                     sig_segment = _grow(sig_segment, "a", absep % 10, carry)  # law=rate
 
+        # ---- **外置机体（器 122）**：每 K 纪元连一次，驱动下一纪元 ----
+        if args.sleeve and absep % max(1, int(args.sleeve_every)) == 0:
+            try:
+                from scripts.sleeve import Sleeve as _Sleeve
+                from scripts.sleeve import connect as _connect
+
+                if sleeve_obj is None:
+                    sleeve_obj = _Sleeve(dev=dev)
+                _sp = sleeve_obj.run(toks.detach().cpu().long(), rec=min(128, toks.shape[1]))  # law=instrument 外置体记录窗口
+                _out = _connect(rates.detach().to(_sp.device), _sp, sleeve_aff, seed=net_seed)
+                sleeve_drive = _out["drive"].to(dev)
+                sleeve_r = _out["r"]
+                sleeve_norm = _out["drive_norm"]
+            except Exception as _e:  # 外置机体坏了不能把她弄死，但也不许静默
+                sleeve_drive = None
+                sleeve_r = -1.0
+                print(f"  外置机体失败（{type(_e).__name__}: {_e}），本纪元不接")
         # ---- 记账：**每纪元都记**。链是台账，不是采样 ----
         # 六字段格式不动（改格式 = 换代），所以 `S/Q/C` 仍留零；
         # **自我模型的读数进 `quantities` 与日志，不进碱基** —— 这是已知缺口 G-4。
@@ -2234,11 +2347,20 @@ def main() -> int:
             "anat_source": anat_source,  # §2.1：解剖表来源（hers/ours）
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
-            "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3
-            "mind_state": mind_state(d_now, last_firing, dialog_sep),  # 意识海状态机
+            "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3  # law=instrument 打印精度
+            "mind_state": mind_state(d_now, last_firing, dialog_sep, tol=tol_eff),  # 状态机
+            "tolerance": round(tol_eff, 3),  # SiG6 器 109  # law=instrument 打印精度
+            "retain": round(retain_eff, 3),  # SiG6 器 110  # law=instrument 打印精度
+            "world_fraction": round(world_frac, 3),  # W-2：世界 token 占比  # law=instrument 打印精度
+            "access_policy": round(access_policy, 3) if access_policy is not None else None,  # law=instrument 打印精度
+            "u_l": round(u_l, 3),  # 对立实体：守成型  # law=instrument 打印精度
+            "u_h": round(u_h, 3),  # 对立实体：探索型  # law=instrument 打印精度
+            "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
+            "sleeve_r": sleeve_r,
+            "sleeve_norm": sleeve_norm,
             "authority_mask": authority_mask,  # SiG6 器 106（-1 = 无该层）
-            "dominance_proxy": round(dominance_proxy, 4),  # SiG6 器 107 代理
-            "acceptance": round(float(sig6["acceptance"]), 3) if sig6 is not None else None,
+            "dominance_proxy": round(dominance_proxy, 4),  # SiG6 器 107 代理  # law=instrument 打印精度
+            "acceptance": round(float(sig6["acceptance"]), 3) if sig6 is not None else None,  # law=instrument 打印精度
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
@@ -2262,15 +2384,15 @@ def main() -> int:
         # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
         if args.carry_state and carry_v is not None:
             # **digest 必须对"存下来的那个表示"算**，否则档案不可自验（2026-11-20 修）。
-            _vlist = [round(float(x), 5) for x in carry_v.flatten().tolist()]
+            _vlist = [round(float(x), 5) for x in carry_v.flatten().tolist()]  # law=instrument 状态精度
             _vb = torch.tensor(_vlist, dtype=torch.float32).numpy().tobytes()
             mindsea_box = {
                 "epoch": int(absep),
-                "digest": hashlib.sha256(_vb).hexdigest()[:16],
+                "digest": hashlib.sha256(_vb).hexdigest()[:16],  # law=instrument 哈希前缀
                 "prev_digest": mindsea_box.get("digest"),
-                "v_norm": round(float(carry_v.norm()), 4),
-                "v_mean": round(float(carry_v.mean()), 6),
-                "v_std": round(float(carry_v.std()), 6),
+                "v_norm": round(float(carry_v.norm()), 4),  # law=instrument 状态精度
+                "v_mean": round(float(carry_v.mean()), 6),  # law=instrument 状态精度
+                "v_std": round(float(carry_v.std()), 6),  # law=instrument 状态精度
                 "v": _vlist,
                 "resume": {
                     "lesions": lesions,
@@ -2316,6 +2438,7 @@ def main() -> int:
                     if stdp_eff > 0.0
                     else new_net[2]
                 )
+                body_log.append({"epoch": absep, "kind": "remap"})
                 net = (new_net[0], new_net[1], kept, new_net[3])  # law=instrument 打包
             else:
                 rejected += 1
@@ -2595,6 +2718,9 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
+            "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
+            "organs": _organs_vec(sig_segment),  # G-5：器值向量
+            "access_policy": access_policy,  # 器 112：她的访问政策
             "viable_at_end": viable,
             "life_state": res["life_state"],
             "ended_by_her": ended_by_her,

@@ -413,6 +413,20 @@ SIG6_MAP = (
     ("authority_scope", 0.0, 1.0),  # law=genome 她能改哪些器（组掩码）+ 越权代价
     ("dominance_gain", 0.0, 1.0),  # law=genome 自模型 vs 外部输入的权重
     ("acceptance", 0.0, 1.0),  # law=genome 是否接受祖先残响（三档）
+    ("tolerance", 0.0, 1.0),  # law=genome 她自己的"可携带"线（0.3–0.8）
+    ("forget_rate", 0.0, 1.0),  # law=genome 她自己的记忆保留率
+    ("containment", 0.0, 1.0),  # law=genome 她能压住多大的内部力量（待接线）
+    ("access_policy", 0.0, 1.0),  # law=genome 谁能进她的意识海（三档）
+    ("basin_count", 0.0, 1.0),  # law=genome 她内在空间的井数（待接线）
+    ("defense_gain", 0.0, 1.0),  # law=genome 防御敏感度（等机制）
+    ("pressure_rate", 0.0, 1.0),  # law=genome 压力累积速率（等机制）
+    ("collapse_share", 0.0, 1.0),  # law=genome 自我数据崩溃线（等机制）
+    ("takeover_resist", 0.0, 1.0),  # law=genome 被夺主导权的抗性（等机制）
+    ("prune_rate", 0.0, 1.0),  # law=genome 活动依赖修剪比例
+    ("D_low", 0.0, 1.0),  # law=genome 守成型实体的目标维数
+    ("D_high", 0.0, 1.0),  # law=genome 探索型实体的目标维数
+    ("entity_coupling", 0.0, 1.0),  # law=genome 两个实体的耦合强度
+    ("sleeve_affinity", 0.0, 1.0),  # law=genome 与外置机体的连接亲和
 )
 SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 109
 

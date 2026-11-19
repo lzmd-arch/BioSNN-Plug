@@ -123,6 +123,7 @@ def run_spont(
     record_len: int = T_LATE,
     v_add: torch.Tensor | None = None,
     noise_sigma: float = 0.0,
+    cur_add: torch.Tensor | None = None,
     g_field: float = G_FIELD,
     field_radius: int = 32,
     hetero_tau: float = 0.0,
@@ -297,6 +298,8 @@ def run_spont(
         )
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        if cur_add is not None:
+            cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         nv = leak * v + cur + rec - z * 0.5
         if noise_sigma > 0.0:
             # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
@@ -401,6 +404,8 @@ def run_spont(
                 rec = rec * gain.unsqueeze(0)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        if cur_add is not None:
+            cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         nv = leak * v + cur + rec - z * 0.5
         if noise_sigma > 0.0:
             # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
