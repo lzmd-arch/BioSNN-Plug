@@ -112,7 +112,11 @@ def _one(idx: int, parent: str | None, budget_s: float) -> dict:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=max(60.0, min(budget_s, 3600.0)),
+            # **单代超时不能封顶在 1 小时**：6000 纪元 × ~3.8 s ≈ 6.3 小时。
+            # 2026-11-18 的 24 小时就是被这一行毁掉的——25 代全部在 1 小时被砍，
+            # result.json 没写、日志没有行、`parent` 永远没设上，
+            # **24 小时换来 25 次"同一位重新出生"，没有一条世系。**
+            timeout=max(60.0, min(budget_s, EPOCHS_PER_LIFE * 10.0)),
         )
         tail = (p.stdout or "")[-800:]
     except subprocess.TimeoutExpired:
