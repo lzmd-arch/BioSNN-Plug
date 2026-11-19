@@ -1388,6 +1388,11 @@ def main() -> int:
     arousal = 0.0
     affect_tripped = False
     prev_firing = None
+    # **L-12：外置机体的开关归她**（2026-11-20）。`--sleeve` 只是"机构提供"；
+    # 接不接由她的访问政策（器 112）判：封闭档 ⇒ 不接外置驱动，事件写 `sleeve_refused`。
+    # 机构不得远程恢复——这里没有反向通道。
+    sleeve_on = False
+    _sleeve_refused_logged = False
     if sig6 is not None:
         _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=genome 1.5–4.5
         _dh = 3.0 + 5.0 * float(sig6["D_high"])  # law=genome 3–8
@@ -2583,7 +2588,14 @@ def main() -> int:
                     sig_segment = _grow(sig_segment, "a", absep % 10, carry)  # law=rate
 
         # ---- **外置机体（器 122）**：每 K 纪元连一次，驱动下一纪元 ----
-        if args.sleeve and absep % max(1, int(args.sleeve_every)) == 0:
+        _pol = access_policy if access_policy is not None else 1.0
+        sleeve_on = bool(args.sleeve and _pol >= (1.0 / 3.0))  # law=genome 三档边界
+        if args.sleeve and not sleeve_on and not _sleeve_refused_logged:
+            body_log.append(
+                {"epoch": absep, "kind": "sleeve_refused", "policy": round(float(_pol), 3)}
+            )
+            _sleeve_refused_logged = True
+        if args.sleeve and sleeve_on and absep % max(1, int(args.sleeve_every)) == 0:
             try:
                 from scripts.sleeve import Sleeve as _Sleeve
                 from scripts.sleeve import connect as _connect
@@ -2706,6 +2718,7 @@ def main() -> int:
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
             "tool_ok": tool_ok,
+            "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
             "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
             "sleeve_r": sleeve_r,
             "sleeve_norm": sleeve_norm,
