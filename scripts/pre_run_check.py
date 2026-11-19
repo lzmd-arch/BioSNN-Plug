@@ -12,8 +12,11 @@
 
 用法：
 
-    python scripts/pre_run_check.py            # 只看
-    python scripts/pre_run_check.py --strict   # 有占用就返回非零，长跑脚本可以 `&&` 起来
+    python scripts/pre_run_check.py                 # 有占用就返回非零（默认严格）
+    python scripts/pre_run_check.py --allow-busy    # 明知有占用也放行（只保留显存硬检查）
+
+**默认严格**：长训期间这张卡上不许跑别的东西。`--allow-busy` 是给我们
+**有意并行跑多个探针**时用的——放行的只是"有进程"，显存不够仍然判红。
 """
 
 from __future__ import annotations
@@ -70,8 +73,11 @@ def main() -> int:
     for h in hits[:10]:
         print(f"  ⚠ {h}")
     if hits:
-        print("  ↑ 长训前必须关掉这些（训练期间这张卡上不许跑别的东西，15× 的差别）")
-        ok = False
+        if args.allow_busy:
+            print("  ↑ **放行**（--allow-busy）：明知有占用；显存检查仍然有效")
+        else:
+            print("  ↑ 长训前必须关掉这些（训练期间这张卡上不许跑别的东西，15× 的差别）")
+            ok = False
 
     print("\n判：", "✅ 可以开长跑" if ok else "❌ 先清干净再跑")
     return 0 if ok else 1
