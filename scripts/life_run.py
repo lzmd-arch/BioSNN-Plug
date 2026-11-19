@@ -262,6 +262,39 @@ def metabolic_state(
     return float(e.mean())
 
 
+def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[float]]:
+    """多峰维读数（宪章 §5.4）：随机投影取前 `k` 个主方向，逐方向算双峰系数。
+
+    `BC = (偏度² + 1) / 峰度`：单峰 ≈ 0.5，双峰 > 0.555。
+    **不用 `eigh(N×N)`**：N=7812 时那是 61M 个元素、每纪元做一次不现实。
+    随机投影（Halko）只要 `x @ Ω` 与一次 `k×N` 的 SVD。
+    """
+    x = snaps.reshape(-1, snaps.shape[1]).float()
+    if x.shape[0] > 2048:
+        step = (x.shape[0] + 2047) // 2048
+        x = x[::step]
+    x = x - x.mean(0, keepdim=True)
+    if x.shape[0] < 4:
+        return 0, [1.0] * k
+    g = torch.Generator(device=x.device).manual_seed(seed)
+    om = torch.randn(x.shape[1], k, generator=g, device=x.device)
+    q, _ = torch.linalg.qr(x @ om)
+    _u, _s, vh = torch.linalg.svd(q.T @ x, full_matrices=False)
+    dirs = vh.T
+    bcs = []
+    for j in range(dirs.shape[1]):
+        v = x @ dirs[:, j]
+        s = v.std(unbiased=True)
+        if float(s) < 1e-12:
+            bcs.append(1.0)
+            continue
+        z = (v - v.mean()) / s
+        skew = float((z**3).mean())
+        kurt = float((z**4).mean())
+        bcs.append((skew**2 + 1.0) / max(kurt, 1e-9))
+    return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]
+
+
 def prune_activity_dependent(
     wrec: torch.Tensor, pre: torch.Tensor, snaps: torch.Tensor, frac: float
 ) -> torch.Tensor:
@@ -1113,6 +1146,11 @@ def main() -> int:
     #: **闭环会话的上一句**：她自己上一次的响应指纹。`None` = 还没说过话，
     #: 第一次仍用种子位（否则回路无法启动）。
     _last_dialog_resp: list[float] | None = None
+    # **活读数**（宪章 §4.3/§5.4）：对话指纹历史与多峰维读数。
+    # 每 `--constitution-every` 纪元算一次，写进当纪元的 `quantities`。
+    dlg_hist: list[tuple[int, list[float]]] = []
+    bc_state: tuple[int, list[float]] | None = None
+    dialog_sep: float | None = None
     #: **她自己的状态特征历史**：自参照阈值的尺子（`--self-measure`）。
     _feat_hist: list[float] = []  # law=instrument 冷启动窗口 8 条
     fam_skill: dict[int, float] = {}  # 她在每个家族上的技能分（注意门的输入）
@@ -1835,10 +1873,39 @@ def main() -> int:
                 spend=float(read_cost + collapse_cost + telo_cost),
                 income=bool(args.metab_income),
             )
+            # §5.4 多峰维：同一节奏算，避免每纪元一次 SVD。
+            bc_state = cloud_bc(snaps, seed=absep)
+            # §4.3 对话可分辨：跨位对 / 同位对的余弦距离比（>1 分得开，≈1 瞎猜）。
+            _c = _s = 0.0
+            _nc = _ns = 0
+            for _i in range(len(dlg_hist)):
+                _bi, _a = dlg_hist[_i]
+                for _j in range(_i + 1, len(dlg_hist)):
+                    _bj, _bb = dlg_hist[_j]
+                    _d = 1.0 - sum(float(u) * float(v) for u, v in zip(_a, _bb, strict=False))
+                    if _bi != _bj:
+                        _c += _d
+                        _nc += 1
+                    else:
+                        _s += _d
+                        _ns += 1
+            if _nc and _ns and _s > 1e-12:
+                dialog_sep = (_c / _nc) / (_s / _ns)
+            _vios, _warns = live_violations(
+                e_now=float(last_e),
+                firing=float(last_firing),
+                spend=float(read_cost + collapse_cost + telo_cost),
+                income=bool(args.metab_income),
+                multi=bc_state[0],
+                dialog_sep=dialog_sep,
+            )
             _why = "；".join(_vios + _warns) if (_vios or _warns) else "无"
             h.mark_event("constitution", reason=_why[:240])
             if _vios:
                 print(f"  违宪扫描（纪元 {absep}）：{_why}")
+            if bc_state:
+                print(f"    多峰维 {bc_state[0]}/8；对话可分辨 {dialog_sep}")
+        bc_multi, bc_list = bc_state if bc_state else (0, [])
 
         # ---- 损伤（三个源，全是她会真遇到的）----
         new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta
@@ -1914,6 +1981,10 @@ def main() -> int:
             _rm = rates.mean(0)
             _q = max(1, _rm.numel() // 4)  # law=instrument 指纹分块
             _resp = [round(float(_rm[i * _q : (i + 1) * _q].mean()), 5) for i in range(4)]
+        if dialog_bit is not None:
+            dlg_hist.append((int(dialog_bit), _resp))
+            if len(dlg_hist) > 400:
+                dlg_hist.pop(0)
         obs = {
             "epoch": absep,
             "D": d_now,
@@ -1945,6 +2016,9 @@ def main() -> int:
             "famskill": round(fam_skill.get(fam, 0.0), 4),  # law=instrument 打印精度
             "dialog_bit": dialog_bit,
             "dialog_resp": _resp,
+            "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
+            "BC": bc_list,
+            "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,

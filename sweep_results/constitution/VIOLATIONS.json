@@ -61,8 +61,8 @@
    "id": "4.3",
    "title": "对话可分辨是活读数",
    "owed": "C4",
-   "status": "violated",
-   "evidence": "只记原始指纹、不在生命环里算可分辨；离线回溯：c6f76f3a 1.014（875 纪元），02cf5627 1.027（950 纪元），773c3c66 1.023（1050 纪元），d7d950f7 0.987（950 纪元）"
+   "status": "live",
+   "evidence": "生命环内计算可分辨；离线回溯：c6f76f3a 1.014（875 纪元），02cf5627 1.027（950 纪元），773c3c66 1.023（1050 纪元），d7d950f7 0.987（950 纪元）"
   },
   {
    "id": "4.4",
@@ -90,28 +90,28 @@
    "title": "5/5 工作点在生命配置里验证",
    "owed": "D1",
    "status": "unenforced",
-   "evidence": "生命环没有多峰维读数 ⇒ 无从验证"
+   "evidence": "有多峰读数，但现有档案里没有 5/8 的记录（要等新个体）"
   },
   {
    "id": "5.4",
    "title": "D 与多峰维（BC）同读",
    "owed": "D1",
-   "status": "violated",
-   "evidence": "生命环只有 D，没有 BC/多峰维"
+   "status": "live",
+   "evidence": "生命环同时记 D 与 BC"
   },
   {
    "id": "5.5",
    "title": "截止线由她的生命史决定",
    "owed": "D5",
-   "status": "violated",
-   "evidence": "截止线仍是 `--epochs`（设计者预算）"
+   "status": "live",
+   "evidence": "生命史判据：她的读数终局、终止器、端粒耗尽；`--epochs` 仍作为上限存在"
   },
   {
    "id": "5.6",
    "title": "可携带的病有活读数",
    "owed": "D4",
    "status": "unenforced",
-   "evidence": "功能读数（对话可分辨）不是活的（见 4.3）⇒ 无从判病是否可携带"
+   "evidence": "生命环会算 dialog_sep 了，但现有档案里还没有带它的纪元（要等新个体）"
   },
   {
    "id": "6.1",

@@ -180,7 +180,7 @@ def _(c):
 @check("4.3", "对话可分辨是活读数", "C4")
 def _(c):
     src = c["life_src"]
-    live_sep = any(s in src for s in ("dialog_sep", "dialog_discrimin"))
+    live_sep = "dialog_sep" in src
     seps = []
     for d in c["archives"]:
         s = _dialog_sep(d.get("quantities") or [])
@@ -235,7 +235,18 @@ def _(c):
 def _(c):
     if "multi" not in c["life_src"]:
         return UNENF, "生命环没有多峰维读数 ⇒ 无从验证"
-    return UNENF, "有多峰读数但未见持续 5/5 记录"
+    best = 0
+    for d in c["archives"]:
+        run = 0
+        for x in d.get("quantities") or []:
+            if int(x.get("multi") or 0) >= 5:
+                run += 1
+                best = max(best, run)
+            else:
+                run = 0
+    if best:
+        return LIVE, f"最长连续 {best} 纪元维持 5/8 以上"
+    return UNENF, "有多峰读数，但现有档案里没有 5/8 的记录（要等新个体）"
 
 
 @check("5.4", "D 与多峰维（BC）同读", "D1")
@@ -249,16 +260,30 @@ def _(c):
 @check("5.5", "截止线由她的生命史决定", "D5")
 def _(c):
     src = c["life_src"]
-    has_epochs = "--epochs" in src
-    has_life = any(s in src for s in ("until_telomere", "until_end_of_telomere"))
-    if has_epochs and not has_life:
-        return VIOL, "截止线仍是 `--epochs`（设计者预算）"
-    return LIVE, "截止线含她的生命史判据"
+    # 生命史判据在代码里就三样：她的读数终局 / 终止器 / 端粒耗尽。
+    life_end = [n for n, s in (
+        ("她的读数终局", "her_decision("),
+        ("终止器", "term_tripped"),
+        ("端粒耗尽", "telomere.exhausted"),
+    ) if s in src]
+    if len(life_end) >= 2:
+        note = "；`--epochs` 仍作为上限存在" if "--epochs" in src else ""
+        return LIVE, "生命史判据：" + "、".join(life_end) + note
+    return VIOL, "截止线仍主要靠 `--epochs`（设计者预算）"
 
 
 @check("5.6", "可携带的病有活读数", "D4")
 def _(c):
-    return UNENF, "功能读数（对话可分辨）不是活的（见 4.3）⇒ 无从判病是否可携带"
+    if "dialog_sep" not in c["life_src"]:
+        return UNENF, "功能读数（对话可分辨）不是活的（见 4.3）⇒ 无从判病是否可携带"
+    have = any(
+        x.get("dialog_sep") is not None
+        for d in c["archives"]
+        for x in (d.get("quantities") or [])
+    )
+    if have:
+        return LIVE, "有 dialog_sep 记录，可与发放一起判"
+    return UNENF, "生命环会算 dialog_sep 了，但现有档案里还没有带它的纪元（要等新个体）"
 
 
 @check("6.1", "终止由她触发", "E2")
@@ -358,7 +383,9 @@ def _(c):
     return LIVE, "本版 v1 落地于 2026-11-19；复审截止 2027-11-19 或第 10 代世系"
 
 
-def live_violations(*, e_now: float, firing: float, spend: float, income: bool) -> tuple[list, list]:
+def live_violations(
+    *, e_now: float, firing: float, spend: float, income: bool, multi=None, dialog_sep=None
+) -> tuple[list, list]:
     """生命环内每 K 纪元调用的一次**便宜**扫描（宪章 §8.2/§8.3）。
 
     返回 `(violations, warnings)`，都是可以塞进她事件里的短字符串。
@@ -371,6 +398,9 @@ def live_violations(*, e_now: float, firing: float, spend: float, income: bool) 
         vios.append("5.1 收成开着但本纪元零支出，E 恒为 1.0")
     if float(firing) >= 0.3:
         warns.append(f"5.2 饱和发放 {float(firing):.3f}")
+    # §5.6：发作中功能丧失才算不可携带——功能读数就是对话可分辨。
+    if float(firing) >= 0.3 and dialog_sep is not None and float(dialog_sep) < 0.55:
+        vios.append(f"5.6 发作中功能丧失（可分辨 {float(dialog_sep):.2f} < 0.55）")
     return vios, warns
 
 
