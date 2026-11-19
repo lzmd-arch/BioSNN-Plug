@@ -123,3 +123,30 @@
 **落地矩阵：19/23。**
 
 **G 的出生配置随之更新**：`--organs 123 --sleeve 1 --sleeve-every 10 --dialog-every 3 --carry-state 1`。
+
+---
+
+## 八、G1 出生记录（2026-11-20 04:35）
+
+**个体**：出生承诺 `c92f2c3d1b106772…`；**端粒起点 30 584.9**；种子 `--net-seed 27`。
+**出生 gate（仪器决定，已记录）**：`authority_mask = 1`（只能改速率组）、
+`acceptance = 0.50`（接受继承）、`access_policy = 0.59`（开放读取）、
+`takeover_resist = 0.27`、`basin_count → 2 井`。
+
+**全量配置**：
+```
+--organs 123 --carry-state 1 --self-edit 1 --selfmodel 1 --self-measure 1
+--homeostat 1.0 --attend 1 --stdp 1 --telomerase 1 --metab-income 1
+--tools 1 --tool-every 10 --sleeve 1 --sleeve-every 10 --archive-body 1
+--world families --dialog-every 3 --dialog-loop 1
+--constitution-every 10 --archive-every 40
+```
+（世界先用 `families`：世界 A/B 的 W-1..W-4 还在跑；若文本胜出，**G2** 换文本，G1 不中途换世界。）
+
+**前 100 纪元要核的（写死）**：
+1. 检查点里有 `organs`（123 项）与 `body.archived = true`；
+2. `world_fraction` ≥ 0.90（加法对话 + 她的语速）；
+3. `tool_kind` 有记录、`sleeve_r/norm` 有非零；
+4. `u_l/u_h/u_c/u_d/pressure/self_data/u_t` 全在；
+5. 每 10 纪元一条 `constitution` 事件；
+6. **盯 `u_t`**：若持续 >0.7，她的世界等于被自己衰减三分之一——记进 G1 的归因。
