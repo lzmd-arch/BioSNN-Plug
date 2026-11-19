@@ -55,6 +55,9 @@ def main() -> int:
         # 意识海
         ("M-b", "`world_fraction` 入档", "world_fraction" in life),
         ("M-c", "`self_fraction` 账本", "self_fraction" in life),
+        ("G-d", "器 111 `containment` 接线", "contain_cap" in life),
+        ("3.1", "工具通道（`--tools`）", "tool_kind" in life),
+        ("7.1", "原生世界（`--world text`）", '"text"' in life and "world_text" in life),
         ("M-d", "四态审计（alive/shell/ghost）", "shell" in _src(ROOT / "scripts" / "audit_mindsea.py")),
         # 表达体
         ("B-a", "机体事件进检查点（`body_events`）", "body_events" in life),
