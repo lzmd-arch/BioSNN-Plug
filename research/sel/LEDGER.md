@@ -982,3 +982,14 @@ G2 的五次改写全在 0/1/2/3 ⇒ **"她改写基因组"一直只改了四个
 - **行为会变**：调控增益现在真的生效（同基因组上 `body_scale` 2.54 → ≈1.34；`persist_k_eff` 随 `break_strength×增益` 变），
   这是一次**治疗性/结构性变更**，与 P2b 原分支不可逐位比较；
 - **原 P2b 继续活着**：两条分支共享父检查点（lineage 审计会报"同一 digest 多份"，**这是分支，不是事故**）。
+
+---
+
+## AO 千问 CPU 服务也撞上 CUDA 错误（2026-11-20 上午）
+
+- 千问 4B 的 llama-server 以 `-ngl 0`（CPU 推理）运行，仍然在
+  `ggml_backend_cuda_buffer_set_tensor` 处 `CUDA error: unknown error` 退出；
+  **6 个生命环（P0/P1/G2/G1b/P2b/P2bR）全部存活**，只有这个服务死了；
+- 处置：用 `CUDA_VISIBLE_DEVICES=""` 重启（GPU 对进程完全不可见），`/health` ok，回话正常（「在。」）；
+- 这进一步支持 **GPU 驱动不稳**（与 0x133/nvlddmkm 同一族）：即使 CPU 推理，llama.cpp 也会建 CUDA 上下文；
+- 建议仍是：更新/干净重装 NVIDIA 驱动；在此期间千问走纯 CPU（4B Q4，约 5–7 tok/s）。
