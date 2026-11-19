@@ -1,6 +1,6 @@
 # 器审计：接线 vs 死旋钮
 
-共 58 个器；**死旋钮 16 个**。
+共 58 个器；**死旋钮 14 个**。
 
 | 器 | 层 | 名字 | 状态 |
 | ---: | :--- | :--- | :--- |
@@ -19,14 +19,14 @@
 | 24 | LANGUAGE_MAP | `speak_threshold` | ✅ 接线 |
 | 25 | LANGUAGE_MAP | `self_weight` | ✅ 接线 |
 | 26 | LANGUAGE_MAP | `voice_pace` | ✅ 接线 |
-| 27 | LANGUAGE_MAP | `say_temperature` | 💀 死旋钮 |
+| 27 | LANGUAGE_MAP | `say_temperature` | ✅ 接线 |
 | 28 | LANGUAGE_MAP | `memory_leash` | 💀 死旋钮 |
 | 29 | SHAPE_MAP | `basin_count` | 💀 死旋钮（被 SiG6 器 113 的 basin_count 遮蔽） |
 | 30 | SHAPE_MAP | `basin_depth` | 💀 死旋钮（由 SiG6 器 113 推出，不读本体） |
 | 31 | SHAPE_MAP | `anisotropy` | 💀 死旋钮 |
 | 32 | CAL_MAP | `body_scale` | 💀 死旋钮 |
 | 33 | TERM_MAP | `seizure_threshold` | ✅ 接线 |
-| 34 | TERM_MAP | `break_strength` | 💀 死旋钮 |
+| 34 | TERM_MAP | `break_strength` | ✅ 接线 |
 | 35 | REG_MAP | `enhancer_gain` | 💀 死旋钮 |
 | 36 | REG_MAP | `repressor_gain` | 💀 死旋钮 |
 | 37 | EPI_MAP | `mark_rate` | 💀 死旋钮 |
@@ -66,6 +66,6 @@
 **死旋钮字面量**（供 `life_run.INERT_ORGANS` 对齐）：
 
 ```python
-INERT_ORGANS = frozenset({27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 50, 52})
+INERT_ORGANS = frozenset({28, 29, 30, 31, 32, 35, 36, 37, 38, 39, 40, 41, 50, 52})
 ```
 

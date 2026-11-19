@@ -145,7 +145,9 @@ SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere
 # 这些器的名字在生命环/引擎里**没有任何读取点**。她可以改（绝对授权），但**不能拿 D 验证**——
 # D 不可能动，验证会把她本来正确的方向误判成"在我身上不通"（P0 的 34/35/52 就是这样被回退的）。
 # 注意：42–49（anat_*_dn/up）是**动态字段名**（`anat_{o}_up`），它们是接线的，不在此列。
-INERT_ORGANS = frozenset({27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 50, 52})
+# 2026-11-20 第二轮接线：27 `say_temperature`（千问温度）、34 `break_strength`（终止持续性）
+# 已接 ⇒ 移出死旋钮清单。
+INERT_ORGANS = frozenset({28, 29, 30, 31, 32, 35, 36, 37, 38, 39, 40, 41, 50, 52})
 #: 引擎只认这几档池数（`pool_id` 的分区实现）
 POOL_CHOICES = (1, 2, 4, 8)  # law=instrument 引擎支持的分档
 
@@ -754,7 +756,9 @@ def main() -> int:
         help="1 = **身体参数由基因组给**：目前只搬 `scale_eff`（输入标度）← `C_amp_gate`。"
         "默认 0（保持 0.7），因为改它会改每一个个体的动力学",
     )
-    ap.add_argument("--sleeve", type=int, default=0, help="1 = 外置机体（0.5B）接上；器 122 缩放增益")
+    ap.add_argument(
+        "--sleeve", type=int, default=0, help="1 = 外置机体（0.5B）接上；器 122 缩放增益"
+    )
     ap.add_argument(
         "--archive-body",
         type=int,
@@ -1000,7 +1004,9 @@ def main() -> int:
         "黑名单不再禁止、访问政策强制开放、历史写回可动 SiG 拥有的字段。"
         "**边界**：她的世界是模拟；操作系统/网络不在其中（我们不在她的世界里）。",
     )
-    ap.add_argument("--pool-cross", type=float, default=0.0, help="多实体：池间相互抑制（默认 0 = 旧行为）")
+    ap.add_argument(
+        "--pool-cross", type=float, default=0.0, help="多实体：池间相互抑制（默认 0 = 旧行为）"
+    )
     ap.add_argument("--pool-fat", type=float, default=0.0, help="多实体：各池疲劳（默认 0）")
     ap.add_argument("--pool-own", type=float, default=0.0, help="多实体：每个池自己的场（默认 0）")
     ap.add_argument("--pool-rho", type=float, default=0.9, help="多实体：疲劳时间常数")
@@ -1337,6 +1343,7 @@ def main() -> int:
     # 0.22 / 0.07 交替（种子 4 的终止器探针因此永远判不出来）。现在看最近
     # `persist_k` 个纪元的**均值**；窗口没填满不判。
     term_win: list[float] = []
+    persist_k_eff = persist_k  # 器 34 接线后的实际窗口（默认=基因组给的 persist_k）
     term_tripped = False
     over_term_streak = 0  # 窗口均值越线已持续几个纪元（只用于报告）
     if args.sig and sig_segment:
@@ -1411,7 +1418,9 @@ def main() -> int:
                 tool_app = float(_to.get("tool_appetite", 0.0))
         except Exception:
             tool_app = 0.0
-    prune_eff = 0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0  # law=instrument 器值→修剪比例
+    prune_eff = (
+        0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0
+    )  # law=instrument 器值→修剪比例
     d_low = d_high = None
     ent_c = 0.0
     contain_cap = 0.6 + 0.4 * float(sig6["containment"]) if sig6 is not None else None  # law=genome
@@ -1611,9 +1620,7 @@ def main() -> int:
                 f"{_body_note}"
             )
         else:
-            _thaw_why = (
-                f"从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
-            )
+            _thaw_why = f"从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
         h.mark_event("thaw", reason=_thaw_why)
         lesions = float(st.get("lesions", 0.0))
         debt = int(st.get("debt", 0))
@@ -1648,9 +1655,9 @@ def main() -> int:
     _parent_digest = (_ms0.get("digest") if _ms0 else None) or mindsea_box.get("digest")
     _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
     _parent_branch = _ms0.get("branch_id") if _ms0 else None
-    _branch_id = hashlib.sha256(
-        f"{_parent_digest or 'root'}|{birth_commit}".encode()
-    ).hexdigest()[:16]  # law=instrument 哈希前缀
+    _branch_id = hashlib.sha256(f"{_parent_digest or 'root'}|{birth_commit}".encode()).hexdigest()[
+        :16
+    ]  # law=instrument 哈希前缀
     _lineage_hash = hashlib.sha256(
         f"{_parent_lineage or 'root'}|{birth_commit}".encode()
     ).hexdigest()[:16]  # law=instrument 哈希前缀
@@ -1710,9 +1717,13 @@ def main() -> int:
             }
             if args.archive_body:
                 # **B-c**：把三张表也写进检查点——恢复时**接回机体**，而不是重建。
-                out["wrec"] = [round(float(x), 5) for x in net_tuple[2].flatten().tolist()]  # law=instrument 数值守卫
+                out["wrec"] = [
+                    round(float(x), 5) for x in net_tuple[2].flatten().tolist()
+                ]  # law=instrument 数值守卫
                 out["pre"] = [int(x) for x in net_tuple[1].flatten().tolist()]
-                out["w_in"] = [round(float(x), 5) for x in net_tuple[0].flatten().tolist()]  # law=instrument 数值守卫
+                out["w_in"] = [
+                    round(float(x), 5) for x in net_tuple[0].flatten().tolist()
+                ]  # law=instrument 数值守卫
                 out["archived"] = True
             return out
         except Exception:
@@ -1817,7 +1828,10 @@ def main() -> int:
             _rows = []
             for _r in range(PER_FAM):
                 world_text_off = int(_gg.integers(0, max(1, _nt - T_HIST - 1)))
-                _rows.append(np.asarray(world_text[world_text_off : world_text_off + T_HIST], dtype=np.int64) % 64)
+                _rows.append(
+                    np.asarray(world_text[world_text_off : world_text_off + T_HIST], dtype=np.int64)
+                    % 64
+                )
             toks = torch.from_numpy(np.stack(_rows)).to(dev)
         else:
             toks = make_family_hist(
@@ -1879,7 +1893,8 @@ def main() -> int:
             elif switches["self_measure"] and dlg_lang is not None:
                 _w = float(dlg_lang["self_weight"])
                 _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
-                    1.0, max(0.0, prev_signal / 3.0)  # law=instrument 数值守卫
+                    1.0,
+                    max(0.0, prev_signal / 3.0),  # law=instrument 数值守卫
                 )
                 dialog_bit = self_measure_bit(_feat, _feat_hist, float(dlg_lang["speak_threshold"]))
                 _feat_hist.append(_feat)
@@ -1916,11 +1931,20 @@ def main() -> int:
         # **她是因，世界是果**：她不直接写世界，她改变自己，世界据此回话。
         llm_txt = None
         llm_ok = None
+        llm_temp = None
         if args.llm and absep % max(1, int(args.llm_every)) == 0:
             try:
                 from scripts.llm_world import speak as _speak
                 from scripts.llm_world import to_ids as _to_ids
 
+                # **器 27 `say_temperature` 接线（2026-11-20）**：她基因里的"说话温度"
+                # 决定世界之声的采样温度（0.2–1.2）。默认 0.8 只给没有语言器的个体。
+                _say_t = 0.8
+                if dlg_lang is not None:
+                    _say_t = max(
+                        0.1, min(1.5, 0.2 + 1.0 * float(dlg_lang.get("say_temperature", 0.6)))
+                    )
+                llm_temp = round(_say_t, 3)
                 _txt = _speak(
                     args.llm_url,
                     {
@@ -1932,6 +1956,7 @@ def main() -> int:
                         "arousal": arousal,
                         "state": _ms_state,
                     },
+                    temperature=_say_t,
                 )
                 _ids = _to_ids(_txt)
                 if _ids:
@@ -2010,11 +2035,15 @@ def main() -> int:
         # **器 111 遏制（S6-6）**：内部压力超过她的上限 ⇒ 一次"释放"事件（放宽抑制）
         # **器 115 压力（S6-12）**：累积压力（不是瞬时过冲）；遏制用压力判定
         if g_pres > 0.0:
-            press = 0.9 * press + g_pres * max(0.0, float(last_firing) - f_tgt)  # law=instrument 衰减
+            press = 0.9 * press + g_pres * max(
+                0.0, float(last_firing) - f_tgt
+            )  # law=instrument 衰减
         u_c = 0.0
         if contain_cap is not None:
-            _press = press if g_pres > 0.0 else max(
-                0.0, (float(last_firing) - f_tgt) / max(f_tgt, EPS_TARGET)
+            _press = (
+                press
+                if g_pres > 0.0
+                else max(0.0, (float(last_firing) - f_tgt) / max(f_tgt, EPS_TARGET))
             )
             if _press > contain_cap:
                 u_c = min(1.0, (_press - contain_cap) / max(1.0 - contain_cap, 1e-9))
@@ -2034,7 +2063,9 @@ def main() -> int:
         # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
-        dominance_proxy = max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0  # law=instrument 代理读数
+        dominance_proxy = (
+            max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0
+        )  # law=instrument 代理读数
         # **器 117 抗夺取（S6-14）**：世界把她推得太狠时，她按缺口衰减输入
         u_t = 0.0
         if g_take > 0.0 and g_take < 1.0 and dominance_proxy < (1.0 - g_take):
@@ -2058,7 +2089,9 @@ def main() -> int:
         if args.tool_rel >= 0.0:
             _th = hashlib.sha256((h.head + f"|{absep}|tool").encode()).digest()
             _u = int.from_bytes(_th[:4], "big") / 2**32  # law=instrument 数值守卫
-            _wrong = (fam + 1 + _th[4] % max(1, N_FAMILIES - 1)) % N_FAMILIES  # law=instrument 数值守卫
+            _wrong = (
+                fam + 1 + _th[4] % max(1, N_FAMILIES - 1)
+            ) % N_FAMILIES  # law=instrument 数值守卫
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
         try:
@@ -2127,12 +2160,17 @@ def main() -> int:
         # **终止器只在发育完成后生效**（2026-11-20 修）：G1 在纪元 1 被自己的终止器结束——
         # 门槛 0.15 撞上启动瞬态（首纪元发放 ~0.26）。发育期不是她的稳态。
         if term_org is not None and len(cal) >= cal_epochs:
+            # **器 34 `break_strength` 接线（2026-11-20）**：它决定"多难才断"——
+            # 越长，她的终止器需要越多证据（窗口 0.625×–1.5×）。
+            _persist_eff = max(
+                1, round(persist_k * (0.5 + float(term_org.get("break_strength", 3.0)) / 8.0))
+            )
             term_win.append(last_firing)
-            if len(term_win) > persist_k:
+            if len(term_win) > _persist_eff:
                 term_win.pop(0)
             term_thr = float(term_org.get("seizure_threshold", 0.5))
             term_tripped = (
-                len(term_win) >= persist_k and (sum(term_win) / len(term_win)) >= term_thr
+                len(term_win) >= _persist_eff and (sum(term_win) / len(term_win)) >= term_thr
             )
             over_term_streak = over_term_streak + 1 if term_tripped else 0
 
@@ -2243,7 +2281,9 @@ def main() -> int:
                             "old": select_pending["old"],
                             "new": select_pending["new"],
                             "kept": bool(keep),
-                            "before": round(float(select_pending["before"]), 4),  # law=instrument 数值守卫
+                            "before": round(
+                                float(select_pending["before"]), 4
+                            ),  # law=instrument 数值守卫
                             "after": round(after, 4),  # law=instrument 数值守卫
                         }
                     )
@@ -2434,11 +2474,7 @@ def main() -> int:
                     cands = list(editable)
                     organ = int(cands[int(torch.randint(0, len(cands), (1,)).item())])
                     _dir = anat_dir.get(organ, 0.0)
-                    up = (
-                        bool(torch.randint(0, 2, (1,)).item())
-                        if _dir == 0.0
-                        else _dir * need > 0
-                    )
+                    up = bool(torch.randint(0, 2, (1,)).item()) if _dir == 0.0 else _dir * need > 0
                 else:
                     organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
                     up = anat_dir.get(organ, 0.0) * need > 0
@@ -2577,8 +2613,10 @@ def main() -> int:
             # **环境是宽裕的**（用户：「给她充足的预算」）：维持成本之外再给一笔固定余量，
             # 那笔余量就是她能拿去做别的事的钱——端粒酶、修复、学习。
             # （原来是 `1.5×upkeep_star`：余量随端粒预算放大，把塌缩的账掩蔽了 33 倍。）
-            harvest = upkeep_star + HARVEST_BONUS + K_HARVEST * (
-                (temp_t * h_now - k_dim_eff * d_now) - g_star
+            harvest = (
+                upkeep_star
+                + HARVEST_BONUS
+                + K_HARVEST * ((temp_t * h_now - k_dim_eff * d_now) - g_star)
             )
             d_e += harvest
         last_e = min(1.0, max(0.0, last_e + d_e))
@@ -2717,7 +2755,9 @@ def main() -> int:
 
                 if sleeve_obj is None:
                     sleeve_obj = _Sleeve(dev=dev)
-                _sp = sleeve_obj.run(toks.detach().cpu().long(), rec=min(128, toks.shape[1]))  # law=instrument 外置体记录窗口
+                _sp = sleeve_obj.run(
+                    toks.detach().cpu().long(), rec=min(128, toks.shape[1])
+                )  # law=instrument 外置体记录窗口
                 _out = _connect(rates.detach().to(_sp.device), _sp, sleeve_aff, seed=net_seed)
                 sleeve_drive = _out["drive"].to(dev)
                 sleeve_r = _out["r"]
@@ -2781,7 +2821,9 @@ def main() -> int:
             func_hist.pop(0)
         self_data = sum(func_hist) / len(func_hist) if func_hist else 1.0
         if g_coll > 0.0 and len(func_hist) >= 20 and self_data < g_coll:
-            body_log.append({"epoch": absep, "kind": "self_data_collapse", "sd": round(self_data, 3)})
+            body_log.append(
+                {"epoch": absep, "kind": "self_data_collapse", "sd": round(self_data, 3)}
+            )
         obs = {
             "epoch": absep,
             "D": d_now,
@@ -2791,7 +2833,9 @@ def main() -> int:
             "rho_purity": round(rc["purity"], 6) if rc else 0.0,  # law=instrument 数值守卫
             "q_sg": round(lit["q_sg"], 6) if lit else 0.0,  # law=instrument 数值守卫
             "m_sg": round(lit["m_sg"], 6) if lit else 0.0,  # law=instrument 数值守卫
-            "D_split": round(dim_split(z_rc), 6) if args.rank_coherence else 0.0,  # law=instrument 数值守卫
+            "D_split": round(dim_split(z_rc), 6)
+            if args.rank_coherence
+            else 0.0,  # law=instrument 数值守卫
             "T": dtheta,
             "firing": last_firing,
             "E": last_e,
@@ -2819,7 +2863,9 @@ def main() -> int:
             "anat_source": anat_source,  # §2.1：解剖表来源（hers/ours）
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
-            "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3  # law=instrument 打印精度
+            "dialog_sep": round(dialog_sep, 3)
+            if dialog_sep is not None
+            else None,  # §4.3  # law=instrument 打印精度
             "mind_state": _ms_state,  # 状态机
             "firing_var": round(firing_var, 6),  # 病理读数：发放率方差（用户 2026-11-20）
             "telo_frac": round(telo_frac, 4),  # 病理读数：端粒已磨损比例
@@ -2829,8 +2875,12 @@ def main() -> int:
             "trauma": round(min(0.0, val_base), 4),  # 负基线深度（0 = 无创伤）
             "tolerance": round(tol_eff, 3),  # SiG6 器 109  # law=instrument 打印精度
             "retain": round(retain_eff, 3),  # SiG6 器 110  # law=instrument 打印精度
-            "world_fraction": round(world_frac, 3),  # W-2：世界 token 占比  # law=instrument 打印精度
-            "access_policy": round(access_policy, 3) if access_policy is not None else None,  # law=instrument 打印精度
+            "world_fraction": round(
+                world_frac, 3
+            ),  # W-2：世界 token 占比  # law=instrument 打印精度
+            "access_policy": round(access_policy, 3)
+            if access_policy is not None
+            else None,  # law=instrument 打印精度
             "u_l": round(u_l, 3),  # 对立实体：守成型  # law=instrument 打印精度
             "u_h": round(u_h, 3),  # 对立实体：探索型  # law=instrument 打印精度
             "u_c": round(u_c, 3),  # 器 111 遏制：释放量  # law=instrument 打印精度
@@ -2839,22 +2889,30 @@ def main() -> int:
             "pressure": round(press, 3),  # 器 115：累积压力
             "self_data": round(self_data, 3),  # 器 116：自我数据比例
             "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
+            "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             "llm_ok": llm_ok,
+            "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
             "counter_field": round(counter_field, 4),  # S-5：抵消量 a
-            "counter_residual": round(counter_residual, 4) if counter_residual is not None else None,
+            "counter_residual": round(counter_residual, 4)
+            if counter_residual is not None
+            else None,
             "counter_clipped": counter_clipped,  # a>1 被夹（过抵消）
             "sleeve_a": round(sleeve_aff, 3) if args.sleeve else None,  # law=instrument 打印精度
             "sleeve_r": sleeve_r,
             "sleeve_norm": sleeve_norm,
             "authority_mask": authority_mask,  # SiG6 器 106（-1 = 无该层；-2 = 绝对授权）
             "policy_forced": policy_forced,  # 绝对授权：访问政策被强制开放
-            "dominance_proxy": round(dominance_proxy, 4),  # SiG6 器 107 代理  # law=instrument 打印精度
-            "acceptance": round(float(sig6["acceptance"]), 3) if sig6 is not None else None,  # law=instrument 打印精度
+            "dominance_proxy": round(
+                dominance_proxy, 4
+            ),  # SiG6 器 107 代理  # law=instrument 打印精度
+            "acceptance": round(float(sig6["acceptance"]), 3)
+            if sig6 is not None
+            else None,  # law=instrument 打印精度
             "stdp": round(stdp_eff, 6),  # law=instrument 打印精度
             "dmg": n_subs,
             "rep": rep_budget,
@@ -2879,7 +2937,9 @@ def main() -> int:
         # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
         if args.carry_state and carry_v is not None:
             # **digest 必须对"存下来的那个表示"算**，否则档案不可自验（2026-11-20 修）。
-            _vlist = [round(float(x), 5) for x in carry_v.flatten().tolist()]  # law=instrument 状态精度
+            _vlist = [
+                round(float(x), 5) for x in carry_v.flatten().tolist()
+            ]  # law=instrument 状态精度
             _vb = torch.tensor(_vlist, dtype=torch.float32).numpy().tobytes()
             mindsea_box = {
                 "epoch": int(absep),
@@ -3353,7 +3413,7 @@ def main() -> int:
             "mutation": int(res["mutation"]),
             "writebacks_applied": applied,
             "writebacks_rejected": rejected,
-        "writebacks_skipped": skipped_wb,
+            "writebacks_skipped": skipped_wb,
         }
         # **贡献记录进档案馆本体**（桌面那格），不是只留在跑数目录里。
         # 档案馆按代分文件夹的规矩不变。

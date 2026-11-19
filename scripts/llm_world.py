@@ -42,7 +42,7 @@ def state_line(state: dict) -> str:
     )
 
 
-def speak(url: str, state: dict, *, timeout: float = 45.0) -> str:
+def speak(url: str, state: dict, *, temperature: float = 0.8, timeout: float = 45.0) -> str:
     """世界回她一句话（≤60 字）。失败抛异常，由调用方记 `llm_ok=False`。"""
     payload = {
         "model": "qwen",
@@ -55,7 +55,7 @@ def speak(url: str, state: dict, *, timeout: float = 45.0) -> str:
             {"role": "user", "content": state_line(state) + "用一句短句回应她。"},
         ],
         "max_tokens": 64,
-        "temperature": 0.8,
+        "temperature": float(temperature),
         "chat_template_kwargs": {"enable_thinking": False},
     }
     d = _post(url, payload, timeout=timeout)
