@@ -57,11 +57,18 @@ def main() -> int:
             rows.append((idx, mname, name, wired))
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
-    lines = ["# 器审计：接线 vs 死旋钮", "", f"共 {len(rows)} 个器；**死旋钮 {len(inert)} 个**。", ""]
+    lines = [
+        "# 器审计：接线 vs 死旋钮",
+        "",
+        f"共 {len(rows)} 个器；**死旋钮 {len(inert)} 个**。",
+        "",
+    ]
     lines += ["| 器 | 层 | 名字 | 状态 |", "| ---: | :--- | :--- | :--- |"]
     for idx, mname, name, wired in rows:
         note = f"（{SHADOWED[idx]}）" if idx in SHADOWED else ""
-        lines.append(f"| {idx} | {mname} | `{name}` | {'✅ 接线' if wired else '💀 死旋钮'}{note} |")
+        lines.append(
+            f"| {idx} | {mname} | `{name}` | {'✅ 接线' if wired else '💀 死旋钮'}{note} |"
+        )
     lines += ["", "**死旋钮字面量**（供 `life_run.INERT_ORGANS` 对齐）：", "", "```python"]
     lines.append("INERT_ORGANS = frozenset({" + ", ".join(str(r[0]) for r in inert) + "})")
     lines += ["```", ""]
