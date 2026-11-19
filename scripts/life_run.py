@@ -1266,6 +1266,20 @@ def main() -> int:
     d_low = d_high = None
     ent_c = 0.0
     contain_cap = 0.6 + 0.4 * float(sig6["containment"]) if sig6 is not None else None  # law=genome
+    # **五颗 inert 器的机制参数**（S6-8 / S6-11..S6-14）
+    basins_n = 1.0
+    basin_depth = 0.0
+    g_def = g_pres = g_coll = g_take = 0.0
+    if sig6 is not None:
+        basins_n = 1.0 + round(3.0 * float(sig6["basin_count"]))  # law=genome 1–4 井
+        basin_depth = 0.05 if basins_n > 1.0 else 0.0  # law=instrument 井深（未标定）
+        g_def = float(sig6["defense_gain"])
+        g_pres = float(sig6["pressure_rate"])
+        g_coll = float(sig6["collapse_share"])
+        g_take = float(sig6["takeover_resist"])
+    press = 0.0
+    func_hist: list[bool] = []
+    prev_firing = None
     if sig6 is not None:
         _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=genome 1.5–4.5
         _dh = 3.0 + 5.0 * float(sig6["D_high"])  # law=genome 3–8
@@ -1772,13 +1786,25 @@ def main() -> int:
             if _d_ctrl < d_high:
                 u_h = min(1.0, (d_high - _d_ctrl) / max(d_high, 1e-9))
         _noise = 0.1 * ent_c * u_h  # law=genome 探索型：D 越低注入越多（Z-6 的"温度"）
+        # **器 114 防御（S6-11）**：发放变化率越大，抑制越强（减震器）
+        u_d = 0.0
+        if g_def > 0.0 and prev_firing is not None:
+            _chg = abs(float(last_firing) - float(prev_firing)) / max(float(prev_firing), 1e-9)
+            u_d = g_def * math.tanh(_chg)
+            g_field_eff = g_field_eff * (1.0 + u_d)
         # **器 111 遏制（S6-6）**：内部压力超过她的上限 ⇒ 一次"释放"事件（放宽抑制）
+        # **器 115 压力（S6-12）**：累积压力（不是瞬时过冲）；遏制用压力判定
+        if g_pres > 0.0:
+            press = 0.9 * press + g_pres * max(0.0, float(last_firing) - f_tgt)  # law=instrument 衰减
         u_c = 0.0
         if contain_cap is not None:
-            _press = max(0.0, (float(last_firing) - f_tgt) / max(f_tgt, EPS_TARGET))
+            _press = press if g_pres > 0.0 else max(
+                0.0, (float(last_firing) - f_tgt) / max(f_tgt, EPS_TARGET)
+            )
             if _press > contain_cap:
                 u_c = min(1.0, (_press - contain_cap) / max(1.0 - contain_cap, 1e-9))
                 g_field_eff = g_field_eff * (0.9 + 0.1 * (1.0 - u_c))  # law=genome 释放
+                press = press * 0.5
                 body_log.append({"epoch": absep, "kind": "release", "u": round(u_c, 3)})
         # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
         # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
@@ -1794,6 +1820,11 @@ def main() -> int:
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
         dominance_proxy = max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0  # law=instrument 代理读数
+        # **器 117 抗夺取（S6-14）**：世界把她推得太狠时，她按缺口衰减输入
+        u_t = 0.0
+        if g_take > 0.0 and g_take < 1.0 and dominance_proxy < (1.0 - g_take):
+            u_t = ((1.0 - g_take) - dominance_proxy) / (1.0 - g_take)
+            scale_eff = scale_eff * (1.0 - 0.5 * u_t)  # law=instrument 最多衰减一半
         # **学会学习**：她自己的自评信号调她自己的可塑性增益。
         # 与 `g_local_eff` 同一个形状——误差 → 她自己的参数。
         stdp_eff = (
@@ -1827,6 +1858,8 @@ def main() -> int:
                 hist_in=toks,
                 noise_sigma=_noise,
                 cur_add=sleeve_drive,
+                basins=basins_n,
+                basin_depth=basin_depth,
                 t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
                 v_init=args.v_init,
                 v_start=carry_v,
@@ -2430,6 +2463,14 @@ def main() -> int:
             dlg_hist.append((int(dialog_bit), _resp))
             if len(dlg_hist) > 400:  # law=instrument 数值守卫
                 dlg_hist.pop(0)
+        _ms_state = mind_state(d_now, last_firing, dialog_sep, tol=tol_eff)
+        # **器 116 自我数据线（S6-13）**：最近 20 纪元里"还在功能里"的比例
+        func_hist.append(_ms_state in ("stable", "drift"))
+        if len(func_hist) > 20:  # law=instrument 窗口
+            func_hist.pop(0)
+        self_data = sum(func_hist) / len(func_hist) if func_hist else 1.0
+        if g_coll > 0.0 and len(func_hist) >= 20 and self_data < g_coll:
+            body_log.append({"epoch": absep, "kind": "self_data_collapse", "sd": round(self_data, 3)})
         obs = {
             "epoch": absep,
             "D": d_now,
@@ -2468,7 +2509,7 @@ def main() -> int:
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
             "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3  # law=instrument 打印精度
-            "mind_state": mind_state(d_now, last_firing, dialog_sep, tol=tol_eff),  # 状态机
+            "mind_state": _ms_state,  # 状态机
             "tolerance": round(tol_eff, 3),  # SiG6 器 109  # law=instrument 打印精度
             "retain": round(retain_eff, 3),  # SiG6 器 110  # law=instrument 打印精度
             "world_fraction": round(world_frac, 3),  # W-2：世界 token 占比  # law=instrument 打印精度
@@ -2476,6 +2517,11 @@ def main() -> int:
             "u_l": round(u_l, 3),  # 对立实体：守成型  # law=instrument 打印精度
             "u_h": round(u_h, 3),  # 对立实体：探索型  # law=instrument 打印精度
             "u_c": round(u_c, 3),  # 器 111 遏制：释放量  # law=instrument 打印精度
+            "basins": basins_n,  # 器 113：井数
+            "u_d": round(u_d, 3),  # 器 114：防御
+            "pressure": round(press, 3),  # 器 115：累积压力
+            "self_data": round(self_data, 3),  # 器 116：自我数据比例
+            "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
             "tool_ok": tool_ok,
@@ -2505,6 +2551,7 @@ def main() -> int:
                 telo_gain = K_TELASE * _cap * (last_e - TELO_E_MIN)
                 last_e = max(0.0, last_e - telo_gain * K_TELASE_COST)
         h.append(obs, dtheta=dtheta + wear_met * last_firing, telomerase=telo_gain)
+        prev_firing = float(last_firing)
         # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
         if args.carry_state and carry_v is not None:
             # **digest 必须对"存下来的那个表示"算**，否则档案不可自验（2026-11-20 修）。

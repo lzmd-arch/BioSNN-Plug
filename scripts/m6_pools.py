@@ -16,6 +16,7 @@ from __future__ import annotations
 # ruff: noqa: N803, N806
 import argparse
 import json
+import math
 import pathlib as _pathlib
 import sys as _sys
 
@@ -124,6 +125,8 @@ def run_spont(
     v_add: torch.Tensor | None = None,
     noise_sigma: float = 0.0,
     cur_add: torch.Tensor | None = None,
+    basins: float = 1.0,
+    basin_depth: float = 0.0,
     g_field: float = G_FIELD,
     field_radius: int = 32,
     hetero_tau: float = 0.0,
@@ -300,6 +303,9 @@ def run_spont(
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if basin_depth > 0.0:
+            # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
+            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
         nv = leak * v + cur + rec - z * 0.5
         if noise_sigma > 0.0:
             # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
@@ -406,6 +412,9 @@ def run_spont(
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if basin_depth > 0.0:
+            # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
+            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
         nv = leak * v + cur + rec - z * 0.5
         if noise_sigma > 0.0:
             # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
