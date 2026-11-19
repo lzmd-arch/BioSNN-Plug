@@ -393,12 +393,26 @@ def regulatory_gain(segment: str) -> list[float]:
 
 
 def engine_params_regulated(segment: str) -> dict[str, float]:
-    """带调控层的引擎参数：主器值 × 调控增益。"""
+    """带调控层的引擎参数：主器值 × 调控增益。
+
+    **器 35/36 接线（2026-11-20）**：`enhancer_gain`/`repressor_gain` 控制**调控层本身有多强**。
+    旧实现里它们只是基因组里的死值（两个名字从没被读）。现在：
+
+        strength = clamp(1 + 0.5·enh − 0.5·rep, 0.25, 2.0)
+        out = base · (1 + (gain − 1)·strength)
+
+    ⇒ 增强器把增益推离 1（超调），抑制器把它拉回 1（钝化）；两者都 0 时与旧行为逐位相同。
+    """
     base = engine_params(segment)
     gains = regulatory_gain(segment)
+    _reg = regulation_of(segment) or {}
+    _enh = float(_reg.get("enhancer_gain", 0.0))
+    _rep = float(_reg.get("repressor_gain", 0.0))
+    _strength = min(2.0, max(0.25, 1.0 + 0.5 * _enh - 0.5 * _rep))  # law=genome 调控强度
     out: dict[str, float] = {}
     for i, (name, _lo, _hi) in enumerate(ORGAN_MAP):
-        out[name] = base[name] * (gains[i] if i < len(gains) else 1.0)
+        g = gains[i] if i < len(gains) else 1.0
+        out[name] = base[name] * (1.0 + (g - 1.0) * _strength)
     return out
 
 

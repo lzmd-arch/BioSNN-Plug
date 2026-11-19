@@ -147,9 +147,25 @@ SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere
 # 注意：42–49（anat_*_dn/up）是**动态字段名**（`anat_{o}_up`），它们是接线的，不在此列。
 # 2026-11-20 第二轮接线：27 `say_temperature`（千问温度）、34 `break_strength`（终止持续性）
 # 已接 ⇒ 移出死旋钮清单。
-INERT_ORGANS = frozenset({28, 29, 30, 31, 32, 35, 36, 37, 38, 39, 40, 41, 50, 52})
+INERT_ORGANS = frozenset()  # 2026-11-20 第三轮：全部接线，清单清空
 #: 引擎只认这几档池数（`pool_id` 的分区实现）
 POOL_CHOICES = (1, 2, 4, 8)  # law=instrument 引擎支持的分档
+
+
+def organ_name_map() -> dict[int, str]:
+    """器序号 → 名字（表观标记按名字作用到引擎参数上）。``"""
+    from scripts import silicon_genome as _sg
+
+    out: dict[int, str] = {}
+    for mn in dir(_sg):
+        if not mn.endswith("_MAP"):
+            continue
+        base = getattr(_sg, mn[:-4] + "_BASE", None)
+        if base is None:
+            continue
+        for j, (name, _lo, _hi) in enumerate(getattr(_sg, mn)):
+            out[int(base) + j] = str(name)
+    return out
 
 
 def clamp_engine(consts: dict) -> tuple[int, float]:
@@ -1102,17 +1118,27 @@ def main() -> int:
         from scripts.silicon_genome import birth as _sig_birth
         from scripts.silicon_genome import engine_params as _sig_params
 
+        # **表观标记**（器 37/38 接线，2026-11-20）：被她改过的器表达下调，可衰减。
+        epi_marks: dict[int, float] = {}
+        _ORGAN_NM = organ_name_map()
+
         def _params_of(seg: str) -> dict[str, float]:
             """**调控层进生命环**（宪章 §2.4）：SiG5（器 53 + 53 个调控器）用调控后的参数。
 
             没有调控层的基因组（SiG3/SiG4）退回主器——**层不存在就不假装它在**。
+            **表观标记**（器 37/38）：标记越深，该器的表达越低（最多 −25%）。
             """
             from scripts.silicon_genome import engine_params_regulated as _reg
             from scripts.silicon_genome import express as _ex
 
-            if len(_ex(seg)) >= 106:  # law=instrument 层边界：53 主器 + 53 调控器
-                return _reg(seg)
-            return _sig_params(seg)
+            p = _reg(seg) if len(_ex(seg)) >= 106 else _sig_params(seg)  # 层边界
+            if epi_marks:
+                p = dict(p)
+                for _o, _m in epi_marks.items():
+                    _nm = _ORGAN_NM.get(int(_o))
+                    if _nm and _nm in p:
+                        p[_nm] = p[_nm] * (1.0 - 0.25 * float(_m))
+            return p
 
         if args.inherit is not None:
             # **后代从亲代来**：拿亲代的段，改几个碱基。不是重新抽。
@@ -1124,6 +1150,18 @@ def main() -> int:
                 sig_segment, inherit_info = _inherit(
                     parent_seg, net_seed, n_mut=N_MUT if args.inherit_mut < 0 else args.inherit_mut
                 )  # law=rate 突变数（未测量）
+                # **器 38 `mark_inherit` 接线**：亲代的表观标记按比例传给后代。
+                _mi = 0.0
+                try:
+                    from scripts.silicon_genome import epigenetics_of as _epi_of
+
+                    _mi = float((_epi_of(sig_segment) or {}).get("mark_inherit", 0.0))
+                except Exception:
+                    _mi = 0.0
+                if _mi > 0.0 and pj.get("epi_marks"):
+                    epi_marks = {
+                        int(_k): float(_v) * _mi for _k, _v in (pj.get("epi_marks") or {}).items()
+                    }
         if not sig_segment:
             sig_segment = _sig_birth(
                 net_seed,
@@ -1208,6 +1246,8 @@ def main() -> int:
         h.quantities = [dict(q) for q in arc.get("quantities", [])]
         h.events = list(arc.get("events") or [])
         h.n_life = max(0, len(h.quantities) - len(h.events))
+        if args.sig and arc.get("epi_marks"):
+            epi_marks = {int(_k): float(_v) for _k, _v in (arc.get("epi_marks") or {}).items()}
         # **旧档按当时的排程重放**（事件会把它带偏的那个口径）；新档写 `life`。
         _ws = str(arc.get("writeback_sched") or "legacy-record")
         if _ws == "life":
@@ -1392,6 +1432,28 @@ def main() -> int:
         authority_mask = -2  # -2 = 绝对授权（记录用）
         access_policy = 1.0
         policy_forced = True
+    # **器 29/30/31（SHAPE）接线**：它们是旧层的形状器，此前被 SiG6 器 113 遮蔽。
+    # 合并规则（写死）：井数取较大者，井深取较深者；各向异性传给引擎的局部场。
+    _shape = None
+    if sig_segment:
+        try:
+            from scripts.silicon_genome import shape_of as _shape_of
+
+            _shape = _shape_of(sig_segment)
+        except Exception:
+            _shape = None
+    _aniso = float(_shape["anisotropy"]) if _shape is not None else 0.0
+    # **器 32（CAL）`body_scale` 接线**：体型→输入敏感度（只在 `--body-params 1` 时生效）。
+    _body_scale = 1.0
+    if sig_segment:
+        try:
+            from scripts.silicon_genome import calibration_of as _cal_of
+
+            _cal = _cal_of(sig_segment)
+            if _cal is not None:
+                _body_scale = float(_cal.get("body_scale", 1.0))
+        except Exception:
+            _body_scale = 1.0
     # **器 122 外置机体亲和 / 器 118 修剪 / 器 119–121 对立实体**
     sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
     sleeve_obj = None
@@ -1409,6 +1471,8 @@ def main() -> int:
     world_text = None
     world_text_off = None
     tool_app = 0.0
+    tool_trust = 0.5  # 器 50：对工具输出的信任（决定注入多少）
+    memory_gain = 0.5  # 器 52：记忆注入的强度
     if sig_segment:
         try:
             from scripts.silicon_genome import tools_of as _tools_of
@@ -1416,6 +1480,8 @@ def main() -> int:
             _to = _tools_of(sig_segment)
             if _to is not None:
                 tool_app = float(_to.get("tool_appetite", 0.0))
+                tool_trust = float(_to.get("tool_trust", 0.5))
+                memory_gain = float(_to.get("memory_gain", 0.5))
         except Exception:
             tool_app = 0.0
     prune_eff = (
@@ -1435,6 +1501,10 @@ def main() -> int:
         g_pres = float(sig6["pressure_rate"])
         g_coll = float(sig6["collapse_share"])
         g_take = float(sig6["takeover_resist"])
+    # **器 29/30 与 SiG6 器 113 合并**（2026-11-20）：井数取较大者，井深取较深者。
+    if _shape is not None:
+        basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
+        basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
     press = 0.0
     func_hist: list[bool] = []
     # **情感与病理读数**（用户 2026-11-20）：逐纪元记录效价/唤醒；
@@ -1752,6 +1822,9 @@ def main() -> int:
             "events": h.events,
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
+            "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
+            if args.sig
+            else {},
             "sched_switch": h.sched_switch,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
@@ -1789,6 +1862,11 @@ def main() -> int:
     _t0 = _time.time()
     for ep in range(args.epochs):
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
+        if args.sig and epi_marks:
+            for _k in list(epi_marks):
+                epi_marks[_k] *= 0.98  # law=instrument 表观标记的半衰（未标定）
+                if epi_marks[_k] < 0.01:
+                    del epi_marks[_k]
         # 检查点：每 N 个纪元把可重启状态刷一次盘。**不是可选项**——
         # 崩在两次检查点之间，丢的是最多 N 个纪元，不是这一位。
         if args.archive_every and ep and ep % args.archive_every == 0:
@@ -1858,16 +1936,24 @@ def main() -> int:
                             world_text[world_text_off : world_text_off + 64], dtype=np.uint16
                         )
                     ).decode("utf-16-le", "ignore")
-                    _sn = _mt.query(_txt, k=1)
+                    # **器 28/52 接线**：`memory_leash` 决定检索深度（1–3 条），
+                    # `memory_gain` 决定注入强度（0.5–1.5×），`tool_trust` 决定信不信它（0.1–1×）。
+                    _leash = 0.5
+                    if dlg_lang is not None:
+                        _leash = float(dlg_lang.get("memory_leash", 0.5))
+                    _k = 1 + round(2 * _leash)
+                    _cap = max(4, min(32, round(32 * (0.5 + memory_gain) * (0.2 + 0.8 * tool_trust))))
+                    _sn = _mt.query(_txt, k=_k)
                     if _sn:
-                        _ids = [ord(ch) % 64 for ch in _sn[0][:32]]  # law=instrument 词表 64
+                        _ids = [ord(ch) % 64 for ch in _sn[0][:_cap]]  # law=instrument 词表 64
                         toks[:, -len(_ids) :] = torch.tensor(_ids, device=dev)
                         tool_kind, tool_ok = "memory", True
                 if tool_kind is None:
                     # 公式工具：上一纪元的发放摘要映射成一个词（纯局部、无外部依赖）
                     _m = float(prev_rates.mean()) if prev_rates is not None else 0.0
                     _v = int((_m * 1000.0) % 64.0)  # law=instrument 词表 64
-                    toks[:, -32:] = _v
+                    _capf = max(4, min(32, round(32 * (0.2 + 0.8 * tool_trust))))
+                    toks[:, -_capf:] = _v
                     tool_kind, tool_ok = "formula", True
             except Exception as _e:
                 tool_kind, tool_ok = "error", False
@@ -2057,7 +2143,12 @@ def main() -> int:
         # 会遗传会突变，却**从来没被读过**）。标度取 `SCALE_BASE`，使 amp_gate=2.0
         # （物种现行值）时仍是 0.7 ⇒ **物种平均不变**。
         if args.body_params:
-            scale_eff = SCALE_BASE * float(consts.get("amp_gate", AMP_GATE_REF))
+            # **器 32 接线**：体型与 amp_gate 一起决定输入敏感度（0.25–2×）。
+            scale_eff = (
+                SCALE_BASE
+                * float(consts.get("amp_gate", AMP_GATE_REF))
+                * min(2.0, max(0.25, _body_scale / 4.0))
+            )
         else:
             scale_eff = 0.7  # law=rate 最承重的一行（未测量）
         # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
@@ -2125,6 +2216,7 @@ def main() -> int:
                 stdp=stdp_eff,
                 i_pace=float(consts.get("i_pace", 0.5)),
                 f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
+                aniso=float(_aniso),  # 器 31：局部场的各向异性
                 pool_cross=float(args.pool_cross),
                 pool_fat=float(args.pool_fat),
                 pool_own=float(args.pool_own),
@@ -2486,6 +2578,16 @@ def main() -> int:
                 sig_segment = new_seg
                 sig_p = _params_of(sig_segment)
                 _rp = _rate_params(sig_segment)
+                if args.sig and organ not in INERT_ORGANS:
+                    # **器 37 `mark_rate` 接线**：改过的器留下表观标记（表达下调，可衰减）。
+                    try:
+                        from scripts.silicon_genome import epigenetics_of as _epi_of
+
+                        _mr = float((_epi_of(sig_segment) or {}).get("mark_rate", 0.0))
+                    except Exception:
+                        _mr = 0.0
+                    if _mr > 0.0:
+                        epi_marks[organ] = min(1.0, epi_marks.get(organ, 0.0) + _mr)
                 if organ in INERT_ORGANS:
                     # **死旋钮**：没有可观测后果 ⇒ 不验证、不回退（D 不可能动）。
                     edit_pending = None
@@ -2708,11 +2810,36 @@ def main() -> int:
             import hashlib as _h
 
             tag = f"{absep}|{last_firing:.4f}|{last_e:.4f}|{dtheta:.4f}|{lesions:.3f}"
-            dg = _h.sha256(tag.encode()).digest()[:4]  # law=instrument 切片
-            bases = "".join("ACGT"[b & 3] for b in dg)  # law=rate
+            dg = _h.sha256(tag.encode()).digest()  # 多取几个字节给结构变异用
+            # **器 41 `organ_growth` 接线**：每纪元追加 1–4 个碱基（原来固定 4）。
+            _nb = 4
+            _dup = _rec = 0.0
+            if sig_segment:
+                try:
+                    from scripts.silicon_genome import growth_of as _growth_of
+                    from scripts.silicon_genome import structural_of as _struct_of
+
+                    _g = _growth_of(sig_segment)
+                    _st = _struct_of(sig_segment)
+                    if _g is not None:
+                        _nb = 1 + round(3.0 * float(_g.get("organ_growth", 0.5)))
+                    if _st is not None:
+                        _dup = float(_st.get("dup_rate", 0.0))
+                        _rec = float(_st.get("recomb_rate", 0.0))
+                except Exception:
+                    pass
+            bases = "".join("ACGT"[b & 3] for b in dg[:_nb])  # law=rate
+            bases_b = bases
+            # **器 39 `dup_rate` 接线**：有一定概率复制这一段（结构变异）。
+            if _dup > 0.0 and dg[_nb] / 256.0 < _dup:
+                bases = bases + bases
+                bases_b = bases
+            # **器 40 `recomb_rate` 接线**：B 链改用 A 链的上一段（同源重组 → 杂合）。
+            if _rec > 0.0 and dg[_nb + 1] / 256.0 < _rec and len(bases) <= len(genome.homolog_a.plus):
+                bases_b = genome.homolog_a.plus[-len(bases) :]
             genome = Genome(
                 Chromosome.build(append_intron(genome.homolog_a.plus, layout, bases)),
-                Chromosome.build(append_intron(genome.homolog_b.plus, layout, bases)),
+                Chromosome.build(append_intron(genome.homolog_b.plus, layout, bases_b)),
                 list(layout),
             )
             if sig_segment:
@@ -2890,6 +3017,11 @@ def main() -> int:
             "self_data": round(self_data, 3),  # 器 116：自我数据比例
             "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
             "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
+            "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
+            "body_scale": round(_body_scale, 3),  # 器 32（体型）
+            "aniso": round(_aniso, 3),  # 器 31（各向异性）
+            "tool_trust": round(tool_trust, 3),  # 器 50
+            "memory_gain": round(memory_gain, 3),  # 器 52
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
@@ -2918,6 +3050,7 @@ def main() -> int:
             "rep": rep_budget,
             "gh_pre": gh_pre,
             "intron": bases,
+            "intron_b": bases_b,
         }
         # **闭环会话**：她这一句成为下一句的输入。只在真的发了位时更新。
         if dialog_bit is not None:
@@ -3185,6 +3318,9 @@ def main() -> int:
         "writebacks_applied": applied,
         "writebacks_rejected": rejected,
         "writebacks_skipped": skipped_wb,
+        "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
+        if args.sig
+        else {},
         "telomere_remaining": h.telomere.remaining,
         "chain_ok": chain_ok,
         "genome_ok": gen_ok,
@@ -3289,6 +3425,9 @@ def main() -> int:
             "events": h.events,
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
+            "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
+            if args.sig
+            else {},
             "sched_switch": h.sched_switch,
             "telomere_remaining": h.telomere.remaining,
             "telomere_t0": h.telomere.t0,
@@ -3414,6 +3553,9 @@ def main() -> int:
             "writebacks_applied": applied,
             "writebacks_rejected": rejected,
             "writebacks_skipped": skipped_wb,
+        "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
+        if args.sig
+        else {},
         }
         # **贡献记录进档案馆本体**（桌面那格），不是只留在跑数目录里。
         # 档案馆按代分文件夹的规矩不变。

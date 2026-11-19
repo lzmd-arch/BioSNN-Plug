@@ -25,10 +25,10 @@ from scripts import silicon_genome as sg
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "sweep_results" / "organs"
 SRC_FILES = ("scripts/life_run.py", "scripts/m6_pools.py", "scripts/sleeve.py")
-#: **被同名器遮蔽的器官**（名字在 src 里出现，但读的不是它）：
-#: SHAPE 的 `basin_count`/`basin_depth`（器 29/30）被 SiG6 器 113 遮蔽——
-#: 生命环用的是 `sig6["basin_count"]` 推出的 `basins_n/basin_depth`，不是引擎参数里这两个。
-SHADOWED = {29: "被 SiG6 器 113 的 basin_count 遮蔽", 30: "由 SiG6 器 113 推出，不读本体"}
+#: **在别处读取的器官**（读取点在 silicon_genome 内部，不在三个 src 文件里）：
+#: 器 35/36（`enhancer_gain`/`repressor_gain`）在 `engine_params_regulated` 里被读。
+#: 器 29/30（SHAPE 的 basin_count/basin_depth）2026-11-20 起在生命环与 SiG6 器 113 合并读取。
+WIRED_ELSEWHERE = {35: "engine_params_regulated", 36: "engine_params_regulated"}
 
 
 def _layers() -> list[tuple[int, str, tuple]]:
@@ -53,7 +53,7 @@ def main() -> int:
         for j, (name, _lo, _hi) in enumerate(m):
             idx = base + j
             dynamic = 42 <= idx <= 49  # anat_{o}_up / _dn：名字是拼出来的
-            wired = (dynamic or (name in src)) and idx not in SHADOWED
+            wired = dynamic or (name in src) or idx in WIRED_ELSEWHERE
             rows.append((idx, mname, name, wired))
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -65,7 +65,7 @@ def main() -> int:
     ]
     lines += ["| 器 | 层 | 名字 | 状态 |", "| ---: | :--- | :--- | :--- |"]
     for idx, mname, name, wired in rows:
-        note = f"（{SHADOWED[idx]}）" if idx in SHADOWED else ""
+        note = f"（{WIRED_ELSEWHERE[idx]}）" if idx in WIRED_ELSEWHERE else ""
         lines.append(
             f"| {idx} | {mname} | `{name}` | {'✅ 接线' if wired else '💀 死旋钮'}{note} |"
         )

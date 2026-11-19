@@ -157,6 +157,7 @@ def run_spont(
     pool_fat: float = 0.0,  # 自己池的疲劳（主导会衰减）
     pool_fat_rho: float = 0.9,  # 疲劳的慢时间常数（每步）
     pool_own: float = 0.0,  # **每个池自己的场**：用本池均值压本池（打破全局场的同步）
+    aniso: float = 0.0,  # **器 31 `anisotropy` 接线**：局部场的各向异性（x 半径缩放 1/(1+a)）
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -200,8 +201,12 @@ def run_spont(
             ii = torch.arange(N, device=dev)
             xi, yi = ii % L, ii // L
             r = int(field_radius)
+            _ax = 1.0 + max(0.0, float(aniso))  # 各向异性：x 方向被压窄
             offs = [
-                (a, b) for a in range(-r, r + 1) for b in range(-r, r + 1) if a * a + b * b <= r * r
+                (a, b)
+                for a in range(-r, r + 1)
+                for b in range(-r, r + 1)
+                if (a * a) / (_ax * _ax) + b * b <= r * r
             ]
             nb = torch.empty((N, len(offs)), dtype=torch.long, device=dev)
             for k, (a, b) in enumerate(offs):
@@ -214,7 +219,8 @@ def run_spont(
             dx = torch.minimum(dx, L - dx)
             dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
             dy = torch.minimum(dy, L - dy)
-            near = (torch.sqrt(dx * dx + dy * dy) <= float(field_radius)).float()
+            _ax = 1.0 + max(0.0, float(aniso))
+            near = (torch.sqrt((dx / _ax) ** 2 + dy * dy) <= float(field_radius)).float()
             fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
 
     # **底噪（抗原）**（2026-11-20，Z-6）：以膜电位的绝对单位注入。

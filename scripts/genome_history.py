@@ -444,9 +444,11 @@ class HistoryAxis:
                 g, _, _ = repair_partial(g, float(q["rep"]))
             grow = q.get("intron")
             if grow:
+                # **两条链可以不同**（器 40 重组）：B 链用它自己的段；旧档没有 `intron_b`。
+                grow_b = q.get("intron_b") or grow
                 g = Genome(
                     Chromosome.build(append_intron(g.homolog_a.plus, g.layout, grow)),
-                    Chromosome.build(append_intron(g.homolog_b.plus, g.layout, grow)),
+                    Chromosome.build(append_intron(g.homolog_b.plus, g.layout, grow_b)),
                     list(g.layout),
                 )
             life += 1
