@@ -195,9 +195,10 @@ K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 #: **读出的代价**（Landauer 的粗糙对应）：每纪元被读一次，按她的熵计费。
 #: 她本来就每纪元被读一次（我们算可观测量）⇒ 这一项是**常流水**，∝ `log D`。
 K_READ = 0.026  # law=rate 读出成本（未测量）
-#: **坍缩的一次性代价**：熵的下降量（`Δlog D`）按这个系数计费。
-#: 坍缩不可逆 ⇒ 这笔钱**只出不进**。
-K_COLLAPSE = 0.16  # law=rate 坍缩成本（未测量）
+#: **坍缩的每纪元代价**（2026-11-19 改）：原来按**熵的下降量** `Δlog D` 一次性计费，
+#: 而稳态发作（`D=1`、`H=0`）没有下降 ⇒ **付费为零**。现在按**她自己的熵缺口**
+#: `h* − h`（`h* = ln D*`，`D* = 她的温度 / K_DIM`）**每纪元**计费。
+K_COLLAPSE_EQ = 0.05  # law=rate 塌缩的每纪元熵缺口成本（未标定；判据见 prereg-entropy-channel-v1）
 TEMP_FALLBACK = 0.02  # law=rate 温标回退值（未测量）
 ROUND_H, ROUND_F = 4, 5  # law=instrument 打印精度
 #: **端粒维持成本**：端粒由端粒酶维持，**端粒酶要能量**。
@@ -212,7 +213,10 @@ K_TELO = 0.03  # law=rate 端粒维持成本（未测量）
 # 不要这么久的寿命，我们依然尊重。」
 # **机制早就在 `Telomere.wear(telomerase=...)` 里，只是调用处一直传 0**——
 # 又一根没接线的旋钮。
-HARVEST_MARGIN = 1.5  # law=rate 收成余量（未标定；用户：「给她充足的预算」）
+# **`HARVEST_MARGIN = 1.5` 作废（2026-11-19）**：余量乘在 `upkeep_star` 上，
+# 而后者被 `K_TELO·(t0/T0_REF) ≈ 7.37` 主导 ⇒ 盈余 ≈3.7/纪元，把塌缩的账掩蔽 33 倍；
+# 且 `t0` 越大的个体被掩蔽得越狠。现在盈余是**固定小额**，与端粒无关。
+HARVEST_BONUS = 0.05  # law=rate 收成在 D* 处的固定盈余（未标定；判据见 prereg-entropy-channel-v1）
 K_TELASE = 1.5  # law=rate 端粒酶产出系数（未标定；实测开可塑性后磨损≈1.0/纪元，须能追平）
 K_TELASE_COST = 0.02  # law=rate 每单位端粒要花多少 E（未标定）
 TELO_E_MIN = 0.3  # law=rate 低于这个 E 就停止维持（未标定）
@@ -1045,7 +1049,12 @@ def main() -> int:
     # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
     term_org = None
     _term_of = None
-    over_term_streak = 0
+    # **开窗判定**（2026-11-19）：终止器原来用**连续计数**，而发作的样子恰恰是
+    # 0.22 / 0.07 交替（种子 4 的终止器探针因此永远判不出来）。现在看最近
+    # `persist_k` 个纪元的**均值**；窗口没填满不判。
+    term_win: list[float] = []
+    term_tripped = False
+    over_term_streak = 0  # 窗口均值越线已持续几个纪元（只用于报告）
     if args.sig and sig_segment:
         from scripts.silicon_genome import termination_of as _term_of
 
@@ -1266,6 +1275,10 @@ def main() -> int:
         dialog_bit = None
         # **测量由她自己的器官做**（`--self-measure`）：语速来自她的 `voice_pace`；
         # 阈值与权重来自她的基因组。没有语言器时退回旧的两种规则。
+        # **目标先定义**：`--metab-v2`、`--homeostat` 与 `--self-measure` 都要用它。
+        # 原来只在 metab-v2 分支里赋值 ⇒ 恒温器一开就 `UnboundLocalError`；
+        # 而 `--self-measure` 的对话位在更早的代码里用它 ⇒ 首纪元 `NameError`（F821）。
+        f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
         _pace = int(args.dialog_every) if args.dialog_every else 0
         if dlg_lang is not None and switches["self_measure"]:
             _pace = max(1, int(round(float(dlg_lang["voice_pace"]))))
@@ -1321,9 +1334,6 @@ def main() -> int:
         g_local_eff = smod.autonomy_gain(
             sig_p["g_local"], prev_signal if args.selfmodel else 0.0, args.gain_form
         )
-        # **目标先定义**：`--metab-v2` 与 `--homeostat` 都要用它。
-        # 原来只在 metab-v2 分支里赋值 ⇒ 恒温器一开就 `UnboundLocalError`。
-        f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
         if args.metab_v2:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
@@ -1425,10 +1435,14 @@ def main() -> int:
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
         if term_org is not None:
-            if last_firing >= float(term_org.get("seizure_threshold", 0.5)):
-                over_term_streak += 1
-            else:
-                over_term_streak = 0
+            term_win.append(last_firing)
+            if len(term_win) > persist_k:
+                term_win.pop(0)
+            term_thr = float(term_org.get("seizure_threshold", 0.5))
+            term_tripped = (
+                len(term_win) >= persist_k and (sum(term_win) / len(term_win)) >= term_thr
+            )
+            over_term_streak = over_term_streak + 1 if term_tripped else 0
 
         if args.prune > 0.0:
             w_in, pre, wrec, pid = net
@@ -1755,15 +1769,18 @@ def main() -> int:
             f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
             k_dev=K_DEV if args.metab_v2 else 0.0,
         )
-        # **熵的三笔账**（`--metab-v2`）：
-        #   ① 维持：`K_DIM·D`    ② 读出：`K_READ·log D`    ③ 坍缩：`K_COLLAPSE·ΔH⁺`
+        # **熵的三笔账**（`--metab-v2` 或 `--metab-income`，2026-11-19 修）：
+        #   ① 维持：`K_DIM·D`    ② 读出：`K_READ·log D`    ③ 塌缩：`K_COLLAPSE_EQ·(h* − h)`
+        # 原来三笔只在 `--metab-v2` 下收，而所有长跑只开 `--metab-income`
+        # ⇒ **只收成、不支出**：1400 个纪元的档案里 `E` 恒为 1.0、`ec_*` 全为 0。
         h_now = math.log(max(d_now, 1.0))
+        h_star = math.log(max(temp_t / max(K_DIM, EPS_TARGET), 1.0))
         # **自由能**：`F = K_DIM·D − T·ln D`。她自己的量，`T` 来自基因组。
         # 最优 `D* = T/K_DIM` ⇒ **她的"词表容量"有一个自由能上的最优**。
         free_energy = K_DIM * d_now - temp_t * h_now
-        if args.metab_v2:
+        if args.metab_v2 or args.metab_income:
             read_cost = K_READ * h_now
-            collapse_cost = K_COLLAPSE * max(0.0, (prev_H if prev_H is not None else h_now) - h_now)
+            collapse_cost = K_COLLAPSE_EQ * max(0.0, h_star - h_now)
             # **端粒维持**：预算越长，每纪元维持越贵。
             telo_cost = K_TELO * (h.telomere.t0 / T0_REF)
             last_e = max(
@@ -1791,9 +1808,10 @@ def main() -> int:
                 + K_READ * math.log(max(d_star_e, 1.0))
                 + K_TELO * (h.telomere.t0 / T0_REF)
             )
-            # **环境是宽裕的**（用户：「给她充足的预算」）：维持成本之外再给 50% 余量，
+            # **环境是宽裕的**（用户：「给她充足的预算」）：维持成本之外再给一笔固定余量，
             # 那笔余量就是她能拿去做别的事的钱——端粒酶、修复、学习。
-            harvest = HARVEST_MARGIN * upkeep_star + K_HARVEST * (
+            # （原来是 `1.5×upkeep_star`：余量随端粒预算放大，把塌缩的账掩蔽了 33 倍。）
+            harvest = upkeep_star + HARVEST_BONUS + K_HARVEST * (
                 (temp_t * h_now - K_DIM * d_now) - g_star
             )
             last_e = min(1.0, max(0.0, last_e + harvest))
@@ -1968,7 +1986,7 @@ def main() -> int:
         )
 
         # ---- 终局：**她自己的读数** ----
-        if term_org is not None and over_term_streak >= persist_k:
+        if term_org is not None and term_tripped:
             h.telomere.decide_to_end(True)
             ended_why = (
                 f"**她自己的终止器**：发放 {last_firing:.3f} ≥ 她的门槛 "
