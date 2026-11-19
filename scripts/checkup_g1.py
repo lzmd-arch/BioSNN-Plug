@@ -88,13 +88,10 @@ def main() -> int:
         kinds[e.get("kind")] = kinds.get(e.get("kind"), 0) + 1
     lines += [f"- 事件：{kinds or '无'}"]
     lines += ["", "> 100 纪元是体检，不是判决；看不到饱和，但能看到趋势。"]
-
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "README.md").write_text("
-".join(lines) + "
-", encoding="utf-8", newline="
-")
-    print(f"{n} 纪元 → {OUT / 'README.md'}")
+    sep = chr(10)
+    (OUT / "README.md").write_text(sep.join(lines) + sep, encoding="utf-8", newline=sep)
+    print(f"{n} 纪元 -> {OUT / 'README.md'}")
     return 0
 
 
