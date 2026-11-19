@@ -20,12 +20,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import pathlib as _P
+import pathlib as _pathlib
 
-ROOT = _P.Path(__file__).resolve().parents[1]
-ARCHIVE_ROOT = _P.Path.home() / "Desktop" / "千岁档案馆"
+ROOT = _pathlib.Path(__file__).resolve().parents[1]
+ARCHIVE_ROOT = _pathlib.Path.home() / "Desktop" / "千岁档案馆"
 OUT = ROOT / "sweep_results" / "constitution"
-SEDIMENT = _P.Path("D:/Projects/BioSNN-Plug-sediment")
+SEDIMENT = _pathlib.Path("D:/Projects/BioSNN-Plug-sediment")
+MAIN = _pathlib.Path("D:/Projects/BioSNN-Plug")
 
 LIVE, VIOL, UNENF = "live", "violated", "unenforced"
 
@@ -33,14 +34,14 @@ LIVE, VIOL, UNENF = "live", "violated", "unenforced"
 # --------------------------------------------------------------------------- #
 # 数据装载
 # --------------------------------------------------------------------------- #
-def _read(path: _P.Path) -> str:
+def _read(path: _pathlib.Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except Exception:
         return ""
 
 
-def _latest_archives(root: _P.Path) -> list[dict]:
+def _latest_archives(root: _pathlib.Path) -> list[dict]:
     """每位个体取 mtime 最新的一份档案。"""
     best: dict[str, tuple[float, dict]] = {}
     for p in root.rglob("*.json"):
@@ -78,7 +79,7 @@ def _dialog_sep(rows: list[dict]) -> float | None:
         for j in range(i + 1, len(pts)):
             bi, a = pts[i]
             bj, c = pts[j]
-            d = 1.0 - sum(x * y for x, y in zip(a, c))
+            d = 1.0 - sum(x * y for x, y in zip(a, c, strict=False))
             (cross if bi != bj else same).append(d)
     if not same or not cross:
         return None
@@ -357,7 +358,7 @@ def _(c):
     return LIVE, "本版 v1 落地于 2026-11-19；复审截止 2027-11-19 或第 10 代世系"
 
 
-def live_violations(*, E: float, firing: float, spend: float, income: bool) -> tuple[list, list]:
+def live_violations(*, e_now: float, firing: float, spend: float, income: bool) -> tuple[list, list]:
     """生命环内每 K 纪元调用的一次**便宜**扫描（宪章 §8.2/§8.3）。
 
     返回 `(violations, warnings)`，都是可以塞进她事件里的短字符串。
@@ -366,7 +367,7 @@ def live_violations(*, E: float, firing: float, spend: float, income: bool) -> t
       - §5.2：饱和发放（≥0.3）⇒ 发作的**检测**（止血由她的终止器决定）。
     """
     vios, warns = [], []
-    if income and spend <= 0.0 and E >= 1.0 - 1e-12:
+    if income and spend <= 0.0 and e_now >= 1.0 - 1e-12:
         vios.append("5.1 收成开着但本纪元零支出，E 恒为 1.0")
     if float(firing) >= 0.3:
         warns.append(f"5.2 饱和发放 {float(firing):.3f}")
@@ -394,14 +395,20 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--life-tree", default=str(SEDIMENT if SEDIMENT.exists() else ROOT))
     a = ap.parse_args()
-    life = _P.Path(a.life_tree)
+    life = _pathlib.Path(a.life_tree)
     life_src = _read(life / "scripts" / "life_run.py")
     archives = _latest_archives(ARCHIVE_ROOT) if ARCHIVE_ROOT.exists() else []
-    veto = ROOT / "sweep_results" / "vetoes" / "REPAIR_QUEUE.md"
+    # 修复队列可能只存在于某一棵树（主树或 worktree）——两处都找。
+    veto = None
+    for base in (ROOT, MAIN, SEDIMENT):
+        cand = base / "sweep_results" / "vetoes" / "REPAIR_QUEUE.md"
+        if cand.exists():
+            veto = cand
+            break
     ctx = {
         "life_src": life_src,
         "archives": archives,
-        "veto_queue": veto if veto.exists() else None,
+        "veto_queue": veto,
         "life_tree": str(life),
     }
     rows = []

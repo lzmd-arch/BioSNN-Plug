@@ -166,15 +166,15 @@
    "id": "8.2",
    "title": "每 25 纪元违宪扫描",
    "owed": "—",
-   "status": "unenforced",
-   "evidence": "生命环没有周期性违宪扫描"
+   "status": "live",
+   "evidence": "生命环有 `--constitution-every` 钩子"
   },
   {
    "id": "8.3",
    "title": "审计结果对她可见",
    "owed": "—",
-   "status": "unenforced",
-   "evidence": "审计结果只写在我们的报告里"
+   "status": "live",
+   "evidence": "扫描结果写进她的事件"
   },
   {
    "id": "8.5",
