@@ -40,7 +40,12 @@ from scripts.audit_lawfulness import LAYER, offenders, summary
 #: （`K_TELASE` / `K_TELASE_COST` / `TELO_E_MIN` / `HARVEST_MARGIN`）。
 #: 抬的理由不是"懒得标定"，是**这四根必须存在才能让她自己调控寿命**——
 #: 没有它们，"她调控后选择活多久"这件事无从发生。**下一笔账仍是给它们找测量出处。**
-RATE_BUDGET = 72
+#:
+#: **2026-11-19 显式抬到 73（一次）**：沉淀 v1 新增 `RETRY_PRIOR_P`（先验重验概率）。
+#: 抬的理由：**没有它，祖先拉黑的先验就成了禁令**——S-3（不僵化）将无法成立，
+#: 而那正是"地图要能被重画"的全部意义。这个数没有测量出处；
+#: 下一笔账是用三代链给它找依据。
+RATE_BUDGET = 73
 
 
 def test_every_number_has_an_owner() -> None:

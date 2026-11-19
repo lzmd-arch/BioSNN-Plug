@@ -174,6 +174,23 @@ K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
 SCALE_BASE = 0.35  # law=instrument 由 0.7 / 2.0 推得，不是独立测量
 AMP_GATE_REF = 2.0  # law=genome 物种现行的 amp_gate（她的，不是我们的）
 FB_I_CLAMP = 5.0  # law=instrument 积分抗饱和上限（控制实现，不是生物速率）
+#: **先验重验概率**：所有候选方向都被祖先拉黑时，按这个概率重验一个。
+#: 一个方向在祖先的基因组上无效，**不代表在这副基因组上无效**——先验不是禁令。
+RETRY_PRIOR_P = 0.15  # law=rate 先验重验概率（未测量）
+
+
+#: 由纪元号派生可复现随机数的乘子与模（Knuth 乘子 / 2^31−1）。**仪器常数，不是生物速率。**
+_HASH_MUL = 2654435761  # law=instrument 派生哈希乘子
+_HASH_MOD = 2147483647  # law=instrument 2^31−1
+
+
+def _retry_prior(epoch: int) -> bool:
+    """由纪元号决定的**可复现**重验决定（不引入全局随机源）。"""
+    import random as _random
+
+    return _random.Random(int(epoch) * _HASH_MUL % _HASH_MOD).random() < RETRY_PRIOR_P
+
+
 K_FB = 0.40  # law=rate 稳态回路增益（未测量）
 #: **读出的代价**（Landauer 的粗糙对应）：每纪元被读一次，按她的熵计费。
 #: 她本来就每纪元被读一次（我们算可观测量）⇒ 这一项是**常流水**，∝ `log D`。
@@ -474,6 +491,20 @@ def main() -> int:
         default=0.0,
         help="**恒温器的积分增益**。比例控制有稳态误差：衰老持续把她往下推，"
         "P 只能抵消一部分。积分项消掉那一截。0 = 纯比例（默认）",
+    )
+    ap.add_argument(
+        "--sediment-write",
+        type=int,
+        default=0,
+        help="**学习方法沉淀·写**：她拉黑一个改写方向时，把它写进器 0 的 b 轨载"
+        "（基因组的一部分 ⇒ 会遗传、会突变、会被选择）。0 = 关（默认）",
+    )
+    ap.add_argument(
+        "--sediment-read",
+        type=int,
+        default=0,
+        help="**学习方法沉淀·读**：出生时从基因组读回祖先撞过的墙，作为改写方向的先验。"
+        "它是**先验不是禁令**——全部被拉黑时仍按小概率重验。0 = 关（默认）",
     )
     ap.add_argument(
         "--gain-form",
@@ -789,6 +820,15 @@ def main() -> int:
     # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
     edit_pending: dict | None = None
     edit_blacklist: set = set()
+    # **沉淀·读**：孩子出生就带着「祖辈试过、在我身上没用」的先验。
+    # 它不是禁令：`--edit-verify-epochs` 每次改写都验证后果，先验只影响她先试哪个方向。
+    blacklist_inherited: set = set()
+    sediment_write_failures = 0
+    if args.sediment_read and sig_segment:
+        from scripts.silicon_genome import read_blacklist as _read_bl
+
+        edit_blacklist = _read_bl(sig_segment)
+        blacklist_inherited = set(edit_blacklist)
     #: **回退单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，记在那里等于没记
     #: （2026-11-18 实测：28 次改写显示 0 次回退，而 `gloc` 明明回落了）。
     revert_log: list = []
@@ -852,7 +892,7 @@ def main() -> int:
         if st.get("adjudicate_ref"):
             h.adjudicate_ref = str(st["adjudicate_ref"])
         dmg_acc = float(st.get("dmg_acc", 0.0))
-        edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])}
+        edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])} | blacklist_inherited
         if st.get("edit_pending"):
             edit_pending = dict(st["edit_pending"])
         if st.get("D_center") is not None:
@@ -1179,6 +1219,16 @@ def main() -> int:
                         sig_p = _sig_params(sig_segment)
                         _rp = _rate_params(sig_segment)
                     edit_blacklist.add((_o, _up))
+                    # **沉淀·写**：她这一生撞过的墙写进基因组，随孩子走。
+                    # 写失败不能把她弄死，但**也不许静默**：失败次数进 result.json。
+                    if args.sediment_write and sig_segment:
+                        try:
+                            from scripts.silicon_genome import append_blacklist as _write_bl
+
+                            sig_segment = _write_bl(sig_segment, _o, _up)
+                            sig_p = _sig_params(sig_segment)
+                        except Exception:
+                            sediment_write_failures += 1
                     # **回退要单独记**：同一纪元里后面的新改写会覆盖 `edits[-1]`，
                     # 记在那里等于没记（2026-11-18 实测：28 次改写显示 0 次回退）。
                     revert_log.append(
@@ -1204,6 +1254,10 @@ def main() -> int:
                     if ANATOMY_D[j] * need > 0
                     and (j, ANATOMY_D[j] * need > 0) not in edit_blacklist
                 ]
+                # **先验不是禁令**：所有方向都被拉黑时，按小概率重验一个。
+                # 一个方向在祖先的基因组上无效，不代表在这副基因组上无效。
+                if not cands and args.sediment_read and edit_blacklist and _retry_prior(absep):
+                    cands = [j for j in EDITABLE if ANATOMY_D[j] * need > 0]
                 organ = max(cands, key=lambda j: abs(ANATOMY_D[j])) if cands else 0
                 up = ANATOMY_D[organ] * need > 0
             else:
@@ -1672,6 +1726,10 @@ def main() -> int:
         "n_reverts": len(revert_log),
         "revert_log": revert_log,
         "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
+        "blacklist_inherited": [list(x) for x in sorted(blacklist_inherited)],
+        "sediment_write": int(args.sediment_write),
+        "sediment_read": int(args.sediment_read),
+        "sediment_write_failures": int(sediment_write_failures),
         "overrides": dict(overrides),
         "genome_v2": int(args.genome_v2),
         "carrier_trace_len": len(
