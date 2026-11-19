@@ -583,6 +583,13 @@ def main() -> int:
         "（对照实验用：只改一处参数、其余逐位相同）",
     )
     ap.add_argument(
+        "--self-select",
+        type=int,
+        default=0,
+        help="**开不开交给她**：她自己在面板里翻开关，等 16 个纪元，"
+        "用**她自己的维持指标**（界的漂移 + 可维持的发放）判，不好就翻回去。0 = 关（默认）",
+    )
+    ap.add_argument(
         "--lit-readouts",
         type=int,
         default=0,
@@ -982,12 +989,22 @@ def main() -> int:
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     # **语言器**：器 24 起。没有它的个体 **生来是哑的**（`None`），与我们无关。
     dlg_lang = None
-    if args.self_measure and sig_segment:
+    if sig_segment:
         from scripts.silicon_genome import language_of as _lang_of
 
         dlg_lang = _lang_of(sig_segment)
-        if dlg_lang is None:
-            print("  --self-measure：这位没有语言器（器 ≤ 24）⇒ 她生来是哑的")
+    if args.self_measure and dlg_lang is None:
+        print("  --self-measure：这位没有语言器（器 ≤ 24）⇒ 她生来是哑的")
+    # **开关面板**：她自己可以翻（`--self-select`）。初值来自命令行，之后由她定。
+    switches = {
+        "self_measure": int(args.self_measure) if dlg_lang is not None else 0,
+        "dialog_loop": int(args.dialog_loop),
+        "homeostat_i": float(args.homeostat_integral),
+    }
+    select_log: list = []
+    select_pending: dict | None = None
+    _good_hist: list[float] = []
+    SS_FIRST, SS_EVERY, SS_VERIFY = 64, 32, 16  # law=instrument 她自己选的节奏
     # **零纪元是合法的一生**（`--epochs 0` = 只出生、不活）：
     # 这两个量原来只在循环里赋值，出循环后仍被 result/档案引用 ⇒ 0 纪元必崩。
     free_energy = 0.0  # law=rate 自由能（零纪元无定义，初值 0）
@@ -1178,7 +1195,7 @@ def main() -> int:
         # **测量由她自己的器官做**（`--self-measure`）：语速来自她的 `voice_pace`；
         # 阈值与权重来自她的基因组。没有语言器时退回旧的两种规则。
         _pace = int(args.dialog_every) if args.dialog_every else 0
-        if dlg_lang is not None:
+        if dlg_lang is not None and switches["self_measure"]:
             _pace = max(1, int(round(float(dlg_lang["voice_pace"]))))
         if _pace and absep and absep % _pace == 0:
             _dlg_i = absep // _pace
@@ -1186,14 +1203,14 @@ def main() -> int:
                 # **顺序效应**：前几位由我们指定，用来比 A→B 与 B→A。
                 # 这是量子认知的旗舰检验在**她身上**的版本。
                 dialog_bit = int(args.dialog_first[_dlg_i - 1])
-            elif dlg_lang is not None:
+            elif switches["self_measure"] and dlg_lang is not None:
                 _w = float(dlg_lang["self_weight"])
                 _feat = _w * min(1.0, last_firing / max(f_tgt, EPS_TARGET)) + (1.0 - _w) * min(
                     1.0, max(0.0, prev_signal / 3.0)
                 )
                 dialog_bit = self_measure_bit(_feat, _feat_hist, float(dlg_lang["speak_threshold"]))
                 _feat_hist.append(_feat)
-            elif args.dialog_loop and _last_dialog_resp is not None:
+            elif switches["dialog_loop"] and _last_dialog_resp is not None:
                 # **闭环**：下一个位是她自己上一次响应的函数。
                 dialog_bit = dialog_bit_from_resp(_last_dialog_resp)
             else:
@@ -1259,9 +1276,9 @@ def main() -> int:
             _u = args.homeostat * math.tanh(_err)
             # **积分项**：消掉恒定的稳态误差（衰老是一个持续的推力）。
             # 抗饱和：夹在 ±FB_I_CLAMP 内，否则一次大偏差会把积分永久推满。
-            if args.homeostat_integral:
+            if switches["homeostat_i"]:
                 fb_integral = max(-FB_I_CLAMP, min(FB_I_CLAMP, fb_integral + _err))
-                _u += args.homeostat_integral * fb_integral
+                _u += switches["homeostat_i"] * fb_integral
             g_field_eff = g_field_eff * math.exp(_u)
         # **输入驱动到膜电位的标度**：一个人的身体有多敏感。
         # 原来写死 0.7，注释自己写着"最承重的一行（未测量）"——
@@ -1380,6 +1397,53 @@ def main() -> int:
             )
         prev_signal = reading.signal
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
+        # ---- **开不开交给她**（`--self-select`）----
+        # 她翻一个开关 → 等 `SS_VERIFY` 个纪元 → 用**她自己的维持指标**判 → 不好就翻回去。
+        # 判据是她的界（`drift`，界心由她自己校准）与可维持的发放，**不是我们的 G 量**。
+        if args.self_select:
+            _good = -float(reading.drift) - (
+                0.0 if 0.01 <= last_firing <= 0.20 else 0.5  # law=instrument 可维持范围
+            )
+            _good_hist.append(_good)
+            if select_pending is not None:
+                if absep - int(select_pending["epoch"]) >= SS_VERIFY:
+                    tail = _good_hist[-SS_VERIFY:]
+                    after = sum(tail) / max(1, len(tail))
+                    keep = after > float(select_pending["before"])
+                    if not keep:
+                        switches[str(select_pending["name"])] = select_pending["old"]
+                    select_log.append(
+                        {
+                            "epoch": absep,
+                            "name": select_pending["name"],
+                            "old": select_pending["old"],
+                            "new": select_pending["new"],
+                            "kept": bool(keep),
+                            "before": round(float(select_pending["before"]), 4),
+                            "after": round(after, 4),
+                        }
+                    )
+                    select_pending = None
+            elif absep >= SS_FIRST and absep % SS_EVERY == 0:
+                cands = ["dialog_loop", "homeostat_i"]
+                if dlg_lang is not None:
+                    cands.append("self_measure")
+                hh = hashlib.sha256((h.head + f"|{absep}|select").encode()).digest()
+                name = cands[hh[0] % len(cands)]
+                old = switches[name]
+                if name == "homeostat_i":
+                    new = 0.05 if float(old) == 0.0 else 0.0
+                else:
+                    new = 0 if old else 1
+                switches[name] = new
+                base = _good_hist[-SS_VERIFY:]
+                select_pending = {
+                    "name": name,
+                    "old": old,
+                    "new": new,
+                    "epoch": absep,
+                    "before": sum(base) / max(1, len(base)),
+                }
 
         # ---- **她自己改写自己的基因组**（用户 2026-11-18）----
         # 1 = 用**测出来的**解剖表，朝她**自己的界**的方向改；2 = 随机改（对照）。
@@ -1934,6 +1998,9 @@ def main() -> int:
         "sediment_read": int(args.sediment_read),
         "sediment_write_failures": int(sediment_write_failures),
         "dialog_loop": int(args.dialog_loop),
+        "self_select": int(args.self_select),
+        "switches_final": dict(switches),
+        "select_log": select_log,
         "overrides": dict(overrides),
         "genome_v2": int(args.genome_v2),
         "carrier_trace_len": len(

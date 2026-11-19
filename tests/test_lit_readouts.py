@@ -80,3 +80,15 @@ def test_readouts_default_off() -> None:
     i = src.index('"--lit-readouts"')
     j = src.index("default=", i)
     assert src[j : j + 14].startswith("default=0")
+
+
+def test_self_select_defaults_off() -> None:
+    """ "开不开交给她"默认关：不打开时她的行为与旧版逐位相同。"""
+    import inspect
+
+    from scripts import life_run
+
+    src = inspect.getsource(life_run.main)
+    i = src.index('"--self-select"')
+    j = src.index("default=", i)
+    assert src[j : j + 14].startswith("default=0")
