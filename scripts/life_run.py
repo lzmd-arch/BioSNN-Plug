@@ -1129,6 +1129,9 @@ def main() -> int:
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
+    # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
+    # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
+    mindsea_box: dict = {}
     # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
     term_org = None
     _term_of = None
@@ -1234,6 +1237,17 @@ def main() -> int:
     # **续跑要带着她的状态**，不只是基因组。缺一样，`--restore` 就不是同一位。
     if args.restore is not None:
         st = arc.get("resume") or {}
+        _ms = arc.get("mindsea") or {}
+        if not st and _ms.get("resume"):
+            st = _ms["resume"]  # 检查点里的可重启标量（原来只在终点档案里有）
+        if _ms.get("v"):
+            try:
+                # 形状不匹配时 `run_spont` 自己会退回零初态，这里不用重复守。
+                carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(1, -1)
+                # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
+                mindsea_box["digest"] = _ms.get("digest")
+            except Exception:
+                carry_v = None
         lesions = float(st.get("lesions", 0.0))
         debt = int(st.get("debt", 0))
         prev_debt = debt
@@ -1318,6 +1332,7 @@ def main() -> int:
             "parent_head": h.parent_head,
             "chain_head": h.head,
             "epochs_lived": int(epochs_now),
+            "mindsea": mindsea_box if mindsea_box.get("v") else None,
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
         arc_path.write_text(
@@ -2137,6 +2152,42 @@ def main() -> int:
                 telo_gain = K_TELASE * _cap * (last_e - TELO_E_MIN)
                 last_e = max(0.0, last_e - telo_gain * K_TELASE_COST)
         h.append(obs, dtheta=dtheta + wear_met * last_firing, telomerase=telo_gain)
+        # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
+        if args.carry_state and carry_v is not None:
+            _vb = carry_v.detach().to("cpu").float().numpy().tobytes()
+            mindsea_box = {
+                "epoch": int(absep),
+                "digest": hashlib.sha256(_vb).hexdigest()[:16],
+                "prev_digest": mindsea_box.get("digest"),
+                "v_norm": round(float(carry_v.norm()), 4),
+                "v_mean": round(float(carry_v.mean()), 6),
+                "v_std": round(float(carry_v.std()), 6),
+                "v": [round(float(x), 5) for x in carry_v.flatten().tolist()],
+                "resume": {
+                    "lesions": lesions,
+                    "debt": int(debt),
+                    "signal": prev_signal,
+                    "nonviable_streak": nonviable_streak,
+                    "repair_failing_streak": repair_failing_streak,
+                    "out_of_bound_streak": out_of_bound_streak,
+                    "qtime": qtime,
+                    "last_e": last_e,
+                    "d_hist": list(sm.d_hist),
+                    "abs_dd_sum": sm.abs_dd_sum,
+                    "n_dd": sm.n_dd,
+                    "n_repairs": n_repairs,
+                    "cal": list(cal),
+                    "dmg_acc": dmg_acc,
+                    "edit_blacklist": [[int(a), bool(b)] for a, b in sorted(edit_blacklist)],
+                    "edit_pending": edit_pending,
+                    "D_center": sm.bound.get("D_center"),
+                    "n_base_lesions": n_base_lesions,
+                    "n_double": n_double,
+                    "prev_state": (
+                        prev_state.detach().cpu().tolist() if prev_state is not None else None
+                    ),
+                },
+            }
         dmg_log.append({"epoch": absep, "dmg": n_subs, "rep": rep_budget})
 
         # ---- 历史写回（定向、受控、有致死判定）----
@@ -2432,6 +2483,7 @@ def main() -> int:
             "chain_head": h.head,
             "birth_commitment": birth_commit,
             "epochs_lived": lived,
+            "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "viable_at_end": viable,
             "life_state": res["life_state"],
             "ended_by_her": ended_by_her,
