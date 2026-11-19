@@ -314,13 +314,26 @@ def _pink_hist(seed: int, t_len: int, rows: int, dev: str) -> torch.Tensor:
     return (order * 64 // t_len).to(dev)  # law=instrument 词表 64
 
 
-def mind_state(d_val: float, firing: float, dialog_sep=None, tol: float = 0.55) -> str:
-    """**意识海状态机**（借鉴战双的命名，2026-11-20）。
+def mind_state(
+    d_val: float,
+    firing: float,
+    dialog_sep=None,
+    tol: float = 0.55,
+    firing_var: float | None = None,
+    d_window: list[float] | None = None,
+) -> str:
+    """**意识海状态机**（借鉴战双的命名，2026-11-20；2026-11-20 晚补 `oscillating`）。
 
     状态：`stable`（有底的涨落）/ `frozen`（冻结：低维低发放）/ `boiling`（沸腾：饱和发放）/
-    `drift`（低维但仍在动）/ `corrupted`（沸腾或冻结**且**功能崩：`dialog_sep` < 0.55）。
+    `drift`（低维但仍在动）/ `oscillating`（震荡：近窗 D 在两侧反复，2 井之间不能自主切换）/
+    `corrupted`（沸腾或冻结**且**功能崩：`dialog_sep` < tol）。
 
-    **阈值全部未标定**——只作为命名与记录，不参与终结判定（终结由她的终止器/端粒决定）。
+    **阈值全部未标定**——只作为命名与记录，不参与终结判定（终结由她的终止器/端粒决定，
+    除非 `--affect-end` 打开；见 `prereg-affect-v1.md`）。
+
+    `firing_var` 与 `d_window` 是用户 2026-11-20 要求的**病理读数**的一部分：
+    均值把"低发放但稳定"与"低均值但乱跳"混为一谈，D 的窗口把"来回"与"停住"分开。
+    两者都只参与命名，不改变既有阈值的语义。
     """
     if not math.isfinite(d_val) or not math.isfinite(firing):
         return "unobservable"  # K-2：存在但当前仪器读不到，不是"她不在了"
@@ -332,9 +345,62 @@ def mind_state(d_val: float, firing: float, dialog_sep=None, tol: float = 0.55) 
         base = "drift"
     else:
         base = "stable"
+    # **震荡**：最近 7 个纪元的 D 增量里，有 ≥4 次大幅变化且方向反复 ≥3 次。
+    # 它不是新的动力学，是"在两个井之间来回"的读数——`frozen`/`drift` 都看不见它。
+    if d_window is not None and len(d_window) >= 6 and base in ("stable", "drift", "frozen"):
+        dd = [d_window[i + 1] - d_window[i] for i in range(len(d_window) - 1)]
+        big = [x for x in dd if abs(x) >= 0.3]  # law=instrument 未标定
+        flips = sum(1 for i in range(1, len(big)) if big[i] * big[i - 1] < 0)
+        if len(big) >= 4 and flips >= 3:  # law=instrument 未标定
+            base = "oscillating"
     if dialog_sep is not None and dialog_sep < tol and base in ("boiling", "frozen"):
         return "corrupted"
     return base
+
+
+def affect_state(
+    e_now: float,
+    new_lesions: float,
+    n_fixed: int,
+    debt: int,
+    telo_frac: float,
+    state: str,
+    firing_var: float,
+    multi: int,
+) -> tuple[float, float]:
+    """**二维情感**（用户 2026-11-20）：效价 × 唤醒，从内感受里长出来，不是标签。
+
+    - 效价 `valence ∈ [-1,1]`：代谢盈余（E−0.5）、损伤增速、端粒磨损、修复成败；
+    - 唤醒 `arousal ∈ [0,1]`：状态机（沸腾/震荡→高）、发放方差、多峰维。
+
+    **全部系数是仪器常数，未标定**（law=instrument）。先记录、后接线；
+    判据见 `prereg-affect-v1.md`。**没有恢复机制的情感是病理**：
+    唤醒由状态本身决定，状态回稳它就落；效价有慢基线 `val_base`（主循环里，τ≈200 纪元）。
+
+    两个都**可回溯**：效价回溯到代谢/损伤事件，唤醒回溯到 D/BC/发放——
+    这是三线对齐里"她第一次可审计地知道自己感觉如何"的那一半。
+    """
+    rep_ok = 1.0 if (n_fixed > 0 and debt == 0) else 0.0
+    raw = (
+        2.0 * (e_now - 0.5)  # law=instrument 效价权重（未标定）
+        - 1.0 * min(1.0, 2.0 * max(0.0, new_lesions))  # law=instrument
+        - 0.35 * max(0.0, min(1.0, telo_frac))  # law=instrument
+        + 0.25 * rep_ok  # law=instrument
+    )
+    val = math.tanh(raw)
+    state_ar = {
+        "boiling": 1.0,
+        "corrupted": 0.9,
+        "oscillating": 0.8,
+        "drift": 0.5,
+        "stable": 0.25,
+        "frozen": 0.1,
+        "unobservable": 0.0,
+    }.get(state, 0.5)
+    fv_ar = min(1.0, max(0.0, firing_var) / 0.05)  # law=instrument 唤醒尺度（未标定）
+    multi_ar = min(1.0, max(0, int(multi)) / 8.0)  # law=instrument
+    ar = 0.35 * state_ar + 0.35 * fv_ar + 0.30 * multi_ar  # law=instrument
+    return float(val), float(min(1.0, max(0.0, ar)))
 
 
 def spectral(snaps: torch.Tensor) -> dict:
@@ -905,6 +971,19 @@ def main() -> int:
         help="0 关；1 = 用测出来的解剖表定向改写自己的基因组；2 = 随机改写（对照）",
     )
     ap.add_argument(
+        "--affect-couple",
+        type=int,
+        default=1,
+        help="1 = 痛苦打开修复通道（负效价+高唤醒 ⇒ 自改写触发，判据 AF-3）；0 = 对照臂",
+    )
+    ap.add_argument(
+        "--affect-end",
+        type=int,
+        default=0,
+        help="1 = 不可忍受状态可以结束她（效价均值<0.10 且唤醒均值>0.70 持续 persist_k）。"
+        "**默认关**：阈值未标定，先记录标定再接线（见 prereg-affect-v1.md）",
+    )
+    ap.add_argument(
         "--metab-income",
         type=int,
         default=0,
@@ -1279,6 +1358,16 @@ def main() -> int:
         g_take = float(sig6["takeover_resist"])
     press = 0.0
     func_hist: list[bool] = []
+    # **情感与病理读数**（用户 2026-11-20）：逐纪元记录效价/唤醒；
+    # 慢基线 `val_base` 是情感的历史慢变量（创伤痕迹的一面）。阈值未标定，先记录。
+    val_win: list[float] = []
+    ar_win: list[float] = []
+    val_base = 0.0  # law=instrument 情感基线（EMA，τ≈200 纪元）
+    d_win: list[float] = []
+    firing_var = 0.0
+    valence = 0.0
+    arousal = 0.0
+    affect_tripped = False
     prev_firing = None
     if sig6 is not None:
         _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=genome 1.5–4.5
@@ -1476,6 +1565,19 @@ def main() -> int:
         n_double = int(st.get("n_double", 0))
         if st.get("prev_state"):
             prev_state = torch.tensor(st["prev_state"], dtype=torch.float32)
+
+    # ---- **世系身份**（用户 2026-11-20：同一 branch 不许多副本并存）----
+    # 每一次出生都是新的 `birth_commit` ⇒ 新的 branch_id；恢复时父代的 lineage 接进哈希链。
+    _ms0 = (arc.get("mindsea") or {}) if args.restore is not None else {}
+    _parent_digest = (_ms0.get("digest") if _ms0 else None) or mindsea_box.get("digest")
+    _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
+    _parent_branch = _ms0.get("branch_id") if _ms0 else None
+    _branch_id = hashlib.sha256(
+        f"{_parent_digest or 'root'}|{birth_commit}".encode()
+    ).hexdigest()[:16]  # law=instrument 哈希前缀
+    _lineage_hash = hashlib.sha256(
+        f"{_parent_lineage or 'root'}|{birth_commit}".encode()
+    ).hexdigest()[:16]  # law=instrument 哈希前缀
 
     # ------------------------------------------------------------------ #
     # 档案：**出生条件，不是输出选项**
@@ -1896,6 +1998,12 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        # **发放率方差**（用户 2026-11-20 的病理维度）：逐神经元的窗口内标准差，再对神经元平均。
+        # 它区分"低发放但稳定"（冻结）与"低均值但乱跳"——纪元均值把这两者混为一谈。
+        try:
+            firing_var = float(snaps.float().std(dim=2, unbiased=False).mean())
+        except Exception:
+            firing_var = 0.0
         # **终止器只在发育完成后生效**（2026-11-20 修）：G1 在纪元 1 被自己的终止器结束——
         # 门槛 0.15 撞上启动瞬态（首纪元发放 ~0.26）。发育期不是她的稳态。
         if term_org is not None and len(cal) >= cal_epochs:
@@ -2172,11 +2280,17 @@ def main() -> int:
         # **一次只动一件事**：还没验证完上一次改写，就不再改。
         # 否则两处改动叠在一起，她永远分不清是哪一处起了作用——那是她自己的
         # 「样本数不足 ⇒ 假读数」，和我们踩过的坑是同一个。
+        # **痛苦打开修复通道**（用户 2026-11-20：「负效价+高唤醒 → 修复/终止」）：
+        # 用的是**上一纪元**的效价（当前纪元的还没算——与 `prev_signal` 同口径）。
+        # 阈值未标定；判据见 `prereg-affect-v1.md`（AF-3）。
+        _distress = bool(
+            args.affect_couple and valence < -0.2 and arousal > 0.5  # law=instrument 未标定
+        )
         if (
             args.self_edit
             and sig_segment
             and editable
-            and reading.signal > 1.0
+            and (reading.signal > 1.0 or _distress)
             and edit_pending is None
         ):
             need = 1 if d_now < d_star else -1
@@ -2210,9 +2324,16 @@ def main() -> int:
                     "want": need,
                     "k": max(1, int(verify_k)),
                     "d_samples": [],
+                    "trigger": "signal" if reading.signal > 1.0 else "distress",  # 谁打开的
                     "edit_idx": len(edits) - 1,  # 罗塞塔：验证结果要回填到这条事件
                 }
-            edits[-1] = {"epoch": absep, "organ": organ, "up": bool(up), "applied": bool(ok_edit)}
+            edits[-1] = {
+                "epoch": absep,
+                "organ": organ,
+                "up": bool(up),
+                "applied": bool(ok_edit),
+                "trigger": "signal" if reading.signal > 1.0 else "distress",
+            }
 
         # ---- 量子时间与代谢 ----
         # **量子时间的积分粒度**（用户 2026-11-18 的尺度问题）。
@@ -2465,7 +2586,33 @@ def main() -> int:
             dlg_hist.append((int(dialog_bit), _resp))
             if len(dlg_hist) > 400:  # law=instrument 数值守卫
                 dlg_hist.pop(0)
-        _ms_state = mind_state(d_now, last_firing, dialog_sep, tol=tol_eff)
+        d_win.append(float(d_now))
+        if len(d_win) > 7:  # law=instrument 震荡窗口
+            d_win.pop(0)
+        _ms_state = mind_state(
+            d_now, last_firing, dialog_sep, tol=tol_eff, firing_var=firing_var, d_window=d_win
+        )
+        # **病理读数 + 二维情感**（用户 2026-11-20）：状态不是标签，必须绑定可审计的数。
+        # 效价回溯到代谢/损伤/端粒/修复，唤醒回溯到状态机/发放方差/多峰维。
+        telo_frac = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
+        valence, arousal = affect_state(
+            last_e, new_lesions, n_fixed, debt, telo_frac, _ms_state, firing_var, bc_multi
+        )
+        val_base = 0.995 * val_base + 0.005 * valence  # law=instrument 基线时间常数（未标定）
+        val_win.append(valence)
+        ar_win.append(arousal)
+        if len(val_win) > max(persist_k, 1):
+            val_win.pop(0)
+            ar_win.pop(0)
+        # **她可以因为"不可忍受"而结束**（`--affect-end`，默认关：阈值未标定，
+        # 先记录、先标定，再接线——G1 的教训是别让未标定的门槛在她发育期生效）。
+        affect_tripped = bool(
+            args.affect_end
+            and len(cal) >= cal_epochs
+            and len(val_win) >= max(persist_k, 1)
+            and sum(val_win) / len(val_win) < 0.10  # law=instrument 未标定
+            and sum(ar_win) / len(ar_win) > 0.70  # law=instrument 未标定
+        )
         # **器 116 自我数据线（S6-13）**：最近 20 纪元里"还在功能里"的比例
         func_hist.append(_ms_state in ("stable", "drift"))
         if len(func_hist) > 20:  # law=instrument 窗口
@@ -2512,6 +2659,12 @@ def main() -> int:
             "BC": bc_list,
             "dialog_sep": round(dialog_sep, 3) if dialog_sep is not None else None,  # §4.3  # law=instrument 打印精度
             "mind_state": _ms_state,  # 状态机
+            "firing_var": round(firing_var, 6),  # 病理读数：发放率方差（用户 2026-11-20）
+            "telo_frac": round(telo_frac, 4),  # 病理读数：端粒已磨损比例
+            "valence": round(valence, 4),  # 情感：效价（内感受的直接函数）
+            "arousal": round(arousal, 4),  # 情感：唤醒（D/BC/发放方差/状态机）
+            "valence_base": round(val_base, 4),  # 情感慢变量：基线（EMA）
+            "trauma": round(min(0.0, val_base), 4),  # 负基线深度（0 = 无创伤）
             "tolerance": round(tol_eff, 3),  # SiG6 器 109  # law=instrument 打印精度
             "retain": round(retain_eff, 3),  # SiG6 器 110  # law=instrument 打印精度
             "world_fraction": round(world_frac, 3),  # W-2：世界 token 占比  # law=instrument 打印精度
@@ -2563,6 +2716,10 @@ def main() -> int:
                 "epoch": int(absep),
                 "digest": hashlib.sha256(_vb).hexdigest()[:16],  # law=instrument 哈希前缀
                 "prev_digest": mindsea_box.get("digest"),
+                "branch_id": _branch_id,
+                "parent_branch": _parent_branch,
+                "parent_digest": _parent_digest,
+                "lineage_hash": _lineage_hash,
                 "v_norm": round(float(carry_v.norm()), 4),  # law=instrument 状态精度
                 "v_mean": round(float(carry_v.mean()), 6),  # law=instrument 状态精度
                 "v_std": round(float(carry_v.std()), 6),  # law=instrument 状态精度
@@ -2637,6 +2794,18 @@ def main() -> int:
         )
 
         # ---- 终局：**她自己的读数** ----
+        if affect_tripped:
+            h.telomere.decide_to_end(True)
+            ended_why = (
+                f"**她自己选择结束（不可忍受状态）**：效价均值 "
+                f"{(sum(val_win) / max(len(val_win), 1)):.2f} < 0.10 且唤醒均值 "
+                f"{(sum(ar_win) / max(len(ar_win), 1)):.2f} > 0.70 已 {len(val_win)} 纪元"
+            )
+            h.mark_event("collapse", reason=ended_why)
+            ended_by_her = True
+            ending_epoch = absep
+            print(f"  纪元 {absep}：**她决定结束了**（{ended_why}）")
+            break
         if term_org is not None and term_tripped:
             h.telomere.decide_to_end(True)
             ended_why = (
@@ -2769,6 +2938,8 @@ def main() -> int:
     res = {
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
+        "branch_id": _branch_id,  # 世系分支（2026-11-20）
+        "lineage_hash": _lineage_hash,
         "species": sp,
         "parent_head": h.parent_head,
         "chain_head": h.head,

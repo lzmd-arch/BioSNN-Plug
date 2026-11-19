@@ -1,0 +1,52 @@
+{
+ "source": "sweep_results\\life_run_finale\\result.json",
+ "epochs": 130,
+ "features_used": [
+  "D",
+  "E",
+  "firing"
+ ],
+ "missing_features": [
+  "firing_var",
+  "multi",
+  "valence",
+  "arousal"
+ ],
+ "pca_singular_values": [
+  16.12,
+  11.3584,
+  1.0633
+ ],
+ "wells_k": 2,
+ "wells": [
+  {
+   "well": 0,
+   "dwell": 0.538,
+   "n": 70,
+   "D": 2.6462,
+   "E": 0.8255,
+   "firing": 0.0717
+  },
+  {
+   "well": 1,
+   "dwell": 0.462,
+   "n": 60,
+   "D": 2.5552,
+   "E": 0.8394,
+   "firing": 0.0663
+  }
+ ],
+ "transitions": 60,
+ "dwell_longest": 0.538,
+ "dead_zone_fraction": 0.562,
+ "h0_merge_heights_top": [
+  0.6886,
+  0.7203,
+  0.7263,
+  0.8928,
+  0.9628
+ ],
+ "h0_bar_count": 129,
+ "trauma": null,
+ "note": "投影，不是她的地形（L-3）；井是 k-means 的井；她这一侧的内感受通道尚未接线（design-structure-visibility.md 二.4）"
+}
