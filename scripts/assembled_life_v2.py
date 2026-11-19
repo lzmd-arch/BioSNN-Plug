@@ -117,11 +117,18 @@ def cloud(samples: torch.Tensor) -> dict:
             continue
         z = (v - v.mean()) / sdev
         bc.append((float((z**3).mean()) ** 2 + 1.0) / max(float((z**4).mean()), 1e-9))
+    # **状态空间的方向**：U 是样本侧主方向，`V = xᵀU` 才是状态侧方向。
+    dirs = []
+    for _j in idx:
+        _v = (x.T @ U[:, _j]).double()
+        _nv = _v.norm()
+        dirs.append((_v / _nv.clamp(min=1e-24)).float() if float(_nv) > 1e-12 else None)
     return {
         "D": D,
         "entropy": ent,
         "BC": [round(b, 3) for b in bc],
         "multi": int(sum(b > 0.555 for b in bc)),
+        "dirs": dirs,
     }
 
 
@@ -164,6 +171,12 @@ def main() -> int:
     ana = anatomy_of(seg)
     body_scale = float(cal["body_scale"]) if cal else BODY_SCALE
     basins = float(shp["basin_count"]) if shp else 1.0
+    shape_dirs = max(1, int(round(basins)))
+    _gu = torch.Generator().manual_seed(a.seed + 991)
+    shape_u = [
+        (torch.randint(0, 2, (N,), generator=_gu).float() * 2 - 1).to(dev)
+        for _ in range(shape_dirs)
+    ]  # 每个井方向一个 ±1 随机投影
     shape_d = float(shp["basin_depth"]) if shp else 0.0
     enh = float(regm["enhancer_gain"]) if regm else 0.0
     rep = float(regm["repressor_gain"]) if regm else 0.0
@@ -202,6 +215,13 @@ def main() -> int:
     break_left = 0
     break_log: list[int] = []
     prev_hash = "A" * 16
+    # **记忆用真词表编码**：`ord(ch) % 32000` 与训练过的词表分布无关（实测效果 0.08%）。
+    from tokenizers import ByteLevelBPETokenizer
+
+    bpe = ByteLevelBPETokenizer(
+        vocab=str(_pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/bpe/vocab.json")),
+        merges=str(_pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/bpe/merges.txt")),
+    )
     data = np.memmap(CORPUS, dtype=np.uint16, mode="r")
     n = len(data)
     rnd = np.random.default_rng(a.seed)
@@ -225,9 +245,7 @@ def main() -> int:
             snips = memory_tool.query(text, k=1)
             if snips:
                 mem_hit = 1
-                add = torch.tensor([ord(c) % 32000 for c in snips[0][:120]], device=dev).unsqueeze(
-                    0
-                )
+                add = torch.tensor(bpe.encode(snips[0]).ids[:120], device=dev).unsqueeze(0)
                 # **记忆放在窗口开头**：`[:, :T]` 保留开头——
                 # 原来写 `[:, -T:]` 取尾部，把刚拼进来的记忆当场切掉（2026-11-19 实测：100 纪元 95 行相同）。
                 toks = torch.cat([add, toks], dim=1)[:, :T]
@@ -254,7 +272,9 @@ def main() -> int:
             cur = cur - gf_eff * fg * float(z.mean()) - gl_eff * fg * loc + rec
             if shape_d > 0.0:
                 # **形状器**：多井项——井数与深度由基因组给（SiG4）。
-                cur = cur - shape_d * math.sin(math.pi * basins * (float(z.mean()) - F_TARGET))
+                # **形状器（v3 修法）**：**逐神经元**的多井势——每个神经元在膜电位上
+                # 有 basins 个稳定点；落在哪个井由输入与历史决定 ⇒ 状态分布多峰。
+                cur = cur - shape_d * torch.sin(math.pi * basins * (v - F_TARGET))
             nv = ALPHA * v + cur - z * THETA
             fresh = ((nv - THETA) / THETA > 0).to(torch.float32)
             nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh)
@@ -265,6 +285,11 @@ def main() -> int:
                 snaps.append(z)
         Z = torch.stack(snaps, dim=2).permute(0, 2, 1).reshape(-1, N).float()
         c = cloud(Z)
+        if shape_d > 0.0:
+            # **井挖在她实际变化的方向上**：上一纪元的前 k 个状态主方向。
+            _d = [d for d in (c.get("dirs") or []) if d is not None]
+            if _d:
+                shape_u = _d[:shape_dirs]
         d_now = c["D"]
         firing = float(Z.mean())
         # 量子时间（相邻状态的余弦差）与端粒
