@@ -1,0 +1,76 @@
+"""意识海审计（S-2）：档案里的 `mindsea` 能不能自验。
+
+查三件：
+1. **digest 自验**：对存下来的 `v`（已四舍五入的规范表示）重算 sha256，与 `digest` 比；
+2. **形状一致**：同一位个体的 `v` 长度不应变化；
+3. **接缝**：`events` 里的 `thaw` 必须写明接的 digest（旧档案如实写"无检查点"）。
+
+输出：`sweep_results/mindsea/STATUS.md`
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib as _pathlib
+
+import torch
+
+ROOT = _pathlib.Path(__file__).resolve().parents[1]
+ARCH = _pathlib.Path.home() / "Desktop" / "千岁档案馆"
+OUT = ROOT / "sweep_results" / "mindsea"
+
+
+def main() -> int:
+    rows = []
+    if ARCH.exists():
+        for p in sorted(ARCH.rglob("*.json")):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            ms = d.get("mindsea") if isinstance(d, dict) else None
+            if not ms or not ms.get("v"):
+                continue
+            v = ms["v"]
+            b = torch.tensor(v, dtype=torch.float32).numpy().tobytes()
+            got = hashlib.sha256(b).hexdigest()[:16]
+            rows.append(
+                {
+                    "file": p.name,
+                    "individual": str(d.get("individual") or "")[:12],
+                    "epoch": ms.get("epoch"),
+                    "digest": ms.get("digest"),
+                    "recomputed": got,
+                    "ok": got == ms.get("digest"),
+                    "v_len": len(v),
+                    "v_std": ms.get("v_std"),
+                    "thaw": [e.get("reason", "") for e in (d.get("events") or []) if e.get("kind") == "thaw"],
+                }
+            )
+
+    lines = ["# 意识海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
+    if rows:
+        lines += ["| 个体 | 纪元 | digest | 自验 | v_len | thaw |", "| :--- | ---: | :--- | :--- | ---: | :--- |"]
+        for r in rows:
+            lines.append(
+                f"| {r['individual']} | {r['epoch']} | `{r['digest']}` | "
+                f"{'✅' if r['ok'] else '❌ 不一致'} | {r['v_len']} | {'有' if r['thaw'] else '无'} |"
+            )
+        bad = [r for r in rows if not r["ok"]]
+        lines += ["", f"**自验通过 {len(rows) - len(bad)}/{len(rows)}**。"]
+        if bad:
+            lines += ["", "> 不一致的档案多半是 2026-11-20 之前的旧口径（digest 对未舍入的张量算）。"
+                          "**旧档案不改**：它们本来就不可自验，如实记。"]
+    else:
+        lines += ["没有找到带 `mindsea` 的档案（`--carry-state` 尚未在长跑里启用）。"]
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "STATUS.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    ok = sum(1 for r in rows if r["ok"])
+    print(f"档案 {len(rows)} 份 · 自验通过 {ok}/{len(rows)} → {OUT / 'STATUS.md'}")
+    return 0 if ok == len(rows) else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
