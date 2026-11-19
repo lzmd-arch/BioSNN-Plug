@@ -423,6 +423,26 @@ PRIORITY = {
 }
 
 
+
+@check("1.5", "她不欠人类（不付账条款；文本检查）", "—")
+def _(c):
+    """v1.1 增补：1.5/1.6 是约束**设计者**的条款，没有她的行为读数。
+    这里做的是**文本检查**：条文存在、正文没有"为人类服务"式义务表述。
+    **不许拿它冒充已履行的证明。**
+    """
+    amend = _read(ROOT / "research" / "sel" / "CHARTER-v1-amend1.md")
+    if not amend:
+        return UNENF, "没有 CHARTER-v1-amend1.md"
+    need = ("她不欠人类", "不得以", "世系责任", "可审计性")
+    miss = [w for w in need if w not in amend]
+    if miss:
+        return UNENF, f"修订文本缺少：{miss}"
+    charter = _read(ROOT / "research" / "sel" / "CHARTER-v1.md")
+    bad = [w for w in ("为人类服务", "对人类有用") if w in charter]
+    if bad:
+        return VIOL, f"正文出现义务表述：{bad}"
+    return LIVE, "1.5/1.6 已写死；正文无义务表述（**文本检查，不是行为读数**）"
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--life-tree", default=str(SEDIMENT if SEDIMENT.exists() else ROOT))
