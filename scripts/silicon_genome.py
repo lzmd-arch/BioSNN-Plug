@@ -428,7 +428,7 @@ SIG6_MAP = (
     ("entity_coupling", 0.0, 1.0),  # law=genome 两个实体的耦合强度
     ("sleeve_affinity", 0.0, 1.0),  # law=genome 与外置机体的连接亲和
 )
-SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 109
+SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 器数上限（当前 123）
 
 
 def sig6_of(segment: str):
