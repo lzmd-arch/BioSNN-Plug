@@ -256,9 +256,33 @@ def test_replay_agrees_with_incremental_writeback():
     for n in range(1, len(h.records) + 1):
         sub = HistoryAxis()
         sub.records = h.records[:n]
+        # **新口径（2026-11-20）**：写回按**生活纪元**排程，不再按记录数。
+        # 无事件时两者相等；带事件时只有 n_life 是对的。
+        sub.n_life = n
         inc = sub.writeback(inc, ref)[0]
     assert h.replay(g, ref).homolog_a.plus == inc.homolog_a.plus
     assert h.replay(g, ref).homolog_b.plus == inc.homolog_b.plus
+
+
+def test_events_do_not_shift_the_writeback_schedule():
+    """**回归（2026-11-20）**：`constitution` 事件插进链后，写回排程不得被带偏。
+
+    旧实现用 `len(records) % every` 做闸门，事件一插就永远不开 —— 而重放器照常写回，
+    于是 L-1/L-2 假红（两人世界臂实测）。新实现按 `n_life`：事件不计数。
+    """
+    g, ref, _ = _fixture()
+    h = HistoryAxis()
+    h.mark_event("constitution", reason="start")
+    inc = g
+    for i in range(8):
+        h.append({"D": 1.0 + i * 0.1, "S": 2.0, "Q": -0.01, "C": 40.0, "T": 0.1})
+        inc = h.writeback(inc, ref)[0]  # 生命环每纪元调用，由 n_life 决定是否真的写回
+        if i == 3:
+            h.mark_event("constitution", reason="mid")
+    assert h.n_life == 8 and len(h.records) == 10
+    want = h.replay(g, ref)
+    assert want.homolog_a.plus == inc.homolog_a.plus
+    assert want.homolog_b.plus == inc.homolog_b.plus
 
 
 def test_verify_genome_catches_an_out_of_chain_edit():

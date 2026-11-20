@@ -124,6 +124,7 @@ class SelfModel:
         lesions: float = 0.0,
         life: float = 1.0,
         lesion_scale: float = 1.0,
+        retain: float = 1.0,
     ) -> Reading:
         """吃进**这一刻**的读数，返回她对自己的判断（预测是给**下一步**的）。"""
         h = self.d_hist
@@ -148,6 +149,9 @@ class SelfModel:
         # 这正是「技能分对卡死的个体是免费的」的另一面——**卡死时它没有定义**。
         skill = 1.0 - (err / max(step, 0.02)) if len(h) >= 1 else 0.0  # law=instrument 格式/长度
 
+        if retain < 1.0 and self.d_hist:
+            # **器 110 遗忘**：她自己的历史按保留率衰减（链/档案不受影响，L-1）
+            self.d_hist = [x * retain for x in self.d_hist]
         self.d_hist.append(float(d_now))
         if len(self.d_hist) > 64:  # law=instrument 格式/长度
             self.d_hist = self.d_hist[-64:]  # law=instrument 切片

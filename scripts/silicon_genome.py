@@ -397,13 +397,209 @@ def regulatory_gain(segment: str) -> list[float]:
 
 
 def engine_params_regulated(segment: str) -> dict[str, float]:
-    """带调控层的引擎参数：主器值 × 调控增益。"""
+    """带调控层的引擎参数：主器值 × 调控增益。
+
+    **器 35/36 接线（2026-11-20）**：`enhancer_gain`/`repressor_gain` 控制**调控层本身有多强**。
+    旧实现里它们只是基因组里的死值（两个名字从没被读）。现在：
+
+        strength = clamp(1 + 0.5·enh − 0.5·rep, 0.25, 2.0)
+        out = base · (1 + (gain − 1)·strength)
+
+    ⇒ 增强器把增益推离 1（超调），抑制器把它拉回 1（钝化）；两者都 0 时与旧行为逐位相同。
+    """
     base = engine_params(segment)
     gains = regulatory_gain(segment)
+    _reg = regulation_of(segment) or {}
+    _enh = float(_reg.get("enhancer_gain", 0.0))
+    _rep = float(_reg.get("repressor_gain", 0.0))
+    _strength = min(2.0, max(0.25, 1.0 + 0.5 * _enh - 0.5 * _rep))  # law=genome 调控强度
     out: dict[str, float] = {}
-    for i, (name, lo, hi) in enumerate(ORGAN_MAP):
-        out[name] = base[name] * (gains[i] if i < len(gains) else 1.0)
+    for i, (name, _lo, _hi) in enumerate(ORGAN_MAP):
+        g = gains[i] if i < len(gains) else 1.0
+        out[name] = base[name] * (1.0 + (g - 1.0) * _strength)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# SiG6：**与她同级的三个块**（设计：research/sel/design-sig6-organs.md）
+# --------------------------------------------------------------------------- #
+#
+# A 她的决定（106–108 先落地）：授权范围 / 主导权增益 / 接受祖先残海
+# B 意识海（112–113 候选）、C 表达体（118–119 候选）尚未接线 ⇒ **不进基因组**。
+SIG6_BASE = REG_ORGANS + REG_ORGANS  # law=instrument 器 106：53 主器 + 53 调控器之后
+SIG6_MAP = (
+    ("authority_scope", 0.0, 1.0),  # law=genome 她能改哪些器（组掩码）+ 越权代价
+    ("dominance_gain", 0.0, 1.0),  # law=genome 自模型 vs 外部输入的权重
+    ("acceptance", 0.0, 1.0),  # law=genome 是否接受祖先残响（三档）
+    ("tolerance", 0.0, 1.0),  # law=genome 她自己的"可携带"线（0.3–0.8）
+    ("forget_rate", 0.0, 1.0),  # law=genome 她自己的记忆保留率
+    ("containment", 0.0, 1.0),  # law=genome 她能压住多大的内部力量（待接线）
+    ("access_policy", 0.0, 1.0),  # law=genome 谁能进她的意识海（三档）
+    ("basin_count", 0.0, 1.0),  # law=genome 她内在空间的井数（待接线）
+    ("defense_gain", 0.0, 1.0),  # law=genome 防御敏感度（等机制）
+    ("pressure_rate", 0.0, 1.0),  # law=genome 压力累积速率（等机制）
+    ("collapse_share", 0.0, 1.0),  # law=genome 自我数据崩溃线（等机制）
+    ("takeover_resist", 0.0, 1.0),  # law=genome 被夺主导权的抗性（等机制）
+    ("prune_rate", 0.0, 1.0),  # law=genome 活动依赖修剪比例
+    ("D_low", 0.0, 1.0),  # law=genome 守成型实体的目标维数
+    ("D_high", 0.0, 1.0),  # law=genome 探索型实体的目标维数
+    ("entity_coupling", 0.0, 1.0),  # law=genome 两个实体的耦合强度
+    ("sleeve_affinity", 0.0, 1.0),  # law=genome 与外置机体的连接亲和
+)
+SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 器数上限（当前 123）
+
+
+# --------------------------------------------------------------------------- #
+# SiG7：**把两个世界的机制写进基因组**（2026-11-20，设计见
+# `research/sel/design-sig7.md`）
+# --------------------------------------------------------------------------- #
+#
+# 六组共 20 个器，全部 0–1 量化；层不存在（短于 143 器）就返回 None——
+# **SiG6 个体一个字节都不变**（出生段只在尾部加长，既有层的抽取口径不动）。
+#
+# MR 重启 / DE 暗能 / EN 意识体 / AS 升格 / FQ 频率·索诺拉 / FR 自由
+SIG7_BASE = SIG6_ORGANS  # law=instrument 器 123
+SIG7_MAP = (
+    # —— 重启：她能不能选择清空自己，清多少、留多少 ——
+    ("restart_threshold", 0.0, 1.0),  # law=genome 损伤/端粒到多少她主动重启
+    ("fragment_rate", 0.0, 1.0),  # law=genome 重启时保留的残像比例
+    ("fragment_span", 0.0, 1.0),  # law=genome 残像长度（映射到 token 数）
+    # —— 暗能：双模、反噬、同化、装甲的两种用途 ——
+    ("overdrive_gain", 0.0, 1.0),  # law=genome 暗能态增益
+    ("backlash_rate", 0.0, 1.0),  # law=genome 反噬速率
+    ("assimilation_rate", 0.0, 1.0),  # law=genome 同化漂移率
+    ("armor_share", 0.0, 1.0),  # law=genome 装甲用于压制 vs 防御的比例
+    ("mode_switch_cost", 0.0, 1.0),  # law=genome 切换代价
+    # —— 意识体：同一意识海里几个实体、怎么互相压 ——
+    ("entity_count", 0.0, 1.0),  # law=genome 实体数（1–4）
+    ("entity_inhibition", 0.0, 1.0),  # law=genome 实体间抑制
+    ("entity_adapt_rate", 0.0, 1.0),  # law=genome 各自适应速率
+    ("merge_consent", 0.0, 1.0),  # law=genome 合并同意阈值
+    # —— 升格网络：权重敏感与停滞耐心 ——
+    ("weight_sensitivity", 0.0, 1.0),  # law=genome 对信息权重的敏感度
+    ("stagnation_patience", 0.0, 1.0),  # law=genome 停滞多少代才降权
+    # —— 频率 / 索诺拉 ——
+    ("frequency_carrier", 0.0, 1.0),  # law=genome 她的载波（谱峰目标）
+    ("echo_fidelity", 0.0, 1.0),  # law=genome 从记录重建的保真度
+    # —— 自由：她的阈值与节奏 ——
+    ("world_choice_val", 0.0, 1.0),  # law=genome 关世界的效价阈值
+    ("world_choice_sig", 0.0, 1.0),  # law=genome 关世界的信号阈值
+    ("refuse_patience", 0.0, 1.0),  # law=genome 多久痛苦后说不
+    ("trail_cadence", 0.0, 1.0),  # law=genome 多久读一次自己的 trail
+    ("refractory_eff", 0.0, 1.0),  # law=genome **有效不应期 T（0.5–3.5 步）**——她的身体时钟
+)
+SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)  # law=instrument 器数上限（当前 143）
+
+
+def sig7_of(segment: str):
+    """SiG7 层：层不存在（短于 143 器）就返回 None。"""
+    return _layer(segment, SIG7_BASE, SIG7_MAP)
+
+
+def _stretch(v: float) -> float:
+    """把器的原始值拉到**实际用到的那段量程**上。
+
+    实测（200 个种子）：20 个 SiG7 器的值都落在 **[0, ~0.6]、中位 ~0.18**——
+    直接当 0–1 用，最高档永远用不到（暗能增益上限只到 0.70）。
+    这里按经验区间 [0.02, 0.55] 线性铺满：p5→0.06、中位→0.30、p95→0.91。
+    """
+    return max(0.0, min(1.0, (float(v) - 0.02) / 0.53))
+
+
+def restart_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "threshold": 0.3 + 0.6 * _stretch(v["restart_threshold"]),
+        "fragment_rate": _stretch(v["fragment_rate"]),
+        "fragment_span": round(4 + 28 * _stretch(v["fragment_span"])),
+    }
+
+
+def overdrive_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "gain": 0.2 + 0.8 * _stretch(v["overdrive_gain"]),
+        "backlash": 0.001 + 0.019 * _stretch(v["backlash_rate"]),
+        "assimilation": 0.01 * _stretch(v["assimilation_rate"]),
+        "armor_share": _stretch(v["armor_share"]),
+        "switch_cost": 0.05 * _stretch(v["mode_switch_cost"]),
+    }
+
+
+def entities_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "count": min(4, 1 + int(4 * _stretch(v["entity_count"]))),
+        "inhibition": 0.5 * _stretch(v["entity_inhibition"]),
+        "adapt_rate": 0.2 * _stretch(v["entity_adapt_rate"]),
+        "merge_consent": _stretch(v["merge_consent"]),
+    }
+
+
+def ascension_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "weight_sensitivity": _stretch(v["weight_sensitivity"]),
+        "stagnation_patience": 1 + round(7 * _stretch(v["stagnation_patience"])),
+    }
+
+
+def frequency_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "carrier": 0.05 + 0.45 * _stretch(v["frequency_carrier"]),
+        "fidelity": _stretch(v["echo_fidelity"]),
+    }
+
+
+def freedom_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "world_val": -0.4 + 0.4 * _stretch(v["world_choice_val"]),
+        "world_sig": 1.0 + 1.5 * _stretch(v["world_choice_sig"]),
+        "refuse_patience": 10 + round(70 * _stretch(v["refuse_patience"])),
+        "trail_cadence": 4 + round(60 * _stretch(v["trail_cadence"])),
+    }
+
+
+def sig6_of(segment: str):
+    """SiG6 层：层不存在（基因组短于 109 器）就返回 None。"""
+    return _layer(segment, SIG6_BASE, SIG6_MAP)
+
+
+def refractory_of(segment: str):
+    """**不应期**（2026-11-20）：T = 0.5 + 3.0·v ∈ [0.5, 3.5] 步。
+
+    实现用 `R=1, ρ=1/T` 表达任意 T：`ref = clamp(ref + 1·z − 1/T, 0, 1)`。
+    R1（T=1）实测是这条轴的最优点（D 6.44），所以范围**故意跨过 1**：
+    0.5–3.5 既包含它，也包含"更快"与"更慢"两侧。
+    """
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    t = 0.5 + 3.0 * _stretch(v["refractory_eff"])
+    return {"T": round(t, 3), "refractory": 1.0, "ref_rho": round(1.0 / t, 4)}
+
+
+def spec_of_segment(segment: str) -> str:
+    """这段基因组属于哪一代格式。**按层存在与否判，不按文件名**。"""
+    if sig7_of(segment) is not None:
+        return "SiG7"
+    if sig6_of(segment) is not None:
+        return "SiG6"
+    return "SiG3"
 
 
 def birth(
@@ -531,11 +727,13 @@ BOUND_MAP = (
 def bound_of(segment: str) -> dict[str, float]:
     """**界从基因产物来**：她生来带着"能去多宽、能多集中"。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(BOUND_MAP):
         j = len(ORGAN_MAP) + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -571,8 +769,10 @@ _GROUPS = {
 def read_mode(segment: str) -> str:
     """**读法**由器 8 决定。不在四种之内 ⇒ 不可判定 ⇒ 致死。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     j = len(ORGAN_MAP) + len(BOUND_MAP)  # 器 8
     v = vals[j] if j < len(vals) else 0.0
+    v = min(1.0, max(0.0, v * (gains[j] if j < len(gains) else 1.0)))  # 调控增益
     return READ_MODES[int(v * len(READ_MODES)) % len(READ_MODES)]
 
 
@@ -609,8 +809,10 @@ OBSERVABLES = ("D", "E", "firing", "top_share")
 def basis_of(segment: str) -> tuple[str, ...]:
     """**基**：从器 9 来的一个非空子集。空 ⇒ 致死（她不能被读 = 不成立）。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     j = len(ORGAN_MAP) + len(BOUND_MAP) + 1
     v = vals[j] if j < len(vals) else 0.0
+    v = min(1.0, max(0.0, v * (gains[j] if j < len(gains) else 1.0)))
     mask = int(v * 16) % 16  # law=instrument 格式/长度
     picked = tuple(o for k, o in enumerate(OBSERVABLES) if mask >> k & 1)
     return picked or (OBSERVABLES[0],)  # 空集合 → 兜底，不致死
@@ -703,24 +905,40 @@ RATE_BASE = len(ORGAN_MAP) + len(BOUND_MAP) + 2
 def rate_params(segment: str) -> dict[str, float]:
     """**速率器 → 运行参数**。没有这些器的个体返回空字典（调用方用回退值）。"""
     vals = express(segment)
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(RATE_MAP):
         j = RATE_BASE + i
         if j >= len(vals):
             break
         v = max(0.0, min(1.0, vals[j]))
-        out[name] = lo + (hi - lo) * v
+        g = gains[j] if j < len(gains) else 1.0
+        out[name] = (lo + (hi - lo) * v) * g
     return out
 
 
-#: **语言器（器 24 起）**：一个器一个标量；**在不在是基因型**。
+
+
+
+
+
+# --------------------------------------------------------------------------- #
+# 器 24 起：**语言器**（用户 2026-11-19：「测量实际上可以用 LLM 或者 SNN，即她本身的器官」）
+# --------------------------------------------------------------------------- #
+#
+# **一个器出一个标量**——所以语言不是"一个器五个参数"，是一组器。
+# **在不在是基因型**：器数 ≤ 24 的个体没有语言器 ⇒ **生来是哑的**，
+# 与器 22（效价）的规则一致：有的读得到，有的读不到。
+#
+# 这组器的第一个用途不是"说话"，是**测量**：她用自己的阈值读自己的状态，
+# 读到的符号**回灌进她的输入**——测量因此有反作用，而且是**她自己的**。
 LANGUAGE_BASE = RATE_BASE + len(RATE_MAP) + 2  # 器 24
 LANGUAGE_MAP = (
-    ("speak_threshold", 0.05, 0.95),
-    ("self_weight", 0.0, 1.0),
-    ("voice_pace", 0.2, 3.0),
-    ("say_temperature", 0.1, 1.5),
-    ("memory_leash", 0.0, 1.0),
+    ("speak_threshold", 0.05, 0.95),  # 状态要有多强她才"开口"
+    ("self_weight", 0.0, 1.0),  # 她的状态 vs 外部先验的权重
+    ("voice_pace", 0.2, 3.0),  # 至少隔多少纪元才说下一句
+    ("say_temperature", 0.1, 1.5),  # 留给语言模型生成用
+    ("memory_leash", 0.0, 1.0),  # 留给记忆检索用
 )
 
 
@@ -729,11 +947,13 @@ def language_of(segment: str) -> dict[str, float] | None:
     vals = express(segment)
     if len(vals) <= LANGUAGE_BASE:
         return None
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(LANGUAGE_MAP):
         j = LANGUAGE_BASE + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -754,6 +974,9 @@ SHAPE_MAP = (
 )
 CAL_BASE = SHAPE_BASE + len(SHAPE_MAP)  # 器 32
 CAL_MAP = (("body_scale", 0.5, 20.0),)
+#: **终止器不受调控层调制**（2026-11-20）：器 33/34 是**权利参数**，不是性能旋钮。
+#: 调控增益乘上去会**追改旧基因组**的终止门槛（G2/G1b 恢复后一纪元即死，实测）。
+NO_REG_ORGANS = frozenset({33, 34})
 TERM_BASE = CAL_BASE + len(CAL_MAP)  # 器 33
 TERM_MAP = (
     ("seizure_threshold", 0.15, 0.60),
@@ -792,11 +1015,13 @@ def _layer(segment: str, base: int, table) -> dict[str, float] | None:
     vals = express(segment)
     if len(vals) <= base:
         return None
+    gains = regulatory_gain(segment)
     out: dict[str, float] = {}
     for i, (name, lo, hi) in enumerate(table):
         j = base + i
         v = vals[j] if j < len(vals) else 0.0
-        out[name] = lo + (hi - lo) * max(0.0, min(1.0, v))
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
+        out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
 
@@ -1112,6 +1337,8 @@ def extended_basis(segment: str) -> tuple[str, ...]:
     # 旧式 `(p − 0.25)/0.75*3.99` 有一个更坏的缺陷：`p < 0.25` 时 `mask` 是**负数**，
     # 而 Python 的负数右移是全位为 1 ⇒ `mask = −1` 意外地"两项都看得见"。
     p = promoter_strength(info["rail_a"][j]["promoter"])
+    _g = regulatory_gain(segment)
+    p = min(1.0, max(0.0, p * (_g[j] if j < len(_g) else 1.0)))  # 器 22 的调控增益
     n_ch = 1 << len(EXT_OBSERVABLES)  # 通道组合数（2 项 ⇒ 4 档）
     mask = min(n_ch - 1, max(0, int(p * n_ch)))
     return tuple(o for k, o in enumerate(EXT_OBSERVABLES) if mask >> k & 1)
@@ -1136,6 +1363,9 @@ def temperature(segment: str) -> float:
     lo, hi = T_RANGE
     if j >= len(vals):
         return 0.5 * (lo + hi)
-    frac = max(0.0, min(1.0, vals[j]))  # 表达值的定义域就是 [0, 1]
+    _g = regulatory_gain(segment)
+    frac = max(
+        0.0, min(1.0, vals[j] * (_g[j] if j < len(_g) else 1.0))
+    )  # 表达值的定义域就是 [0, 1]，乘调控增益
     level = round(frac * T_LEVELS)
     return lo + (hi - lo) * level / T_LEVELS

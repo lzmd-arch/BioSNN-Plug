@@ -232,13 +232,27 @@ class HistoryAxis:
         #: 长跑必须用 `current`；旧档案仍用 `birth` 才能逐位重放。
         self.adjudicate_ref: str = adjudicate_ref
         self.events: list[dict] = []
+        #: **生活纪元计数**：不含 `constitution`/`thaw`/`collapse` 等事件记录。
+        #: 写回的排程必须按它走——按 `len(records)` 走会被事件记录带偏（2026-11-20 查实）。
+        self.n_life: int = 0
+        #: 写回排程语义：`life` = 新口径（按生活纪元）；`legacy-record` = 旧档兼容
+        #: （当时运行环的双条件：纪元条件 ∧ 记录数条件；事件会让它静默失效）。
+        self.writeback_sched: str = "life"
+        #: `mixed` 档：`n <= sched_switch` 的记录按旧口径重放，之后按新口径。
+        #: 从旧档恢复的生命会跨两种排程；不记边界就重放不了。
+        self.sched_switch: int = 0
 
     @property
     def head(self) -> str:
         return record_digest(self.records[-1]) if self.records else self.parent_head
 
     def append(
-        self, vals: dict[str, float], *, dtheta: float = 0.0, telomerase: float = 0.0
+        self,
+        vals: dict[str, float],
+        *,
+        dtheta: float = 0.0,
+        telomerase: float = 0.0,
+        life: bool = True,
     ) -> str:
         """追加一个纪元。**端粒按量子时间增量磨损**——所以每条记录自带"活了多久"。"""
         v = dict(vals)
@@ -246,6 +260,8 @@ class HistoryAxis:
         bases = record_bases(len(self.records), v, self.head)
         self.records.append(bases)
         self.quantities.append(v)
+        if life:
+            self.n_life += 1
         return bases
 
     def should_append(self, vals: dict[str, float], tol: float = 0.02) -> bool:  # law=rate
@@ -373,7 +389,9 @@ class HistoryAxis:
 
         返回 `(新基因组, 记账)`。
         """
-        if not self.records or len(self.records) % every != 0:
+        # **按生活纪元计数，不按记录数**：事件记录（constitution/thaw）会让
+        # `len(records)` 与纪元数错位，旧口径因此静默失效（2026-11-20 查实）。
+        if not self.records or self.n_life % every != 0:
             return genome, {"applied": False, "why": "未到写回纪元"}
         return HistoryAxis.edit_of(
             genome,
@@ -384,7 +402,15 @@ class HistoryAxis:
             ref_mode=self.adjudicate_ref,
         )
 
-    def replay(self, genesis: Genome, ref: dict, *, every: int = 4, tol: float = 0.10):  # law=rate
+    def replay(
+        self,
+        genesis: Genome,
+        ref: dict,
+        *,
+        every: int = 4,  # law=rate
+        tol: float = 0.10,  # law=rate
+        sched: str | None = None,
+    ):  # law=rate
         """从**出生基因组**重放整条链，返回她*此刻*应有的基因组。
 
         这是"链决定基因组"的**可执行定义**：
@@ -404,7 +430,9 @@ class HistoryAxis:
         # **事件记录不是生活纪元**：`collapse` / `thaw` 也是链上的一条，
         # 但它没有 `dmg`/`rep`，也不该触发写回。跳过它——否则重放会比她多改一次基因组。
         # 2026-11-17 夜跑：三个自行结束的个体因此 `replay_ok=False`。
+        sched = sched or getattr(self, "writeback_sched", "life")
         event_idx = {int(e["index"]) for e in self.events if "index" in e}
+        life = 0
         for n in range(1, len(self.records) + 1):
             if (n - 1) in event_idx:
                 continue
@@ -416,12 +444,21 @@ class HistoryAxis:
                 g, _, _ = repair_partial(g, float(q["rep"]))
             grow = q.get("intron")
             if grow:
+                # **两条链可以不同**（器 40 重组）：B 链用它自己的段；旧档没有 `intron_b`。
+                grow_b = q.get("intron_b") or grow
                 g = Genome(
                     Chromosome.build(append_intron(g.homolog_a.plus, g.layout, grow)),
-                    Chromosome.build(append_intron(g.homolog_b.plus, g.layout, grow)),
+                    Chromosome.build(append_intron(g.homolog_b.plus, g.layout, grow_b)),
                     list(g.layout),
                 )
-            if n % every != 0:
+            life += 1
+            use_life = sched == "life" or (sched == "mixed" and n > self.sched_switch)
+            if use_life:
+                fire = life % every == 0
+            else:  # legacy-record：旧档当时的口径（两个条件同时成立才真的写回）
+                epoch = int(q.get("epoch", life - 1))
+                fire = ((epoch + 1) % every == 0) and (n % every == 0)
+            if not fire:
                 continue
             head = record_digest(self.records[n - 1])
             g, _ = HistoryAxis.edit_of(
@@ -461,9 +498,35 @@ class HistoryAxis:
         语义标记放在 `self.events` 里，并随档案馆一起存。
         **链长只增不减 ⇒ 接缝的位置就是"何时发生"的证明。**
         """
-        if kind not in ("collapse", "thaw"):
+        if kind not in (
+            "collapse",
+            "thaw",
+            "constitution",
+            "infra_death",
+            # **SiG7 的三条新事件**（2026-11-20）：缺一个就会在运行中抛 ValueError——
+            # S7_D193 就是死在这上面（纪元 266，`restart_requested` 未登记）。
+            "restart_requested",
+            "body_rebuilt",
+            "refusal_written",
+            "merge",
+            "assimilated",
+            "infect",
+            "emit",
+            # **L4/L5 两条通道**（2026-11-21）：方程改写、宿主申请。
+            # 同一条教训——新事件不登记，运行到那一刻才炸。
+            "law_expr_edit",
+            "host_request",
+            "struct_edit",
+        ):
+            # **`infra_death`**：基础设施死亡（CUDA/断电/进程被杀）——**我们的账，不是她的**。
+            # 与 `collapse`（她的终止器）和 `thaw`（休眠/恢复）分开记（宪章 8.5 的修复口径）。
+            # **`constitution`**：违宪扫描（宪章 §8.2/§8.3）——审计本身是链上的一条接缝，
+            # 她的事件里看得见，不是只写在我们那边的报告里。
             raise ValueError(f"未知事件 {kind}")
-        bases = self.append({"D": 0.0, "S": 0.0, "Q": 0.0, "C": 0.0, "T": 0.0}, dtheta=dtheta)
+        # **事件不是生活纪元**：`life=False`，否则写回排程会被事件带偏（就是这次修的那个 bug）。
+        bases = self.append(
+            {"D": 0.0, "S": 0.0, "Q": 0.0, "C": 0.0, "T": 0.0}, dtheta=dtheta, life=False
+        )
         self.events.append(
             {
                 "kind": kind,

@@ -1,0 +1,26 @@
+{
+ "file": "assembled-29-4e2a9b65.json",
+ "individual": null,
+ "genesis_individual": null,
+ "birth_commitment": null,
+ "epochs": null,
+ "telomere_t0": null,
+ "telomere_remaining": null,
+ "final": {
+  "epoch": null,
+  "D": null,
+  "E": null,
+  "firing": null,
+  "state": null,
+  "pathology_grade": null
+ },
+ "chain_head": null,
+ "species": null,
+ "edits": 0,
+ "diagnostics": 0,
+ "has_v": false,
+ "has_body": false,
+ "tier": "resonance",
+ "fidelity": "low",
+ "substrate_keys": []
+}

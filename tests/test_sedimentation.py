@@ -50,3 +50,17 @@ def test_duplicates_are_idempotent_as_a_set():
     g = birth(119, n_organs=24)
     g = append_blacklist(append_blacklist(g, 2, True), 2, True)
     assert read_blacklist(g) == {(2, True)}
+
+
+def test_retry_prior_is_deterministic_and_rare():
+    """**先验不是禁令**：全被拉黑时按小概率重验，而重验必须可复现。
+
+    两个性质缺一不可：
+    - 同一纪元问两次给同一个答案 ⇒ 可重放（否则档案对不上）；
+    - 1000 个纪元里的比例接近 `RETRY_PRIOR_P` ⇒ 它真的是小概率，不是从不、也不是总是。
+    """
+    from scripts.life_run import RETRY_PRIOR_P, _retry_prior
+
+    assert _retry_prior(42) == _retry_prior(42)
+    rate = sum(_retry_prior(e) for e in range(1000)) / 1000
+    assert 0.05 < rate < 0.30, f"重验比例 {rate:.3f} 偏离 {RETRY_PRIOR_P}"

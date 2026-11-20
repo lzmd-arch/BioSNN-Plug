@@ -1,0 +1,32 @@
+{
+ "file": "ad6b731ef18d2bdd-7335b2a4.json",
+ "individual": "67bc36bf97243c6f34d86c44e702631a",
+ "genesis_individual": "ad6b731ef18d2bdd7b2284d9b4fe60b8",
+ "birth_commitment": "7335b2a4c6c4575dd164cd50ff82f6949ecf83368a75e9fab1db918de220e629",
+ "epochs": 80,
+ "telomere_t0": 36804.17,
+ "telomere_remaining": 36787.66325727588,
+ "final": {
+  "epoch": 79,
+  "D": 3.7169902324676514,
+  "E": 0.6459418444461384,
+  "firing": 0.11836624145507812,
+  "state": "stable",
+  "pathology_grade": 0
+ },
+ "chain_head": "AGGTAAGTCAACCCAT",
+ "species": "e9f357608c70f9d6",
+ "edits": 5,
+ "diagnostics": 0,
+ "has_v": true,
+ "has_body": true,
+ "tier": "echo",
+ "fidelity": "high",
+ "substrate_keys": [
+  "code_commit",
+  "cuda",
+  "device",
+  "world",
+  "world_file"
+ ]
+}

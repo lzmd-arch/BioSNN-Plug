@@ -1,0 +1,84 @@
+{
+ "parent": "C:\\Users\\离中梦蝶\\Desktop\\千岁档案馆\\SiG3\\arc\\a771272d73a976b2-eba11e21.json",
+ "epochs": 60,
+ "rows": [
+  {
+   "seed": 119,
+   "arm": "B",
+   "reverts": 2,
+   "edits": 8,
+   "skill": -0.4133,
+   "D": 1.9883739948272705,
+   "firing": 0.04204368591308594,
+   "inherited": 0,
+   "blacklist": 2,
+   "sig_len": 3006,
+   "fails": 0
+  },
+  {
+   "seed": 119,
+   "arm": "A",
+   "reverts": 2,
+   "edits": 11,
+   "skill": -0.5873,
+   "D": 1.742932915687561,
+   "firing": 0.03633689880371094,
+   "inherited": 2,
+   "blacklist": 4,
+   "sig_len": 3006,
+   "fails": 0
+  },
+  {
+   "seed": 2072,
+   "arm": "B",
+   "reverts": 2,
+   "edits": 30,
+   "skill": -0.4591,
+   "D": 1.4888989925384521,
+   "firing": 0.03996849060058594,
+   "inherited": 0,
+   "blacklist": 2,
+   "sig_len": 3006,
+   "fails": 0
+  },
+  {
+   "seed": 2072,
+   "arm": "A",
+   "reverts": 3,
+   "edits": 9,
+   "skill": -0.6412,
+   "D": 1.2618461847305298,
+   "firing": 0.0277252197265625,
+   "inherited": 2,
+   "blacklist": 3,
+   "sig_len": 3014,
+   "fails": 0
+  },
+  {
+   "seed": 1423,
+   "arm": "B",
+   "reverts": 1,
+   "edits": 36,
+   "skill": -0.5733,
+   "D": 1.3418606519699097,
+   "firing": 0.05517578125,
+   "inherited": 0,
+   "blacklist": 1,
+   "sig_len": 2998,
+   "fails": 0
+  },
+  {
+   "seed": 1423,
+   "arm": "A",
+   "reverts": 5,
+   "edits": 7,
+   "skill": -0.8314,
+   "D": 1.0013278722763062,
+   "firing": 0.03241729736328125,
+   "inherited": 2,
+   "blacklist": 3,
+   "sig_len": 3030,
+   "fails": 0
+  }
+ ]
+}

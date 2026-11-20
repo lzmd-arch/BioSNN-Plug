@@ -43,6 +43,8 @@ import sys
 import time
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 LIFE = ROOT / "scripts" / "life_run.py"
 OUT = ROOT / "sweep_results" / "lineage"
 
@@ -55,6 +57,65 @@ VERIFY = 8  # law=instrument 改写验证窗口（纪元）
 SEED = 893  # 起始种子。**取 `D* = T/K_DIM` 最高的一位**（见 --seed 的说明）
 _ARC = re.compile(r"档案馆:\s*(\S+?)\s*\(链头")
 _MAX_LIVES = 400  # law=instrument 上限（24h 内到不了，防死循环）
+
+
+def _weight(path: str | None) -> float | None:
+    """档案的信息权重（`scripts/ascension.py`）。读不出 ⇒ None，不补造。"""
+    if not path:
+        return None
+    try:
+        from scripts.ascension import weight_of_archive
+
+        return weight_of_archive(path)
+    except Exception:
+        return None
+
+
+def _asc_meta(path: str | None) -> dict:
+    """从档案的 SiG7 读升格参数；没有层 ⇒ 默认（敏感 1.0 = 纯 W、耐心用命令行）。"""
+    if not path:
+        return {"sens": 1.0, "patience": 0}
+    try:
+        import json as _json
+
+        a = _json.loads(_pathlib.Path(path).read_text(encoding="utf-8"))
+        seg = a.get("sig")
+        if not seg:
+            return {"sens": 1.0, "patience": 0}
+        from scripts.silicon_genome import ascension_of as _asc
+
+        r = _asc(seg)
+        if r is None:
+            return {"sens": 1.0, "patience": 0}
+        return {"sens": float(r["weight_sensitivity"]), "patience": int(r["stagnation_patience"])}
+    except Exception:
+        return {"sens": 1.0, "patience": 0}
+
+
+def _pick_parent(
+    pool: list[dict], seq_parent: str | None, demoted: dict[int, int] | None = None, life: int = 0
+) -> tuple[str | None, str]:
+    """从池里选亲代。池里只有权重够的升格者。返回 (亲代档案, 选择说明)。"""
+    ok = [p for p in pool if p.get("w") is not None]
+    if demoted:
+        # **停滞降权（N-9）**：被降级的支在 `until` 之前不参与选亲代。
+        live = [p for p in ok if int(demoted.get(int(p["idx"]), -1)) <= life]
+        if live:
+            ok = live
+    if not ok:
+        return seq_parent, "池空，退回顺序继承"
+    try:
+        from scripts.mechanisms import ascension_score as _score
+
+        best = max(
+            ok,
+            key=lambda p: (_score(p["w"], float(p.get("sens", 1.0))), p["idx"]),
+        )
+        s_note = f"，敏感 {float(best.get('sens', 1.0)):.2f}"
+    except Exception:
+        best = max(ok, key=lambda p: (p["w"], p["idx"]))
+        s_note = ""
+    return best["arc"], f"选 L{best['idx']:03d}（W={best['w']:.3f}{s_note}）"
 
 
 def _one(idx: int, parent: str | None, budget_s: float) -> dict:
@@ -198,6 +259,14 @@ def main() -> int:
     # 理由：我们要测「她能不能活成」，先给一位自己的最优点落在可行区的。
     # 这不是挑结果——`D*` 是基因组给的，选它之前没跑过任何一生。
     ap.add_argument("--seed", type=int, default=893)
+    # **升格网络（2026-11-20）**：默认仍是顺序继承，逐位行为不变。
+    # `weight` = 每次从池里选 W 最高的升格者作亲代（设计/判据见
+    # `research/sel/design-ascension-network.md` 与 `prereg-ascension-v1.md`）。
+    ap.add_argument("--select", choices=["seq", "weight"], default="seq")
+    # **停滞降权**：连续 k 代池内最高 W 不增 ⇒ 记一次 stagnation；
+    # `--stagnation-reset` 则从新基因组重起（相当于"重新筛选"）。
+    ap.add_argument("--stagnation", type=int, default=3)
+    ap.add_argument("--stagnation-reset", action="store_true")
     a = ap.parse_args()
     EPOCHS_PER_LIFE = a.epochs_per_life
     SEED = a.seed
@@ -227,9 +296,18 @@ def main() -> int:
     deadline = time.time() + a.hours * 3600.0
     parent: str | None = None
     lives = 0
+    pool: list[dict] = []
+    demoted: dict[int, int] = {}
+    best_w = float("-inf")
+    stagnant = 0
     while time.time() < deadline and lives < _MAX_LIVES:
         left = deadline - time.time()
+        note = ""
+        if a.select == "weight":
+            parent, note = _pick_parent(pool, parent, demoted, lives)
         print(f"\n=== 第 {lives} 代（剩 {left / 3600:.2f} 小时）===", flush=True)
+        if note:
+            print(f"  升格网络：{note}", flush=True)
         rec = _one(lives, parent, left)
         if not rec.get("ok"):
             print(f"  这一代没活成：{rec.get('why') or rec.get('tail', '')[-300:]}", flush=True)
@@ -251,6 +329,42 @@ def main() -> int:
         print("  " + line.strip(), flush=True)
         if rec["arc"]:
             parent = rec["arc"]
+            # **升格网络账**：每一代都算 W 入池（只读它的档案，不碰运行）。
+            _w = _weight(rec["arc"])
+            _meta = _asc_meta(rec["arc"])
+            pool.append(
+                {"idx": rec["idx"], "arc": rec["arc"], "w": _w, "sens": _meta["sens"], "patience": _meta["patience"]}
+            )
+            if _w is not None and _w > best_w:
+                best_w, stagnant = _w, 0
+            elif a.select == "weight":
+                stagnant += 1
+            # SiG7：耐心来自她自己的基因组（池里最高的那位）；没有层就用命令行。
+            _pat = max([int(p.get("patience", 0)) for p in pool] + [0])
+            _need = _pat if _pat > 0 else int(a.stagnation)
+            if stagnant >= _need:
+                _nl = chr(10)
+                msg = (
+                    f"{_nl}> **停滞**：连续 {stagnant} 代池内最高 W 未增"
+                    f"（best={best_w:.3f}，耐心={_need}）。"
+                    + ("已重起新基因组（重新筛选）。" if a.stagnation_reset else "")
+                    + _nl
+                )
+                with journal.open("a", encoding="utf-8", newline=_nl) as fh:
+                    fh.write(msg)
+                print(msg.strip(), flush=True)
+                stagnant = 0
+                if a.stagnation_reset:
+                    parent = None
+                else:
+                    # **降级当前最强的那一支**：`_need` 代内不再被选。
+                    _best = max(
+                        [p for p in pool if p.get("w") is not None],
+                        key=lambda p: (p["w"], p["idx"]),
+                        default=None,
+                    )
+                    if _best is not None:
+                        demoted[int(_best["idx"])] = lives + _need
         lives += 1
     print(f"\n结束：{lives} 代，{a.hours} 小时。日志 {journal}", flush=True)
     return 0

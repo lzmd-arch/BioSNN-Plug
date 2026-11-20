@@ -16,18 +16,25 @@ from __future__ import annotations
 # ruff: noqa: N803, N806
 import argparse
 import json
+import math
 import pathlib as _pathlib
 import sys as _sys
 
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
 import torch
+import torch.nn.functional as F  # noqa: N812
 
 from scripts.bio_all import make_task
 from scripts.m7_history import A_HIGH, A_LOW, T_HIST
 
 OUT = _pathlib.Path("sweep_results/m6_pools")
-L, RAD, V, DEG = 32, 8, 64, 8
+import os as _os
+
+#: **格点边长可配置**（`SIG_LATTICE`）。默认 32 ⇒ N=1024，与旧行为逐位相同。
+#: 12 000 神经元的极端测试用 `SIG_LATTICE=110`（110²=12100）。
+L = int(_os.environ.get("SIG_LATTICE", "32"))
+RAD, V, DEG = 8, 64, 8
 N = L * L
 T_SPONT = 256
 T_LATE = 64
@@ -117,6 +124,29 @@ def run_spont(
     alive: torch.Tensor | None = None,
     record_len: int = T_LATE,
     v_add: torch.Tensor | None = None,
+    noise_sigma: float = 0.0,
+    law: dict | None = None,  # 她的更新律项集（2026-11-20）：{项名: 系数}；None ⇒ 旧行为
+    refractory: float = 2.0,  # 不应期强度 R（2026-11-20）：2 = 旧行为
+    ref_rho: float = 1.0,  # **恢复速率 ρ**：有效不应期 = R/ρ 步，**可以是小数**
+    ref_mode: int = 0,  # 0 = 计数器（默认）；1 = **阈值动力学**（RPLIF 式：发放后抬高阈值）
+    thr_gain: float = 0.3,  # 阈值抬高幅度（mode 1）
+    thr_decay: float = 0.9,  # 阈值回落速率（mode 1）
+    counter_mode: int = 0,  # 逆元场（L-11）：0=关；2=减共模；3=**频域陷波**；4=**自模型回拉**
+    counter_gain: float = 0.3,  # 逆元场强度 a（mode 3/4 用）
+    counter_lag: int = 1,  # 陷波对准的**周期**（步）：1 = 周期 2（旧）；3 = 对准 T=1 那位的钟
+    conv_radius: int = 0,  # **卷积场**半径（0 = 关）；在 32×32 环面上做高斯平滑
+    conv_gain: float = 0.0,  # 卷积场强度：负 = 空间高通（减掉局部均值，保留全局驱动）
+    reset_coupling: float = 0.5,  # 复位耦合（默认 0.5 = 旧行为）；0 = 不复位
+    inh_frac: float = 0.0,  # 抑制性神经元比例（PING 的前提）：0 = 全兴奋（旧行为）
+    delay: int = 0,  # 延迟负反馈的步数（延迟诱导振荡）：0 = 无
+    delay_gain: float = 0.5,  # 延迟项的强度
+    drive_freq: float = 0.0,  # 唤醒音：周期驱动频率（步⁻¹）；0 = 无
+    drive_amp: float = 0.0,  # 唤醒音幅度
+    drive_phase: float = 0.0,  # 相位（弧度）
+    drive_noise: int = 0,  # 1 = 白噪驱动（负对照）
+    cur_add: torch.Tensor | None = None,
+    basins: float = 1.0,
+    basin_depth: float = 0.0,
     g_field: float = G_FIELD,
     field_radius: int = 32,
     hetero_tau: float = 0.0,
@@ -138,6 +168,20 @@ def run_spont(
     stdp_spont: bool = False,
     stdp_trace_tau: float = 0.0,
     stdp_in: float = 0.0,
+    v_init: str = "zeros",
+    v_start: torch.Tensor | None = None,
+    record_phase: str = "spont",
+    # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
+    # 默认 0 ⇒ 旧行为**逐位不变**。
+    pool_cross: float = 0.0,  # 来自其他池的抑制（winner-take-all 强度）
+    pool_fat: float = 0.0,  # 自己池的疲劳（主导会衰减）
+    pool_fat_rho: float = 0.9,  # 疲劳的慢时间常数（每步）
+    pool_own: float = 0.0,  # **每个池自己的场**：用本池均值压本池（打破全局场的同步）
+    aniso: float = 0.0,  # **器 31 `anisotropy` 接线**：局部场的各向异性（x 半径缩放 1/(1+a)）
+    # **L4：方程本身**（2026-11-21）：一个**已过 AST 白名单**的闭包 `f(env)->Tensor`。
+    # `law` 是"从菜单里挑项"，这个是"自己写式子的形状"。默认 None ⇒ 旧路径逐位相同。
+    law_expr=None,
+    law_expr_stats: dict | None = None,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -173,16 +217,39 @@ def run_spont(
     # **局部场**：`field_radius < L` 时，每个神经元被自己邻域的平均活动压住，
     # 而不是被全网络的标量压住。全局标量只允许一个活动水平 ⇒ 状态必然低维。
     fmat = None
+    near_idx = None
     if field_radius < L:
-        ii = torch.arange(N, device=dev)
-        xi, yi = (ii % L).float(), (ii // L).float()
-        dx = (xi.unsqueeze(1) - xi.unsqueeze(0)).abs()
-        dx = torch.minimum(dx, L - dx)
-        dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
-        dy = torch.minimum(dy, L - dy)
-        near = (torch.sqrt(dx * dx + dy * dy) <= float(field_radius)).float()
-        fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
+        if N > 4096:
+            # **大 N 走索引**：稠密 fmat 是 N×N，12K 神经元要 576 MB、构造临时量翻三倍。
+            # 索引版只存每个神经元的邻居下标（N × 邻域数），数值上是同一个均值。
+            ii = torch.arange(N, device=dev)
+            xi, yi = ii % L, ii // L
+            r = int(field_radius)
+            _ax = 1.0 + max(0.0, float(aniso))  # 各向异性：x 方向被压窄
+            offs = [
+                (a, b)
+                for a in range(-r, r + 1)
+                for b in range(-r, r + 1)
+                if (a * a) / (_ax * _ax) + b * b <= r * r
+            ]
+            nb = torch.empty((N, len(offs)), dtype=torch.long, device=dev)
+            for k, (a, b) in enumerate(offs):
+                nb[:, k] = ((yi + a) % L) * L + ((xi + b) % L)
+            near_idx = nb
+        else:
+            ii = torch.arange(N, device=dev)
+            xi, yi = (ii % L).float(), (ii // L).float()
+            dx = (xi.unsqueeze(1) - xi.unsqueeze(0)).abs()
+            dx = torch.minimum(dx, L - dx)
+            dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
+            dy = torch.minimum(dy, L - dy)
+            _ax = 1.0 + max(0.0, float(aniso))
+            near = (torch.sqrt((dx / _ax) ** 2 + dy * dy) <= float(field_radius)).float()
+            fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
 
+    # **底噪（抗原）**（2026-11-20，Z-6）：以膜电位的绝对单位注入。
+    # 调用方用**她自己的 `v_std`** 定标（Z-5：零点不可借）。默认 0 = 旧行为逐位不变。
+    _ng = torch.Generator(device=dev).manual_seed(seed + 977) if noise_sigma > 0.0 else None
     # 历史期的增益更新率固定 2.0（= M6/M7 的 `run_seg`），
     # `eta_gain` 只支配**自发期**；-1 = 自发期不施加增益（M6 原样）
     eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
@@ -193,26 +260,59 @@ def run_spont(
         t_hist = hist.shape[1]  # **外部历史的长度说了算**
     # **batch 必须跟着历史走** —— 写死 32 时外部给 8 条历史会形状不匹配
     B = hist.shape[0] if hist is not None else B_BATCH
-    v = torch.zeros((B, N), device=dev)
+    if v_start is not None:
+        # **跨纪元延续**（`--carry-state`）：上一纪元的末态就是这一纪元的初值。
+        # ⇒ 她的一生从"一串独立模拟"变成**一条轨迹**。形状必须对齐 (B, N)。
+        v = v_start.to(dev).clone()
+        if v.shape != (B, N):
+            v = torch.zeros((B, N), device=dev)
+    elif v_init == "randn":
+        _gv = torch.Generator().manual_seed(seed + 7717)
+        v = (torch.randn((B, N), generator=_gv) * 0.25).to(dev)
+    else:
+        v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
+    # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
+    fat = torch.zeros((B, K), device=dev)
     gain = torch.ones(N, device=dev)
     # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
     # 后果发生在自发期时，按"最近谁一起放电"结算，而不是按"此刻"。
     tr = torch.zeros_like(wrec) if stdp_trace_tau > 0.0 else None
+    # **抑制性亚群（PING 的前提）**：一部分神经元收反相输入、并对下游反相投递。
+    if inh_frac > 0.0:
+        _g = torch.Generator(device=w_in.device).manual_seed(seed + 991)
+        _mask = torch.rand(w_in.shape[1], generator=_g, device=w_in.device) < float(inh_frac)
+        _sign_in = torch.where(_mask, -1.0, 1.0)
+        w_in = w_in * _sign_in.unsqueeze(0)
+        _sign_pre = torch.where(_mask[pre], -1.0, 1.0)
+        wrec = wrec * _sign_pre
+    # **延迟负反馈**：保留最近 `delay` 步的发放，用来做延迟项。
+    _z_hist: list = []
+    _r_hist: list = []  # 群体发放率历史（陷波用，长度 = lag+2）
+    _thr_x = torch.zeros_like(v) if ref_mode == 1 else None  # 阈值动力学：额外阈值
+    _v_slow = None  # 她自己的慢态（EMA），自模型回拉的参考
+    _dg = torch.Generator(device=dev).manual_seed(seed + 1231)  # 白噪驱动专用
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
 
+    snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
     for t in range(t_hist):
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
         phk = z @ onehot
+        if pool_fat > 0.0 or pool_cross > 0.0:
+            fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
         phi_g = phk.mean()  # 全局场（与 run_seg 的 float(z.mean()) 一致）
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
-        loc = phi_g if fmat is None else (z @ fmat)
+        loc = (
+            phi_g
+            if fmat is None
+            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+        )
         # **状态门控**（用户 2026-11-17）：两种场按当前活动交替，不静态混合。
         # 高活动 ⇒ λ→1 ⇒ 走局部；低活动 ⇒ λ→0 ⇒ 走全局。
         # **激素：自己的释放/清除动力学**（不是固定乘性系数）
@@ -255,11 +355,135 @@ def run_spont(
         )
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
-        nv = leak * v + cur + rec - z * 0.5
-        fresh = ((nv - 0.5) / 0.5 > 0).float()
+        if pool_fat > 0.0:
+            # **自疲劳**：当前主导的池越活跃，越把自己的输入压低（主导会衰减）
+            cur = cur - pool_fat * fat[:, pid]
+        if pool_cross > 0.0:
+            # **相互抑制**：减掉"其他池的疲劳总和" ⇒ 赢家被其余实体联手推翻
+            cur = cur - pool_cross * (fat.sum(1, keepdim=True) - fat)[:, pid]
+        if pool_own > 0.0:
+            # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
+            # 这一项给每个池自己的负反馈，让实体能独立呼吸。
+            cur = cur - pool_own * phk[:, pid]
+        if cur_add is not None:
+            cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if basin_depth > 0.0:
+            # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
+            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+        if drive_amp > 0.0 and drive_noise:
+            # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
+            cur = cur + float(drive_amp) * torch.randn(
+                cur.shape, generator=_dg, device=cur.device
+            )
+        elif drive_amp > 0.0 and drive_freq > 0.0:
+            # **唤醒音**（2026-11-20）：一个频率可选的外部扰动。
+            # 生物上低频/高频都能把人从睡眠里叫起来——**关键在频率，不只是幅度**。
+            cur = cur + float(drive_amp) * math.sin(
+                2.0 * math.pi * float(drive_freq) * float(t) + float(drive_phase)
+            )
+        if counter_mode == 3 and len(_r_hist) > int(counter_lag) + 1:
+            # **逆元场·频域陷波**（L-11 / B 案）：抵消**周期 = lag+1** 的集体模式。
+            # lag=1 是旧的周期 2；若她的钟是周期 3（f=0.334），就该用 lag=2/3 对准。
+            _lg = max(1, int(counter_lag))
+            cur = cur - float(counter_gain) * (_r_hist[-_lg] - _r_hist[-_lg - 1])
+        if counter_mode == 4 and _v_slow is not None:
+            # **逆元场·慢态回拉**（C 案）：把她拉向**自己的慢态**（EMA）。
+            # 参考是她自己，不是外物（L-11）；作用是把快速偏离按 a 压回去。
+            v = v + float(counter_gain) * (_v_slow - v)
+        if conv_gain != 0.0 and conv_radius > 0:
+            # **卷积场**（2026-11-21）：在环面上对发放做高斯平滑，得到**局部**活动场。
+            # `conv_gain < 0` 时是**空间高通**：`cur += g·(z − smooth)`，
+            # 只压局部同步，**全局驱动原样保留**——这正是 C1（减全局均值）做不到的。
+            _side = round(math.sqrt(z.shape[1]))
+            if _side * _side == z.shape[1]:
+                _r = max(1, int(conv_radius))
+                _ax = torch.arange(-_r, _r + 1, device=z.device).float()
+                _k = torch.exp(-(_ax**2) / (2.0 * (_r / 2.0) ** 2))
+                _k = _k / _k.sum()
+                _kb = (_k[:, None] * _k[None, :]).view(1, 1, 2 * _r + 1, 2 * _r + 1)
+                _zz = z.view(z.shape[0], 1, _side, _side)
+                _sm = F.conv2d(F.pad(_zz, (_r, _r, _r, _r), mode="circular"), _kb).view(
+                    z.shape[0], -1
+                )
+                cur = cur + float(conv_gain) * (z - _sm)
+        if counter_mode == 2:
+            # **逆元场·共模消除**（L-11）：把她**自己的共模输入**减掉，只留差分部分。
+            # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
+            # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
+            cur = cur - cur.mean(dim=1, keepdim=True)
+        nv = leak * v + cur + rec - z * float(reset_coupling)
+        if law:
+            # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
+            # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
+            # 每一项都带固定尺度（sq/cub ×0.1），免得系数一上调就炸。
+            _lt = None
+            for _k, _a in law.items():
+                if _k == 'tanh':
+                    _term = torch.tanh(nv)
+                elif _k == 'sq':
+                    _term = 0.1 * nv * nv
+                elif _k == 'cub':
+                    _term = -0.1 * nv * nv * nv
+                elif _k == 'drive2':
+                    _term = torch.tanh(cur) ** 2
+                elif _k == 'bias':
+                    _term = torch.ones_like(nv)
+                else:
+                    continue
+                _lt = _a * _term if _lt is None else _lt + _a * _term
+            if _lt is not None:
+                nv = torch.clamp(nv + _lt, -50.0, 50.0)
+        if law_expr is not None:
+            # **她改的方程**（L4）：表达式已过 `ast_sandbox` 白名单。
+            # 失败**不炸**——记一次，避免一条坏式子把整条命杀掉。
+            try:
+                _le = law_expr(
+                    {
+                        "v": nv,
+                        "cur": cur,
+                        "drive": cur,
+                        "z": z,
+                        "t": float(t),
+                        "theta": 0.5,
+                        "dt": 1.0,
+                    }
+                )
+                if _le is not None:
+                    nv = torch.clamp(nv + _le, -50.0, 50.0)
+            except Exception:
+                if law_expr_stats is not None:
+                    law_expr_stats["fail"] = int(law_expr_stats.get("fail", 0)) + 1
+            else:
+                if law_expr_stats is not None:
+                    law_expr_stats["ok"] = int(law_expr_stats.get("ok", 0)) + 1
+        if noise_sigma > 0.0:
+            # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
+            nv = nv + noise_sigma * torch.randn(nv.shape, generator=_ng, device=nv.device)
+        if delay > 0 and len(_z_hist) >= int(delay):
+            nv = nv - float(delay_gain) * _z_hist[-int(delay)]
+        # **RPLIF 式**（ref_mode=1）：发放后抬高阈值、按 thr_decay 回落——连续且依赖活动。
+        fresh = (
+            (nv > (0.5 + _thr_x)).float()
+            if ref_mode == 1
+            else ((nv - 0.5) / 0.5 > 0).float()
+        )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
-        ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
+        if ref_mode == 1:
+            _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
+        ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
+        if len(_r_hist) > 16:
+            _r_hist.pop(0)
+        _v_slow = (
+            v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
+        )
+        if delay > 0:
+            _z_hist.append(z)
+            if len(_z_hist) > int(delay):
+                _z_hist.pop(0)
+        if record_phase == "input" and t >= t_hist - record_len:
+            snaps_in.append(z)  # **输入期最后 record_len 步**：她还在被驱动时量
         if stdp_in > 0.0:
             # **输入可塑性**：`w_in` 原来是冻的 ⇒ 符号进身体的那条路所有人共用，
             # **符号不属于她**。这一条让 token 的投影向它唤起的活动靠拢 ——
@@ -305,8 +529,14 @@ def run_spont(
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
         phk = z @ onehot
+        if pool_fat > 0.0 or pool_cross > 0.0:
+            fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
         phi_g = phk.mean()
-        loc = phi_g if fmat is None else (z @ fmat)
+        loc = (
+            phi_g
+            if fmat is None
+            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+        )
         if hormone_sweep > 0.0:
             # **自主节律**：锯齿波扫过两个 regime。
             # 用 φ 做门控必然锁死（两个 regime 的发放范围不相交），
@@ -350,8 +580,118 @@ def run_spont(
                 rec = rec * gain.unsqueeze(0)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
-        nv = leak * v + cur + rec - z * 0.5
-        fresh = ((nv - 0.5) / 0.5 > 0).float()
+        if pool_fat > 0.0:
+            # **自疲劳**：当前主导的池越活跃，越把自己的输入压低（主导会衰减）
+            cur = cur - pool_fat * fat[:, pid]
+        if pool_cross > 0.0:
+            # **相互抑制**：减掉"其他池的疲劳总和" ⇒ 赢家被其余实体联手推翻
+            cur = cur - pool_cross * (fat.sum(1, keepdim=True) - fat)[:, pid]
+        if pool_own > 0.0:
+            # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
+            # 这一项给每个池自己的负反馈，让实体能独立呼吸。
+            cur = cur - pool_own * phk[:, pid]
+        if cur_add is not None:
+            cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if basin_depth > 0.0:
+            # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
+            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+        if drive_amp > 0.0 and drive_noise:
+            # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
+            cur = cur + float(drive_amp) * torch.randn(
+                cur.shape, generator=_dg, device=cur.device
+            )
+        elif drive_amp > 0.0 and drive_freq > 0.0:
+            # **唤醒音**（2026-11-20）：一个频率可选的外部扰动。
+            # 生物上低频/高频都能把人从睡眠里叫起来——**关键在频率，不只是幅度**。
+            cur = cur + float(drive_amp) * math.sin(
+                2.0 * math.pi * float(drive_freq) * float(step) + float(drive_phase)
+            )
+        if counter_mode == 3 and len(_r_hist) > int(counter_lag) + 1:
+            # **逆元场·频域陷波**（L-11 / B 案）：抵消**周期 = lag+1** 的集体模式。
+            # lag=1 是旧的周期 2；若她的钟是周期 3（f=0.334），就该用 lag=2/3 对准。
+            _lg = max(1, int(counter_lag))
+            cur = cur - float(counter_gain) * (_r_hist[-_lg] - _r_hist[-_lg - 1])
+        if counter_mode == 4 and _v_slow is not None:
+            # **逆元场·慢态回拉**（C 案）：把她拉向**自己的慢态**（EMA）。
+            # 参考是她自己，不是外物（L-11）；作用是把快速偏离按 a 压回去。
+            v = v + float(counter_gain) * (_v_slow - v)
+        if conv_gain != 0.0 and conv_radius > 0:
+            # **卷积场**（2026-11-21）：在环面上对发放做高斯平滑，得到**局部**活动场。
+            # `conv_gain < 0` 时是**空间高通**：`cur += g·(z − smooth)`，
+            # 只压局部同步，**全局驱动原样保留**——这正是 C1（减全局均值）做不到的。
+            _side = round(math.sqrt(z.shape[1]))
+            if _side * _side == z.shape[1]:
+                _r = max(1, int(conv_radius))
+                _ax = torch.arange(-_r, _r + 1, device=z.device).float()
+                _k = torch.exp(-(_ax**2) / (2.0 * (_r / 2.0) ** 2))
+                _k = _k / _k.sum()
+                _kb = (_k[:, None] * _k[None, :]).view(1, 1, 2 * _r + 1, 2 * _r + 1)
+                _zz = z.view(z.shape[0], 1, _side, _side)
+                _sm = F.conv2d(F.pad(_zz, (_r, _r, _r, _r), mode="circular"), _kb).view(
+                    z.shape[0], -1
+                )
+                cur = cur + float(conv_gain) * (z - _sm)
+        if counter_mode == 2:
+            # **逆元场·共模消除**（L-11）：把她**自己的共模输入**减掉，只留差分部分。
+            # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
+            # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
+            cur = cur - cur.mean(dim=1, keepdim=True)
+        nv = leak * v + cur + rec - z * float(reset_coupling)
+        if law:
+            # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
+            # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
+            # 每一项都带固定尺度（sq/cub ×0.1），免得系数一上调就炸。
+            _lt = None
+            for _k, _a in law.items():
+                if _k == 'tanh':
+                    _term = torch.tanh(nv)
+                elif _k == 'sq':
+                    _term = 0.1 * nv * nv
+                elif _k == 'cub':
+                    _term = -0.1 * nv * nv * nv
+                elif _k == 'drive2':
+                    _term = torch.tanh(cur) ** 2
+                elif _k == 'bias':
+                    _term = torch.ones_like(nv)
+                else:
+                    continue
+                _lt = _a * _term if _lt is None else _lt + _a * _term
+            if _lt is not None:
+                nv = torch.clamp(nv + _lt, -50.0, 50.0)
+        if law_expr is not None:
+            # **她改的方程**（L4）：表达式已过 `ast_sandbox` 白名单。
+            # 失败**不炸**——记一次，避免一条坏式子把整条命杀掉。
+            try:
+                _le = law_expr(
+                    {
+                        "v": nv,
+                        "cur": cur,
+                        "drive": cur,
+                        "z": z,
+                        "t": float(step),
+                        "theta": 0.5,
+                        "dt": 1.0,
+                    }
+                )
+                if _le is not None:
+                    nv = torch.clamp(nv + _le, -50.0, 50.0)
+            except Exception:
+                if law_expr_stats is not None:
+                    law_expr_stats["fail"] = int(law_expr_stats.get("fail", 0)) + 1
+            else:
+                if law_expr_stats is not None:
+                    law_expr_stats["ok"] = int(law_expr_stats.get("ok", 0)) + 1
+        if noise_sigma > 0.0:
+            # **底噪**：绝对单位；默认 0 时这一行不存在 ⇒ 旧行为逐位不变。
+            nv = nv + noise_sigma * torch.randn(nv.shape, generator=_ng, device=nv.device)
+        if delay > 0 and len(_z_hist) >= int(delay):
+            nv = nv - float(delay_gain) * _z_hist[-int(delay)]
+        # **RPLIF 式**（ref_mode=1）：发放后抬高阈值、按 thr_decay 回落——连续且依赖活动。
+        fresh = (
+            (nv > (0.5 + _thr_x)).float()
+            if ref_mode == 1
+            else ((nv - 0.5) / 0.5 > 0).float()
+        )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
@@ -369,8 +709,20 @@ def run_spont(
             if stdp_norm_every > 0 and step % stdp_norm_every == 0:
                 upd = upd * (1.2 / upd.sum(1, keepdim=True).clamp(min=1e-9))
             wrec.copy_(upd)
-        ref = torch.clamp(ref + 2.0 * nz - 1.0, 0.0, 2.0)
+        if ref_mode == 1:
+            _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
+        ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
+        if len(_r_hist) > 16:
+            _r_hist.pop(0)
+        _v_slow = (
+            v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
+        )
+        if delay > 0:
+            _z_hist.append(z)
+            if len(_z_hist) > int(delay):
+                _z_hist.pop(0)
         if eta_gain >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if step % 4 == 3:
@@ -379,11 +731,13 @@ def run_spont(
             early += z
         if step >= t_spont - T_LATE:
             rates += z
-        if step >= t_spont - record_len:
+        if record_phase == "spont" and step >= t_spont - record_len:
             snaps.append(z)  # 默认 T_LATE；M9–M12 要更长的记录就调 `record_len`
     del w_in, pre, wrec, hist
     torch.cuda.empty_cache()
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）
+    if record_phase == "input":
+        snaps = snaps_in
     out = (
         rates / T_LATE,
         torch.stack(snaps, 2),
