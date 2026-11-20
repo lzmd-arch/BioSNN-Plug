@@ -1,0 +1,9 @@
+{
+ "kind": "write",
+ "target": "D:\\Projects\\BioSNN-Plug\\sweep_results\\ablation\\ABT_B\\requests\\note-00096.md",
+ "content": "# note @ epoch 96\n\n- D = 7.629（目标 4.151）\n- E = 0.814，损伤 0.00\n- 状态 stable，效价 0.57，唤醒 0.35\n- 信号 56.207\n\n我想要：",
+ "rationale": "note epoch=96 D=7.629",
+ "id": "20261121-054508-d85162",
+ "ts": 1795211108.6210268,
+ "status": "proposed"
+}
