@@ -4496,7 +4496,8 @@ def main() -> int:
                     _want = -1  # 太高 ⇒ 变小
                 if _want and _i0 is not None:
                     # **她愿意长到多大**由器 149 给（L 40–64），机器的上限另算、只收不松
-                    _imax = 3 + round(3.0 * _p7("neuron_ladder", 0.0, 1.0, 0.5))
+                    # 0 ⇒ 停在当前档（L32），1 ⇒ 允许长到 L64。**0 不等于不能，是"不想"**。
+                    _imax = 2 + round(4.0 * _p7("neuron_ladder", 0.0, 1.0, 0.5))
                     _i1 = max(0, min(min(len(_ladder) - 1, _imax), _i0 + _want))
                     _n_new = _ladder[_i1] ** 2
                     # **上限当场算**：耗时外推 + 显存实测
