@@ -4278,7 +4278,11 @@ def main() -> int:
                         "d_now": round(float(d_now), 3),
                         "valence": round(float(valence), 3),
                         "arousal": round(float(arousal), 3),
-                        "trigger": "signal" if reading.signal > 1.0 else "distress",
+                        "trigger": (
+                            "forced"
+                            if absep == int(args.force_goal_edit)
+                            else ("signal" if reading.signal > 1.0 else "distress")
+                        ),
                     }
                 )
                 h.mark_event("goal_edit", reason=f"{_g_old:.2f}->{_g_new:.2f}")
