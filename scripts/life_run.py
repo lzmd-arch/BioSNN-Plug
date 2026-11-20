@@ -4610,9 +4610,13 @@ def main() -> int:
                 if absep == int(args.force_resize):
                     _want = 1
                 elif d_now < float(d_star) * 0.7:
-                    _want = 1  # 太扁平 ⇒ 变大
-                elif d_now > float(d_star) * 1.6:
-                    _want = -1  # 太高 ⇒ 变小
+                    _want = 1  # 太扁平 ⇒ 变大（要更多容量）
+                elif float(last_e) < 0.3 and int(_mp.N) > int(args.n_min):
+                    # **变小要有理由**（2026-11-21 实测改）：原来用"D 太高 ⇒ 变小"，
+                    # 但 D 是参与比，**不随 N 变**——B 臂缩到 256 个神经元后 D 反而 6.29→7.33。
+                    # 所以那个触发是个死循环：缩了不降、还要再缩，直到地板。
+                    # 现在改成**代谢**：养不起（E < 0.3）才缩；这是 N 真正影响的东西。
+                    _want = -1
                 if _want and _i0 is not None:
                     # **她愿意长到多大**由器 149 给（L 40–64），机器的上限另算、只收不松
                     # 0 ⇒ 停在当前档（L32），1 ⇒ 允许长到 L64。**0 不等于不能，是"不想"**。
