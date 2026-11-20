@@ -1021,6 +1021,12 @@ def main() -> int:
         "**边界**：她的世界是模拟；操作系统/网络不在其中（我们不在她的世界里）。",
     )
     ap.add_argument(
+        "--force-edit-organ",
+        type=int,
+        default=-1,
+        help="**仅调试**：强制下一次自改写落在指定器上（验证 refresh_derived 的当世生效）",
+    )
+    ap.add_argument(
         "--energy-couple",
         type=int,
         default=0,
@@ -1562,6 +1568,141 @@ def main() -> int:
     if args.self_measure and dlg_lang is None:
         print("  --self-measure：这位没有语言器（器 ≤ 24）⇒ 她生来是哑的")
     # **开关面板**：她自己可以翻（`--self-select`）。初值来自命令行，之后由她定。
+    # **派生值刷新（2026-11-20）**：改写后的器必须在**当世**生效，而不是等恢复。
+    # 这一段与出生时同源；函数化之后，每次 `sig_segment` 变化都调用它。
+    def refresh_derived() -> None:
+        nonlocal term_org, sig6, editable, authority_mask, tol_eff, retain_eff, access_policy
+        nonlocal policy_forced, _shape, _aniso, _body_scale, sleeve_aff
+        nonlocal tool_app, tool_trust, memory_gain, prune_eff, contain_cap
+        nonlocal basins_n, basin_depth, g_def, g_pres, g_coll, g_take
+        nonlocal d_low, d_high, ent_c, anat_dir, anat_source, dlg_lang
+        nonlocal sig_p, _rp, temp_t
+        if args.sig and sig_segment:
+            from scripts.silicon_genome import temperature as _temp
+            from scripts.silicon_genome import termination_of as _term_of
+
+            sig_p = _params_of(sig_segment)
+            _rp = _rate_params(sig_segment)
+            temp_t = _temp(sig_segment)
+            term_org = _term_of(sig_segment)
+        else:
+            term_org = None
+        sig6 = None
+        if sig_segment:
+            from scripts.silicon_genome import sig6_of as _sig6_of
+
+            sig6 = _sig6_of(sig_segment)
+        if sig6 is not None:
+            _mask = int(float(sig6["authority_scope"]) * 8) % 8
+            _groups: list[int] = []
+            if _mask & 1:
+                _groups += list(range(10, 22))
+            if _mask & 2:
+                _groups += list(EDITABLE)
+            if _mask & 4 and term_org is not None:
+                _groups += [33, 34]
+            editable = tuple(dict.fromkeys(_groups))
+            authority_mask = _mask
+        else:
+            editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
+            authority_mask = -1
+        if not args.absolute_authority:
+            editable = tuple(o for o in editable if o not in INERT_ORGANS)
+        tol_eff = 0.55
+        retain_eff = 1.0
+        access_policy = None
+        if sig6 is not None:
+            tol_eff = 0.3 + 0.5 * float(sig6["tolerance"])
+            retain_eff = 0.5 + 0.5 * float(sig6["forget_rate"])
+            access_policy = float(sig6["access_policy"])
+        policy_forced = False
+        if args.absolute_authority:
+            from scripts.silicon_genome import SIG6_ORGANS as _SIG6N
+
+            editable = tuple(range(int(_SIG6N)))
+            authority_mask = -2
+            access_policy = 1.0
+            policy_forced = True
+        _shape = None
+        if sig_segment:
+            try:
+                from scripts.silicon_genome import shape_of as _shape_of
+
+                _shape = _shape_of(sig_segment)
+            except Exception:
+                _shape = None
+        _aniso = float(_shape["anisotropy"]) if _shape is not None else 0.0
+        _body_scale = 1.0
+        if sig_segment:
+            try:
+                from scripts.silicon_genome import calibration_of as _cal_of
+
+                _cal = _cal_of(sig_segment)
+                if _cal is not None:
+                    _body_scale = float(_cal.get("body_scale", 1.0))
+            except Exception:
+                _body_scale = 1.0
+        sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
+        tool_app = 0.0
+        tool_trust = 0.5
+        memory_gain = 0.5
+        if sig_segment:
+            try:
+                from scripts.silicon_genome import tools_of as _tools_of
+
+                _to = _tools_of(sig_segment)
+                if _to is not None:
+                    tool_app = float(_to.get("tool_appetite", 0.0))
+                    tool_trust = float(_to.get("tool_trust", 0.5))
+                    memory_gain = float(_to.get("memory_gain", 0.5))
+            except Exception:
+                tool_app = 0.0
+        prune_eff = (
+            0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0
+        )
+        contain_cap = 0.6 + 0.4 * float(sig6["containment"]) if sig6 is not None else None
+        basins_n = 1.0
+        basin_depth = 0.0
+        g_def = g_pres = g_coll = g_take = 0.0
+        if sig6 is not None:
+            basins_n = 1.0 + round(3.0 * float(sig6["basin_count"]))
+            basin_depth = 0.05 if basins_n > 1.0 else 0.0
+            g_def = float(sig6["defense_gain"])
+            g_pres = float(sig6["pressure_rate"])
+            g_coll = float(sig6["collapse_share"])
+            g_take = float(sig6["takeover_resist"])
+        if _shape is not None:
+            basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
+            basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
+        d_low = d_high = None
+        ent_c = 0.0
+        if sig6 is not None:
+            _dl = 1.5 + 3.0 * float(sig6["D_low"])
+            _dh = 3.0 + 5.0 * float(sig6["D_high"])
+            d_low, d_high = min(_dl, _dh), max(_dl, _dh)
+            ent_c = float(sig6["entity_coupling"])
+        anat_dir = dict(ANATOMY_D)
+        if term_org is not None:
+            anat_dir[33] = -1.0
+            anat_dir[34] = 1.0
+        anat_source = "ours"
+        if sig_segment:
+            from scripts.silicon_genome import anatomy_of as _anat_of
+
+            _ana = _anat_of(sig_segment)
+            if _ana is not None:
+                for _o in EDITABLE:
+                    _d = float(_ana[f"anat_{_o}_up"]) - float(_ana[f"anat_{_o}_dn"])
+                    if abs(_d) > 1e-9:
+                        anat_dir[_o] = _d
+                anat_source = "hers"
+        dlg_lang = None
+        if sig_segment:
+            from scripts.silicon_genome import language_of as _lang_of
+
+            dlg_lang = _lang_of(sig_segment)
+
+    refresh_derived()  # 出生时也走同一条路径（与上面的块同源）
     switches = {
         "self_measure": int(args.self_measure) if dlg_lang is not None else 0,
         "dialog_loop": int(args.dialog_loop),
@@ -2511,6 +2652,7 @@ def main() -> int:
                     _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
                     if _okb:
                         sig_segment = _back
+                        refresh_derived()
                         sig_p = _params_of(sig_segment)
                         _rp = _rate_params(sig_segment)
                     if not args.absolute_authority:
@@ -2522,6 +2664,7 @@ def main() -> int:
                             from scripts.silicon_genome import append_blacklist as _write_bl
 
                             sig_segment = _write_bl(sig_segment, _o, _up)
+                            refresh_derived()
                             sig_p = _params_of(sig_segment)
                         except Exception:
                             sediment_write_failures += 1
@@ -2550,15 +2693,20 @@ def main() -> int:
         _distress = bool(
             args.affect_couple and valence < -0.2 and arousal > 0.5  # law=instrument 未标定
         )
+        # 调试：强制改写从纪元 1 起生效（让纪元 0 的读数保留"改写前"的值，便于对照）
+        _force_organ = int(args.force_edit_organ) if absep >= 1 else -1
         if (
             args.self_edit
             and sig_segment
             and editable
-            and (reading.signal > 1.0 or _distress)
+            and (reading.signal > 1.0 or _distress or _force_organ >= 0)
             and edit_pending is None
         ):
             need = 1 if d_now < d_star else -1
-            if args.self_edit == 1:
+            if _force_organ >= 0:
+                organ = int(_force_organ)
+                up = True
+            elif args.self_edit == 1:
                 cands = [
                     j
                     for j in editable
@@ -2587,6 +2735,7 @@ def main() -> int:
             new_seg, ok_edit = _nudge(sig_segment, organ, up, seed=absep)
             if ok_edit:
                 sig_segment = new_seg
+                refresh_derived()
                 sig_p = _params_of(sig_segment)
                 _rp = _rate_params(sig_segment)
                 if args.sig and organ not in INERT_ORGANS:
@@ -2877,6 +3026,7 @@ def main() -> int:
                 )
                 with contextlib.suppress(Exception):
                     sig_segment = _grow(sig_segment, "a", absep % 10, carry)  # law=rate
+                    refresh_derived()
 
         # ---- **外置机体（器 122）**：每 K 纪元连一次，驱动下一纪元 ----
         _pol = access_policy if access_policy is not None else 1.0
