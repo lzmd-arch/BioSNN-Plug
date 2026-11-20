@@ -2665,6 +2665,14 @@ def main() -> int:
         # **B-c：机体归档存在就直接接回**（不再重建）
         _body_loaded = False
         _bod = arc.get("body") or {}
+        if not _bod.get("archived"):
+            # **没有机体权重 = 恢复出来的不是同一位**（2026-11-21）：基础设施死亡时
+            # CUDA 上下文已坏，`_body_digest` 拿不到张量，终档里 `body` 是空的。
+            # 这种档案只能重建身体，不能"接回"。要接回，请用**最后一次周期检查点**。
+            print(
+                "  ⚠ 这份档案**没有机体权重**（多半是基础设施死亡时写的）"
+                " ⇒ 将按基因组重建一具新身体；要接回原身体请用最近的周期检查点"
+            )
         if _bod.get("archived") and _bod.get("wrec"):
             try:
                 from scripts.m6_pools import build_pools as _bp
