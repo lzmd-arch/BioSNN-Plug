@@ -48,6 +48,12 @@ def summary(f: _pathlib.Path) -> dict | None:
         "has_v": bool(ms.get("v")),
         "has_body": bool((a.get("body") or {}).get("archived")),
         "tier": a.get("tier") or ("echo" if ms.get("v") else "resonance"),
+        # **W-7 索诺拉保真度**：完整 v+机体 = high；只有 v = mid；只剩摘要 = low。
+        "fidelity": (
+            "high"
+            if (ms.get("v") and (a.get("body") or {}).get("archived"))
+            else ("mid" if ms.get("v") else "low")
+        ),
         "substrate_keys": sorted((a.get("substrate") or {}).keys()),
     }
 

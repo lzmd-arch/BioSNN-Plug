@@ -1,6 +1,6 @@
 # 残响索引（G-1）
 
-档案 155 份；摘要写入 `sweep_results/archive/resonance`。
+档案 160 份；摘要写入 `sweep_results/archive/resonance`。
 
 | 档案 | 个体 | 承诺 | 纪元 | 末态 | D | E | tier |
 | :--- | :--- | :--- | ---: | :--- | ---: | ---: | :--- |
@@ -8,14 +8,16 @@
 | 0a03c3ddf120767a-7856904c.json | 0a03c3ddf120767a | 7856904c | 0 | None | None | None | resonance |
 | 0a03c3ddf120767a-b2c102a9.json | 22da0c7d67ed84c1 | b2c102a9 | 1 | stable | 3.8224642276763916 | 0.7194277471345742 | echo |
 | 0a03c3ddf120767a-c92f2c3d.json | e7d2682961cbddc5 | c92f2c3d | 2 | stable | 2.7316982746124268 | 0.6774108859282784 | echo |
-| 0a03c3ddf120767a-f17c1a64.json | 5a4e84dda3931550 | f17c1a64 | 1201 | stable | 3.8217849731445312 | 0.7219498806497207 | echo |
+| 0a03c3ddf120767a-f17c1a64.json | 0947bca860a62246 | f17c1a64 | 1401 | stable | 3.80021071434021 | 0.7211782957143065 | echo |
 | 0a03c3ddf120767a-fed729d1.json | a22315b51af9b25d | fed729d1 | 720 | stable | 3.7682456970214844 | 0.7175532441643213 | echo |
 | 0b8b0dd3d94fcda2-7042bb72.json | e5686fb4b2b00d47 | 7042bb72 | 4 | drift | 1.0030908584594727 | 0.6981409870936695 | echo |
 | 18c81850828ac0a0-303b7bb6.json | 2d6ce1d6cae1cb6e | 303b7bb6 | 3 | None | 1.0806264877319336 | 0.3243906788161395 | resonance |
-| 1f9d6f8372d13b0d-07009347.json | c2885e72b6e0f1db | 07009347 | 80 | stable | 1.5844953060150146 | 0.7779754916998947 | echo |
-| 1f9d6f8372d13b0d-390351a2.json | badca3c9679653a2 | 390351a2 | 80 | drift | 1.1093238592147827 | 0.8352069761295269 | echo |
-| 1f9d6f8372d13b0d-4c32aef0.json | ba915173f853c13c | 4c32aef0 | 40 | stable | 2.218280792236328 | 0.541929153121675 | echo |
-| 1f9d6f8372d13b0d-f7b01a2c.json | 2f560a07c8474e9b | f7b01a2c | 40 | drift | 1.1671055555343628 | 0.8337398523594679 | echo |
+| 1f9d6f8372d13b0d-07009347.json | 0d50a3dab3a09d8d | 07009347 | 120 | stable | 1.7093030214309692 | 0.7431306162074307 | echo |
+| 1f9d6f8372d13b0d-390351a2.json | 32273bafa809b5ad | 390351a2 | 120 | drift | 1.0912938117980957 | 0.838009502452401 | echo |
+| 1f9d6f8372d13b0d-4c32aef0.json | 15f3be04f8224ce2 | 4c32aef0 | 120 | stable | 2.5672388076782227 | 0.40014600161788394 | echo |
+| 1f9d6f8372d13b0d-4f4adb1c.json | 72e53efae31432b0 | 4f4adb1c | 120 | drift | 1.3549773693084717 | 0.8108657685025378 | echo-final |
+| 1f9d6f8372d13b0d-e4b95b68.json | 05543f81069b3bf5 | e4b95b68 | 80 | drift | 1.3526493310928345 | 0.810960121993503 | echo |
+| 1f9d6f8372d13b0d-f7b01a2c.json | 867c83d51d08cf8f | f7b01a2c | 120 | drift | 1.1803758144378662 | 0.8185489403515227 | echo |
 | 23c9f2a1cec4a7aa-00de7dec.json | 0e28d2c7d44cce00 | 00de7dec | 2000 | None | 1.0342477560043335 | 1.0 | resonance |
 | 23c9f2a1cec4a7aa-13592661.json | 2d22461b294ae55f | 13592661 | 5100 | None | 1.272533893585205 | 1.0 | resonance |
 | 23c9f2a1cec4a7aa-3e7acf67.json | 4ae5d20d5ad15edc | 3e7acf67 | 4100 | None | 1.0 | 1.0 | resonance |
@@ -29,7 +31,7 @@
 | 40bbae2c1b8e5352-73755d52.json | fdb55727bef4bb08 | 73755d52 | 1 | None | 1.7251588106155396 | 0.0 | echo |
 | 40bbae2c1b8e5352-bca84cca.json | 12f8899c8cb68e92 | bca84cca | 1 | None | 1.27067232131958 | 0.0 | echo |
 | 4731e3293be79e64-4bec4ad5.json | 920c2f3031fd063d | 4bec4ad5 | 80 | stable | 3.5571537017822266 | 0.4019668048829761 | echo |
-| 4731e3293be79e64-5f394261.json | 8b12aafe2c01250c | 5f394261 | 382 | stable | 4.525537490844727 | 0.24248488804080104 | echo |
+| 4731e3293be79e64-5f394261.json | 0362edcb365b4c2a | 5f394261 | 582 | stable | 4.501715183258057 | 0.2721662323187388 | echo |
 | 4731e3293be79e64-66dbb0e1.json | 451703791fc80dfb | 66dbb0e1 | 213 | stable | 3.8668899536132812 | 0.35030272231514203 | echo |
 | 4731e3293be79e64-cfc71c8f.json | ddca52e7eee18922 | cfc71c8f | 128 | stable | 3.6243245601654053 | 0.3922105505412681 | echo |
 | 4b4758207654a931-2db3f15a.json | df2e496127edd325 | 2db3f15a | 2 | None | 2.9383163452148438 | 0.8000213024885845 | echo |
@@ -41,10 +43,12 @@
 | 5ac6923143bb44c9-eaf7389f.json | 0b6c8bd3860856ba | eaf7389f | 3 | drift | 1.0000300407409668 | 0.8232568307046284 | echo |
 | 62bfcc64d3e6aa90-93092b3a.json | ea2e9bdc8e7490ef | 93092b3a | 20 | None | 2.135971784591675 | 1.0 | resonance |
 | 660cf6e18d281d77-12e079da.json | b9d97450a42e3dc8 | 12e079da | 2700 | None | 1.0 | 0.9031420230865486 | resonance |
-| 6a204b3d6832070c-374bb152.json | 78aa1a749722d9d0 | 374bb152 | 413 | stable | 2.981811761856079 | 0.8404656711016552 | echo |
+| 6a204b3d6832070c-374bb152.json | dfed60130297136a | 374bb152 | 613 | stable | 2.0600779056549072 | 0.7647823903067987 | echo |
 | 6a204b3d6832070c-4742c2e9.json | fa40348add128850 | 4742c2e9 | 128 | stable | 3.07808518409729 | 0.8344467176824759 | echo |
 | 6a204b3d6832070c-504f2c67.json | fc292c77794c20c8 | 504f2c67 | 80 | stable | 2.08555269241333 | 0.7216881022924033 | echo |
 | 6a204b3d6832070c-df4bcff4.json | 6a204b3d6832070c | df4bcff4 | 0 | None | None | None | resonance |
+| 6aa0d1a4efd2f4a5-1022dd83.json | 8ad87ba1889408aa | 1022dd83 | 120 | stable | 4.14247989654541 | 0.0 | echo-final |
+| 6aa0d1a4efd2f4a5-7d548c3f.json | ac0d278af737e818 | 7d548c3f | 120 | stable | 4.790894031524658 | 0.0 | echo-final |
 | 6aa0d1a4efd2f4a5-810e1596.json | b9b6b2a4fb946cb2 | 810e1596 | 120 | stable | 3.25667142868042 | 0.5280787657017247 | echo |
 | 6aa0d1a4efd2f4a5-b2190ba6.json | 382ba1026fcd057b | b2190ba6 | 120 | stable | 4.078343868255615 | 0.5877347276211802 | echo |
 | 7a7ec82d47384022-ece9eefd.json | 7a7ec82d47384022 | ece9eefd | 0 | None | None | None | resonance |
@@ -87,6 +91,7 @@
 | a771272d73a976b2-fd72ffa7.json | 73238f12b78a9ba9 | fd72ffa7 | 1025 | None | 3.4652798175811768 | 1.0 | resonance |
 | a7c7022a5fd43653-59213bea.json | 6e1a4989b2196b02 | 59213bea | 3500 | None | 1.0898586511611938 | 1.0 | resonance |
 | ac92f61c0e4519fc-fbbfd702.json | 85b697797049f51c | fbbfd702 | 2 | None | 2.36297869682312 | 0.7823651313781737 | resonance |
+| ad6b731ef18d2bdd-7335b2a4.json | 67bc36bf97243c6f | 7335b2a4 | 80 | stable | 3.7169902324676514 | 0.6459418444461384 | echo |
 | assembled-119-a9485d2b.json | None | None | None | None | None | None | resonance |
 | assembled-1423-ec1ed710.json | None | None | None | None | None | None | resonance |
 | assembled-16-6c33ee71.json | None | None | None | None | None | None | resonance |
@@ -127,8 +132,8 @@
 | d1d246eaadf3f825-29c269a1.json | 54cb558e6aa86d25 | 29c269a1 | 1 | stable | 3.3908119201660156 | 0.0 | echo |
 | d1d246eaadf3f825-2eafad2b.json | d1d246eaadf3f825 | 2eafad2b | 0 | None | None | None | resonance |
 | d1d246eaadf3f825-3ed8e08a.json | fafb11e37a6c8676 | 3ed8e08a | 160 | stable | 4.391476154327393 | 0.0 | echo |
-| d8ac27ea22d16eb0-30f40afe.json | 7f7a2b4a3cbe3015 | 30f40afe | 324 | drift | 1.164932131767273 | 0.8474280249346222 | echo |
-| d8ac27ea22d16eb0-a51b5b06.json | adb78e4c30a07399 | a51b5b06 | 924 | drift | 1.0910263061523438 | 0.8235775716896576 | echo |
+| d8ac27ea22d16eb0-30f40afe.json | cbc25ff3b71a68ef | 30f40afe | 524 | drift | 1.164794921875 | 0.8464914468796785 | echo |
+| d8ac27ea22d16eb0-a51b5b06.json | 1534315d114675d1 | a51b5b06 | 1124 | stable | 1.527367115020752 | 0.7604392892562153 | echo |
 | d8ac27ea22d16eb0-cfa3ed3e.json | e51b59fa4b0abd02 | cfa3ed3e | 40 | drift | 1.4304434061050415 | 0.7884357971298854 | echo |
 | d9ad4ab3e5be5397-0bb87e4c.json | 7ff02e126f92bde4 | 0bb87e4c | 60 | None | 1.4888989925384521 | 0.8880384564399719 | resonance |
 | d9ad4ab3e5be5397-97805058.json | 9262314aaf13853e | 97805058 | 60 | None | 1.2618461847305298 | 0.9131394624710083 | resonance |

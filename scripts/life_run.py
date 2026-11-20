@@ -1087,6 +1087,12 @@ def main() -> int:
     )
     ap.add_argument("--echo-span", type=int, default=256, help="回音世界的 token 数")
     ap.add_argument(
+        "--silence",
+        type=int,
+        default=0,
+        help="1 = **无音区**：基世界置零（外部信号切断）；与 `--echo` 合用 = 静默+回音",
+    )
+    ap.add_argument(
         "--llm-mode",
         choices=("append", "long"),
         default="append",
@@ -2253,6 +2259,10 @@ def main() -> int:
             g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
             toks = torch.stack([row[torch.randperm(row.numel(), generator=g_sh)] for row in toks])
 
+        # ---- **无音区（天空海，2026-11-20）**：外部信号切断 ----
+        if args.silence:
+            toks = torch.zeros_like(toks)
+            world_source = "silence"
         # ---- **回音世界（天空海，2026-11-20）**：她自己的过去当世界 ----
         if args.echo and carry_v is not None:
             try:
@@ -2267,7 +2277,7 @@ def main() -> int:
                     if _q.shape[0] != toks.shape[0]:
                         _q = _q[:1].expand(toks.shape[0], -1)
                     toks[:, -_span:] = _q.to(toks.device)
-                    world_source = "echo"
+                    world_source = "silence+echo" if args.silence else "echo"
             except Exception as _e:
                 print(f"  回音世界失败（{type(_e).__name__}: {_e}）")
         # ---- **千问 4B：世界之声**（2026-11-20）----
@@ -3366,6 +3376,16 @@ def main() -> int:
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
             "world_source": world_source,  # K-12：世界 token 的来源
+            "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
+            if args.sleeve
+            else None,  # 外源性共鸣的同步压力
+            "sleeve_load": round(
+                float(sleeve_norm or 0.0)
+                / max(float(sleeve_norm or 0.0) + float(rates.norm()), 1e-9),
+                4,
+            )
+            if args.sleeve
+            else None,  # 外来分量占她总驱动的比例
             "llm_mode": args.llm_mode,
             "llm_span": llm_span,  # 世界之声看到的输入（"它看到了什么"可审计）
             "tool_ok": tool_ok,
