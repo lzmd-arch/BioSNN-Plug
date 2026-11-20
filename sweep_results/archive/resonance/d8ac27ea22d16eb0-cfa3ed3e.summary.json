@@ -1,0 +1,25 @@
+{
+ "file": "d8ac27ea22d16eb0-cfa3ed3e.json",
+ "individual": "e51b59fa4b0abd021cf2c05b4a387cc8",
+ "genesis_individual": "d8ac27ea22d16eb07d023765d407f1b7",
+ "birth_commitment": "cfa3ed3ecda8e8ec9c92413a83fffba8ebb740f9c07d62af8c07bc1bff162a7d",
+ "epochs": 40,
+ "telomere_t0": 53637.71,
+ "telomere_remaining": 53637.71,
+ "final": {
+  "epoch": 39,
+  "D": 1.4304434061050415,
+  "E": 0.7884357971298854,
+  "firing": 0.08570480346679688,
+  "state": "drift",
+  "pathology_grade": null
+ },
+ "chain_head": "CCAGATGAGCGCACTG",
+ "species": "e9f357608c70f9d6",
+ "edits": 5,
+ "diagnostics": 0,
+ "has_v": true,
+ "has_body": true,
+ "tier": "echo",
+ "substrate_keys": []
+}

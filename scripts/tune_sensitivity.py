@@ -20,7 +20,9 @@ W = 8
 
 
 def main() -> int:
-    by_organ: dict[int, list[float]] = {}
+    by_f: dict[int, list[float]] = {}
+    by_s: dict[int, list[float]] = {}
+    by_d: dict[int, list[float]] = {}
     n_edits = 0
     for f in glob.glob(str(ARCH / "*.json")):
         try:
@@ -33,17 +35,23 @@ def main() -> int:
                 continue
             ep = int(e.get("epoch", -1))
             organ = int(e.get("organ", -1))
-            pre = [float(q[k].get("f_peak") or 0.0) for k in range(ep - W, ep) if k in q]
-            post = [float(q[k].get("f_peak") or 0.0) for k in range(ep + 1, ep + 1 + W) if k in q]
-            if len(pre) < 3 or len(post) < 3:
-                continue
-            by_organ.setdefault(organ, []).append(st.mean(post) - st.mean(pre))
+            for feat, bucket in (("f_peak", by_f), ("spec_ent", by_s), ("D", by_d)):
+                pre = [float(q[k].get(feat) or 0.0) for k in range(ep - W, ep) if k in q]
+                post = [float(q[k].get(feat) or 0.0) for k in range(ep + 1, ep + 1 + W) if k in q]
+                if len(pre) < 3 or len(post) < 3:
+                    continue
+                bucket.setdefault(organ, []).append(st.mean(post) - st.mean(pre))
             n_edits += 1
-    print(f"改写 {n_edits} 次；按器聚合 Δf_peak（后 {W} − 前 {W} 纪元）：")
-    print(f"{'器':>4} {'n':>4} {'Δf_peak 中位':>12}")
-    for organ, ds in sorted(by_organ.items()):
-        if len(ds) >= 2:
-            print(f"{organ:>4} {len(ds):>4} {st.median(ds):>+12.4f}")
+    print(f"改写 {n_edits} 次；按器聚合（后 {W} − 前 {W} 纪元）：")
+    print(f"{'器':>4} {'n':>4} {'Δf_peak':>10} {'Δspec_ent':>11} {'ΔD':>9}")
+    for organ in sorted(set(by_f) | set(by_s) | set(by_d)):
+        n = max(len(by_f.get(organ, [])), len(by_s.get(organ, [])), len(by_d.get(organ, [])))
+        if n < 2:
+            continue
+        def med(bucket):
+            v = bucket.get(organ, [])
+            return st.median(v) if v else float("nan")
+        print(f"{organ:>4} {n:>4} {med(by_f):>+10.4f} {med(by_s):>+11.4f} {med(by_d):>+9.4f}")
     return 0
 
 
