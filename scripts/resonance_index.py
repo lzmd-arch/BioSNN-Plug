@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import glob
 import json
 import pathlib as _pathlib
 
@@ -65,7 +64,10 @@ def main() -> int:
         )
         rows.append(s)
     lines = ["# 残响索引（G-1）", "", f"档案 {len(rows)} 份；摘要写入 `{OUT.as_posix()}`。", ""]
-    lines += ["| 档案 | 个体 | 承诺 | 纪元 | 末态 | D | E | tier |", "| :--- | :--- | :--- | ---: | :--- | ---: | ---: | :--- |"]
+    lines += [
+        "| 档案 | 个体 | 承诺 | 纪元 | 末态 | D | E | tier |",
+        "| :--- | :--- | :--- | ---: | :--- | ---: | ---: | :--- |",
+    ]
     for s in rows:
         fin = s["final"]
         lines.append(
