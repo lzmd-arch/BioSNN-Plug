@@ -1365,6 +1365,7 @@ def main() -> int:
     # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
     edit_pending: dict | None = None
     edit_blacklist: set = set()
+    edit_skip: set = set()  # 本世改写失败的器（nudge 返回 False）——下一纪元换一个
     # **沉淀·读**：孩子出生就带着「祖辈试过、在我身上没用」的先验。
     # 它不是禁令：`--edit-verify-epochs` 每次改写都验证后果，先验只影响她先试哪个方向。
     blacklist_inherited: set = set()
@@ -2421,8 +2422,18 @@ def main() -> int:
         if (prune_eff if sig6 is not None else args.prune) > 0.0:
             w_in, pre, wrec, pid = net
             _pf = prune_eff if sig6 is not None else args.prune
-            net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, _pf), pid)
-            body_log.append({"epoch": absep, "kind": "prune", "frac": float(_pf)})
+            try:
+                net = (w_in, pre, prune_activity_dependent(wrec, pre, snaps, _pf), pid)
+                body_log.append({"epoch": absep, "kind": "prune", "frac": float(_pf)})
+            except Exception as _exc:
+                # **CUDA 设备端故障是我们的基础设施问题，不是她的 collapse**（宪章 §8.5）。
+                _msg = f"{type(_exc).__name__}: {_exc}"
+                if "CUDA" in str(_exc) or "device-side assert" in str(_exc):
+                    h.mark_event("infra_death", reason=_msg)
+                    ended_why = f"**基础设施死亡（CUDA）**：{_msg}"
+                    print(f"  纪元 {absep}：基础设施死亡（{_msg}）")
+                    break
+                raise
 
         if 0.01 <= last_firing <= 0.20:  # law=measured:m6ax 可行带
             nonviable_streak = 0
@@ -2711,6 +2722,7 @@ def main() -> int:
                     j
                     for j in editable
                     if anat_dir.get(j, 0.0) * need > 0
+                    and j not in edit_skip
                     and (
                         args.absolute_authority
                         or (j, anat_dir.get(j, 0.0) * need > 0) not in edit_blacklist
@@ -2733,6 +2745,8 @@ def main() -> int:
                 organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
                 up = bool(torch.randint(0, 2, (1,)).item())
             new_seg, ok_edit = _nudge(sig_segment, organ, up, seed=absep)
+            if not ok_edit:
+                edit_skip.add(int(organ))  # 这个器这一世推不动：换下一个
             if ok_edit:
                 sig_segment = new_seg
                 refresh_derived()
