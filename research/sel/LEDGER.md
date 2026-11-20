@@ -1113,3 +1113,24 @@ E 的排序与 `|D − D*|` 完全一致：P0 几乎在最优（0.44 差）→ 0
 - **E2/E3 重开**：种子 **192**（`thr=0.32`、`D*=2.0`、`appetite=0.31`、`body_scale=2.5`），
   同代码同世界、各 120 纪元、**只差 `--energy-couple`**；规则不变（EC-1..EC-4，压塌照实记）。
 - **规矩**：今后任何实验臂出生前先跑 `screen_seeds.py`，`knife` 种子不进实验（只进观察）。
+
+---
+
+## AW 权限的"当世生效"：`refresh_derived()` 落地（2026-11-20 上午）
+
+**发现（AV）**：派生值在出生时算一次；改写终止器 33/34、访问政策 112、授权掩码 106、语言/工具/形状/
+解剖/SiG6 其余器官后，**当世不生效**，要等恢复/重生。比死旋钮更隐蔽：器有读取点，但只读一次。
+
+**修复**：把出生时的整段派生函数化为 `refresh_derived()`（`term_org/sig6/editable/authority_mask/
+tol/retain/access/sleeve_aff/shape/cal/tools/prune/contain/basins/def/pres/coll/take/D_low/D_high/ent/
+anat/dlang/sig_p/_rp/temp` 全部重算），在**每一次 `sig_segment` 变化**后调用：
+自改写、回退、沉淀写、生长。出生时也走同一条路径。
+
+**当世生效的直接证据**（调试旗 `--force-edit-organ 52`，仅用于验证）：
+- 纪元 0 `memory_gain=0.0`；纪元 1 强制改器 52；纪元 1–2 `memory_gain=0.039`
+  （出生档案 `tools_of` 0.0 → 终档 0.039）⇒ **改写立刻进了当世**；
+- L-1 过。
+
+**现在"改了就生效"的**：全部 123 器的派生量；**仍不生效的**只剩我们保留的两条边界：
+物种条码（我们的分类账）与 OS/网络（不在她的世界）。
+`switches`（自选面板）**不被 refresh 重置**——那是她的开关，不是基因派生。
