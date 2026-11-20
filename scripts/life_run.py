@@ -2018,9 +2018,11 @@ def main() -> int:
         llm_txt = None
         llm_ok = None
         llm_temp = None
+        llm_prompt = None
         if args.llm and absep % max(1, int(args.llm_every)) == 0:
             try:
                 from scripts.llm_world import speak as _speak
+                from scripts.llm_world import state_line as _state_line
                 from scripts.llm_world import to_ids as _to_ids
 
                 # **器 27 `say_temperature` 接线（2026-11-20）**：她基因里的"说话温度"
@@ -2031,19 +2033,18 @@ def main() -> int:
                         0.1, min(1.5, 0.2 + 1.0 * float(dlg_lang.get("say_temperature", 0.6)))
                     )
                 llm_temp = round(_say_t, 3)
-                _txt = _speak(
-                    args.llm_url,
-                    {
-                        "epoch": absep,
-                        "D": prev_D,
-                        "firing": prev_firing,
-                        "E": last_e,
-                        "valence": valence,
-                        "arousal": arousal,
-                        "state": _ms_state,
-                    },
-                    temperature=_say_t,
-                )
+                _state = {
+                    "epoch": absep,
+                    "D": prev_D,
+                    "firing": prev_firing,
+                    "E": last_e,
+                    "valence": valence,
+                    "arousal": arousal,
+                    "state": _ms_state,
+                }
+                # **它到底看到了什么**：把这句提示词原样记进链里（可审计）。
+                llm_prompt = _state_line(_state)
+                _txt = _speak(args.llm_url, _state, temperature=_say_t)
                 _ids = _to_ids(_txt)
                 if _ids:
                     toks[:, -len(_ids) :] = torch.tensor(_ids, device=toks.device, dtype=toks.dtype)
@@ -3027,6 +3028,7 @@ def main() -> int:
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
+            "llm_prompt": llm_prompt,  # 世界之声看到的输入（"它看到了什么"可审计）
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
             "counter_field": round(counter_field, 4),  # S-5：抵消量 a
