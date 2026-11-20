@@ -41,6 +41,19 @@ def load() -> dict[str, dict]:
             continue
         key = f"birth:{d.get('individual', '')[:12]}:{str(d.get('birth_commitment'))[:8]}"
         d["_path"] = p
+        # **终档优先**（2026-11-21）：同一位的出生档案与终档各占一格，
+        # 若终档已在，就不再用出生档案占这个键——否则边能连上，却查不到她的死因与 D。
+        _ind = str(d.get("individual") or "")[:16]
+        _comm = str(d.get("birth_commitment") or "")[:8]
+        _hit = next(
+            (a for n, a in out.items() if n.startswith(_ind) and n.endswith(f"-{_comm}.json")),
+            None,
+        )
+        if _hit is not None:
+            # 终档在：把出生档案里的世系边**补进终档**（旧终档没有这个字段）。
+            if not _hit.get("propagation") and d.get("propagation"):
+                _hit["propagation"] = d["propagation"]
+            continue
         out[key] = d
     return out
 

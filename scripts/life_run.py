@@ -2905,6 +2905,7 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "n_struct_edits": n_struct_edits,
             },
+            "propagation": propagation,  # 世系边：出生档案之外，终档也要有
             "sig7": sig7,
             "refractory_T": (round(float(rf_params["T"]), 3) if rf_params else None),
             "ref_mode": int(args.ref_mode),
@@ -5363,6 +5364,7 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "n_struct_edits": n_struct_edits,
             },
+            "propagation": propagation,  # 世系边：出生档案之外，终档也要有
             "sig7": sig7,
             "refractory_T": (round(float(rf_params["T"]), 3) if rf_params else None),
             "ref_mode": int(args.ref_mode),
