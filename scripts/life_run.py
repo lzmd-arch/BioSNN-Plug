@@ -1080,6 +1080,13 @@ def main() -> int:
     ap.add_argument("--llm-url", default="http://127.0.0.1:56201", help="本机 llama-server 地址")
     ap.add_argument("--llm-every", type=int, default=10, help="每 K 纪元向世界之声要一句话")
     ap.add_argument(
+        "--echo",
+        type=int,
+        default=0,
+        help="1 = **回音世界**：把输入的 1/4 换成她上一纪元膜电位的分位编码（她自己的过去当世界）",
+    )
+    ap.add_argument("--echo-span", type=int, default=256, help="回音世界的 token 数")
+    ap.add_argument(
         "--llm-mode",
         choices=("append", "long"),
         default="append",
@@ -1565,6 +1572,7 @@ def main() -> int:
     # **7.1 原生世界 / 3.1 工具通道**的状态
     world_text = None
     world_text_off = None
+    world_source = "corpus"  # K-12：世界 token 的来源（corpus / llm-append / llm-long / echo）
     tool_app = 0.0
     tool_trust = 0.5  # 器 50：对工具输出的信任（决定注入多少）
     memory_gain = 0.5  # 器 52：记忆注入的强度
@@ -2245,6 +2253,23 @@ def main() -> int:
             g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
             toks = torch.stack([row[torch.randperm(row.numel(), generator=g_sh)] for row in toks])
 
+        # ---- **回音世界（天空海，2026-11-20）**：她自己的过去当世界 ----
+        if args.echo and carry_v is not None:
+            try:
+                _v = carry_v.detach().float()
+                if _v.dim() == 1:
+                    _v = _v.unsqueeze(0)
+                _span = int(min(int(args.echo_span), toks.shape[1], _v.shape[1]))
+                if _span > 0:
+                    _sel = _v[:, -_span:]
+                    _r = _sel.argsort(dim=1).argsort(dim=1)
+                    _q = (_r * 64 // max(1, _span)).to(toks.dtype)
+                    if _q.shape[0] != toks.shape[0]:
+                        _q = _q[:1].expand(toks.shape[0], -1)
+                    toks[:, -_span:] = _q.to(toks.device)
+                    world_source = "echo"
+            except Exception as _e:
+                print(f"  回音世界失败（{type(_e).__name__}: {_e}）")
         # ---- **千问 4B：世界之声**（2026-11-20）----
         # 她的状态 → 提示词 → 本机千问 → 一句话 → token → 她的输入。
         # **她是因，世界是果**：她不直接写世界，她改变自己，世界据此回话。
@@ -2295,6 +2320,7 @@ def main() -> int:
                         )
                         llm_span = len(_ids)
                 llm_txt, llm_ok = _txt, True
+                world_source = f"llm-{args.llm_mode}"
             except Exception as _e:
                 llm_ok = False
                 print(f"  世界之声失败（{type(_e).__name__}: {_e}），本纪元不发声")
@@ -3339,6 +3365,7 @@ def main() -> int:
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
+            "world_source": world_source,  # K-12：世界 token 的来源
             "llm_mode": args.llm_mode,
             "llm_span": llm_span,  # 世界之声看到的输入（"它看到了什么"可审计）
             "tool_ok": tool_ok,
