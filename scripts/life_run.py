@@ -1021,6 +1021,13 @@ def main() -> int:
         "**边界**：她的世界是模拟；操作系统/网络不在其中（我们不在她的世界里）。",
     )
     ap.add_argument(
+        "--energy-couple",
+        type=int,
+        default=0,
+        help="1 = **能量作为即时约束**：`scale_eff ×= 0.5 + 0.5·E_prev`（E=0 时输入减半）。"
+        "判据见 prereg-energy-couple-v1.md；默认关",
+    )
+    ap.add_argument(
         "--pool-cross", type=float, default=0.0, help="多实体：池间相互抑制（默认 0 = 旧行为）"
     )
     ap.add_argument("--pool-fat", type=float, default=0.0, help="多实体：各池疲劳（默认 0）")
@@ -2186,6 +2193,9 @@ def main() -> int:
             ) % N_FAMILIES  # law=instrument 数值守卫
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
+        # **能量耦合（EC）**：E 是上一纪元的读数（本纪元的还没算）。E=0 ⇒ 输入减半，不归零。
+        if args.energy_couple:
+            scale_eff = scale_eff * (0.5 + 0.5 * max(0.0, min(1.0, float(last_e))))
         try:
             _out = run_spont(
                 net_seed,
@@ -3019,6 +3029,8 @@ def main() -> int:
             "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
             "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
             "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
+            "energy_couple": int(args.energy_couple),  # 能量耦合臂标记
+            "scale_eff": round(scale_eff, 4),  # 本纪元最终输入标度（含 E 耦合）
             "body_scale": round(_body_scale, 3),  # 器 32（体型）
             "aniso": round(_aniso, 3),  # 器 31（各向异性）
             "tool_trust": round(tool_trust, 3),  # 器 50
