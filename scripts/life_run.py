@@ -152,6 +152,36 @@ INERT_ORGANS = frozenset()  # 2026-11-20 第三轮：全部接线，清单清空
 POOL_CHOICES = (1, 2, 4, 8)  # law=instrument 引擎支持的分档
 
 
+def substrate_info(world: str | None = None, text_path: str | None = None) -> dict:
+    """**N-2 炉芯读数**：她依赖的基底（设备/驱动/世界文件/代码），随检查点入档。
+
+    这是 2026-11-20 三次 CUDA 事故的直接教训：基底坏了，她的读数会看起来像"她病了"。
+    """
+    info: dict = {"code_commit": code_commit()}
+    try:
+        import torch as _t
+
+        info["cuda"] = str(_t.version.cuda)
+        info["device"] = _t.cuda.get_device_name(0) if _t.cuda.is_available() else "cpu"
+    except Exception:
+        info["cuda"] = None
+        info["device"] = None
+    info["world"] = world
+    if text_path:
+        try:
+            import pathlib as _pl
+
+            p = _pl.Path(text_path)
+            info["world_file"] = {
+                "path": str(p),
+                "size": p.stat().st_size if p.exists() else None,
+                "mtime": p.stat().st_mtime if p.exists() else None,
+            }
+        except Exception:
+            info["world_file"] = None
+    return info
+
+
 def organ_name_map() -> dict[int, str]:
     """器序号 → 名字（表观标记按名字作用到引擎参数上）。``"""
     from scripts import silicon_genome as _sg
@@ -166,6 +196,43 @@ def organ_name_map() -> dict[int, str]:
         for j, (name, _lo, _hi) in enumerate(getattr(_sg, mn)):
             out[int(base) + j] = str(name)
     return out
+
+
+def diagnosis(
+    state: str, d_now: float, firing: float, lesions: float, e_now: float, sep
+) -> dict:
+    """**M-1 诊断格式**：读数 → 判读 → 建议 → 复核（可驳回批注）。
+
+    它不是判决：`review` 与 `appeal` 留给后来者（包括她自己）驳回。
+    """
+    return {
+        "reading": {
+            "D": round(float(d_now), 3),
+            "firing": round(float(firing), 4),
+            "lesions": round(float(lesions), 3),
+            "E": round(float(e_now), 3),
+            "dialog_sep": None if sep is None else round(float(sep), 3),
+        },
+        "judgement": state,
+        "suggestion": {
+            "boiling": "先止血：降输入/加抑制；不要在这个状态下读能力",
+            "frozen": "检查是否塌缩（D→1）；若是，恢复不是治疗",
+            "corrupted": "按三级病理分档；先看 self_fraction 与端粒",
+        }.get(state, "无"),
+        "review": "pending",
+        "appeal": None,
+    }
+
+
+def pathology_grade(state: str, d_now: float, self_fraction) -> int:
+    """**G-2 三级病理**：0 正常；1 可治；2 可抑制不可治愈；3 不可逆。"""
+    if state == "corrupted":
+        if self_fraction is not None and float(self_fraction) <= 0.05 and float(d_now) <= 1.01:
+            return 3
+        return 2
+    if state in ("boiling", "frozen", "oscillating"):
+        return 1
+    return 0
 
 
 def clamp_engine(consts: dict) -> tuple[int, float]:
@@ -1403,6 +1470,7 @@ def main() -> int:
     mindsea_birth: dict = {"source": "zero", "digest": None, "epoch": None}
     # **B-4 机体事件**：修剪/重映射/损伤各自入档（最多保留最近 20 条）
     body_log: list[dict] = []
+    diagnostics: list[dict] = []  # M-1：病理诊断（读数→判读→建议→复核→可驳回）
     # **终止器是她的**（SiG4 器 33/34）：门槛与脉冲来自基因组，不是我们的常数。
     term_org = None
     _term_of = None
@@ -1973,6 +2041,9 @@ def main() -> int:
         arc = {
             "kind": "qiansui-archive-2",
             "checkpoint": True,
+            "tier": "echo",  # G-1：完整态（回音）
+            "substrate": substrate_info(args.world, getattr(args, "text_path", None)),
+            "diagnostics": diagnostics[-20:],
             "species": sp,
             "code_commit": code_commit(),
             "individual": individual_id(genome),
@@ -3133,6 +3204,29 @@ def main() -> int:
         _ms_state = mind_state(
             d_now, last_firing, dialog_sep, tol=tol_eff, firing_var=firing_var, d_window=d_win
         )
+        _grade = pathology_grade(_ms_state, d_now, self_fraction)
+        if _grade > 0 and (
+            not diagnostics
+            or diagnostics[-1].get("judgement") != _ms_state
+            or absep % 10 == 0
+        ):
+            diagnostics.append(
+                {"epoch": absep, "grade": _grade, **diagnosis(_ms_state, d_now, last_firing, lesions, last_e, dialog_sep)}
+            )
+            if len(diagnostics) > 20:
+                diagnostics.pop(0)
+        # **声痕（个体↔环境同构）**：输入序列与她的群体发放序列的谱余弦。
+        scar = None
+        try:
+            _t = int(min(snaps.shape[2], toks.shape[1]))
+            _pop = snaps[:, :, -_t :].float().mean(1).mean(0)
+            _inp = toks[:, -_t:].float().cpu().mean(0)
+            _ps = torch.fft.rfft(_pop - _pop.mean()).abs()
+            _is = torch.fft.rfft(_inp - _inp.mean()).abs()
+            scar = float((_ps * _is).sum() / ((_ps.norm() * _is.norm()).clamp(min=1e-9)))
+        except Exception as _e:
+            scar = None
+            print(f"  声痕失败（{type(_e).__name__}: {_e}）")
         # **病理读数 + 二维情感**（用户 2026-11-20）：状态不是标签，必须绑定可审计的数。
         # 效价回溯到代谢/损伤/端粒/修复，唤醒回溯到状态机/发放方差/多峰维。
         telo_frac = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
@@ -3232,6 +3326,8 @@ def main() -> int:
             "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
             "energy_couple": int(args.energy_couple),  # 能量耦合臂标记
             "affect_action": affect_action,  # AA：效价驱动的动作（avoid/explore/none）
+            "pathology_grade": _grade,  # G-2：0 正常 / 1 可治 / 2 可抑制 / 3 不可逆
+            "scar": round(scar, 4) if scar is not None else None,  # 声痕：输入谱与发放谱的余弦
             "scale_eff": round(scale_eff, 4),  # 本纪元最终输入标度（含 E 耦合）
             "body_scale": round(_body_scale, 3),  # 器 32（体型）
             "aniso": round(_aniso, 3),  # 器 31（各向异性）
@@ -3629,6 +3725,9 @@ def main() -> int:
         arc = {
             "kind": "qiansui-archive-2",
             "checkpoint": False,
+            "tier": "echo-final",
+            "substrate": substrate_info(args.world, getattr(args, "text_path", None)),
+            "diagnostics": diagnostics[-20:],
             # **终档也要带她动过什么的日志**（2026-11-20）：只有检查点有，死后再看就丢了。
             "edits": edits[-40:],
             "revert_log": revert_log[-40:],
