@@ -1198,3 +1198,14 @@ anat/dlang/sig_p/_rp/temp` 全部重算），在**每一次 `sig_segment` 变化
 - **同批的正常证据**（P0 的改写当世生效）：P0 在纪元 178–210 改了器 **1/119/102/84/75**，
   当前 `access_policy=1.0`、`tool_trust=0.107`、`memory_gain=0.142`、`body_scale=0.398`、
   `epi_n=9`——**派生值跟着改写动了**。
+
+---
+
+## BC 第二闭环起跑：效价进入动作（A0/A1，2026-11-20）
+
+- 机制 `--affect-act 1`：负效价+高唤醒 ⇒ `scale_eff×0.9` + `rep_budget×1.5`；正+高 ⇒ `×1.1`；
+  `affect_action` 入链；
+- 预注册 `prereg-affect-action-v1.md`：AA-0 可测（至少 1 次 avoid）/ AA-1 动作由效价驱动 /
+  AA-2 恢复更快 / AA-3 不塌 / AA-4 不变哑；**AA-3/4 不过不调 ×0.9/×1.1**；
+- 双胞胎：**A0**（关）与 **A1**（开），同基因组种子 51（负效价漂移的那颗）、各 120 纪元；
+- 冒烟 2 纪元通过（`affect_action=none`，无 distress 属正常）。
