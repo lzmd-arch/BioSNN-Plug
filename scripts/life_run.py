@@ -1447,6 +1447,14 @@ def main() -> int:
         "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
     )
     ap.add_argument(
+        "--cuda-check",
+        type=int,
+        default=0,
+        help="**诊断**：每个纪元在可疑算子前后 `torch.cuda.synchronize()`，"
+        "并检查 `pre`/`pid` 的索引范围。异步错误因此会**在真正的调用点**抛出。"
+        "代价是每纪元多几次同步；默认关。",
+    )
+    ap.add_argument(
         "--latest",
         type=int,
         default=0,
@@ -3838,6 +3846,22 @@ def main() -> int:
             )
             over_term_streak = over_term_streak + 1 if term_tripped else 0
 
+        if args.cuda_check:
+            # **把异步错误钉在调用点**（2026-11-21）：粘性错误会让栈指到毫不相干的地方。
+            try:
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                _n_chk = int(net[2].shape[0])
+                _k_chk = int(k_pools)
+                _pmin, _pmax = int(net[1].min()), int(net[1].max())
+                _qmin, _qmax = int(net[3].min()), int(net[3].max())
+                if _pmin < 0 or _pmax >= _n_chk or _qmin < 0 or _qmax >= _k_chk:
+                    print(
+                        f"  ⚠ 索引越界：pre[{_pmin},{_pmax}] 需在 [0,{_n_chk})；"
+                        f"pid[{_qmin},{_qmax}] 需在 [0,{_k_chk})"
+                    )
+            except Exception as _e:
+                print(f"  cuda-check 失败（{type(_e).__name__}: {_e}）")
         if (prune_eff if sig6 is not None else args.prune) > 0.0:
             w_in, pre, wrec, pid = net
             _pf = prune_eff if sig6 is not None else args.prune
