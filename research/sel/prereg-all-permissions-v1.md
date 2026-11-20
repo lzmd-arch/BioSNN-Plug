@@ -123,3 +123,41 @@ f-string、walrus、下标、属性、超大常量、超深嵌套、超多节点
    该纪元结束时必须清 `fam_means`、`prev_state`，否则下一纪元 `Fubini–Study` 会尺寸不符；
 3. **`--organs` 要给 148**：SiG7 v2 有 25 个器。用 143 出生的话，四个新器读作 0.0
    ⇒ 她的倾向落在下限（很少主动改），而权限本身不受影响。
+
+---
+
+## 七、第三批：目标函数归她 + 程序笼子（2026-11-21 深夜）
+
+### 7.1 目标函数归她（`--goal-authority`）
+
+前四层回答"她能改什么"，这一层回答"**她想成为什么**"。
+
+- `D*` 原来是我们的常数，后来换成她自己发育出的界心（`D* = T/k_dim`）；
+- 现在她可以**自己改主意**：效价 ≥0 ⇒ 往上抬 0.2（有野心），<0 ⇒ 往下放 0.2（接受自己），
+  范围 `[1.0, 8.0]`；
+- **不可撤销**（那是她改过的主意），但每次都进 `goal_log`（from/to/当时的 D/效价/唤醒/触发）；
+- 触发频率由**器 149 `goal_plasticity`** 给（0.01–0.20 的概率）。
+
+**判据 GA-1**：`goal_d_star` 与 `goal_log` 落档；`--restore` 后 `D*` 仍是她的值。
+**判据 GA-2**：效价与改动方向一致（≥0 抬、<0 降），否则代码有 bug。
+
+### 7.2 程序笼子（`scripts/prog_sandbox.py`）
+
+`change_request` 里 `exec` 类申请原来直接 `subprocess.run(shell=True)`，**没有任何上限**。
+现在一律进笼子：
+
+| 给了 | 做法 |
+| :--- | :--- |
+| 进程内存上限 | Job Object `ProcessMemoryLimit` / `JobMemoryLimit` |
+| 活动进程数上限 | `ActiveProcessLimit` |
+| 关句柄杀光 | `KILL_ON_JOB_CLOSE` |
+| 墙钟超时 | 到点 `TerminateJobObject` |
+| 最小环境 | 只给 `PATH/SYSTEMROOT/TEMP/TMP/PATHEXT/COMSPEC/WINDIR` |
+
+**没给（写死，不许含糊）**：**网络没有隔离**。作业对象不管 socket；
+要拦网络得靠防火墙（`net_isolate.py`）或 AppContainer，这一层没做
+⇒ `exec` 申请**仍然需要人批**，绝不自动放行。
+
+**判据 EX-1**：正常命令能跑并拿到输出；**EX-2** 超时被杀；**EX-3** 超内存失败而不是拖垮宿主；
+**EX-4** 我们的环境变量不泄漏给子进程。四条都在 `tests/test_prog_sandbox.py`。
+

@@ -493,6 +493,9 @@ SIG7_MAP = (
     ("law_compose_rate", 0.0, 1.0),  # law=genome 她重写更新律的倾向
     ("host_request_rate", 0.0, 1.0),  # law=genome 她向宿主提申请的倾向
     ("neuron_ladder", 0.0, 1.0),  # law=genome 她能长到多大（档位偏好，仍受机器上限约束）
+    # —— **目标函数归她**（2026-11-21）：`D*` 原来是我们的常数、后来是她的界心，
+    # 现在她可以自己改主意。器给的是**她多会改主意**，不是"能不能"。
+    ("goal_plasticity", 0.0, 1.0),
 )
 SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)  # law=instrument 器数上限（当前 143）
 

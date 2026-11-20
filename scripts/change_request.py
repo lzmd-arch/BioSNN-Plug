@@ -39,7 +39,6 @@ import json
 import pathlib as _pathlib
 import re
 import shutil
-import subprocess
 import sys
 import time
 import uuid
@@ -130,6 +129,28 @@ def apply(queue: _pathlib.Path, rid: str, root: _pathlib.Path, human: bool = Fal
         save(queue, req)
         return req
     kind = req["kind"]
+    if kind == "exec":
+        # **执行一律进笼子**（2026-11-21）：作业对象限内存/进程数、墙钟超时、
+        # 最小环境。**网络没有隔离**（见 `prog_sandbox` 的边界），所以
+        # 这条路径永远要人批，绝不自动放行。
+        from scripts.prog_sandbox import run as _sbx_run
+
+        res = _sbx_run(
+            str(req.get("command") or ""),
+            timeout_s=float(req.get("timeout_s") or 60),
+            mem_mb=int(req.get("mem_mb") or 1024),
+        )
+        req.update(
+            status="applied",
+            audit=why,
+            applied_ts=time.time(),
+            exec_status=res["status"],
+            exec_rc=res["rc"],
+            exec_sandboxed=res["sandboxed"],
+            exec_out=(res["out"] or "")[-800:],
+        )
+        save(queue, req)
+        return req
     target = _pathlib.Path(str(req["target"]))
     target.parent.mkdir(parents=True, exist_ok=True)
     backup = None
@@ -146,8 +167,10 @@ def apply(queue: _pathlib.Path, rid: str, root: _pathlib.Path, human: bool = Fal
         target.write_text(
             text.replace(str(req["old"]), str(req["new"]), 1), encoding="utf-8", newline="\n"
         )
-    else:  # exec
-        subprocess.run(str(req["command"]), shell=True, check=False)
+    else:  # pragma: no cover - exec 已在函数开头处理
+        req.update(status="rejected", audit="未知 kind")
+        save(queue, req)
+        return req
     req.update(
         status="applied",
         audit=why,

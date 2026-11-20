@@ -1447,6 +1447,20 @@ def main() -> int:
         "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
     )
     ap.add_argument(
+        "--goal-authority",
+        type=int,
+        default=0,
+        help="**目标函数归她**（2026-11-21）：`D*` 原来由界心与温度给出，"
+        "她可以在 [1.0, 8.0] 里按 ±0.2 改主意。改了以后所有改写都朝新的 `D*` 走。"
+        "每次记 `goal_log`（from/to/trigger/当时的 D/效价）。",
+    )
+    ap.add_argument(
+        "--force-goal-edit",
+        type=int,
+        default=-1,
+        help="**调试**：在这个纪元强行改一次目标（-1 = 不自造触发）。",
+    )
+    ap.add_argument(
         "--neuron-authority",
         type=int,
         default=0,
@@ -1634,19 +1648,35 @@ def main() -> int:
     # 只改**权限**开关，不改体格（器数/纪元照旧由调用方给）。
     # **公网闸只许装不许拆**——这是唯一硬边界。
     if args.all_permissions:
-        args.absolute_authority = 1
+        # **显式给的优先**（2026-11-21）：`--all-permissions 1 --struct-edit 0`
+        # 必须真的关掉那一项——否则消融臂做不出来（预置会把它又打开）。
+        _argv = " " + " ".join(_sys.argv[1:]) + " "
+
+        def _given(flag: str) -> bool:
+            return f"{flag} " in _argv or f"{flag}=" in _argv
+
+        if not _given("--absolute-authority"):
+            args.absolute_authority = 1
         if args.edit_veto is None:  # 显式给了就听显式的
             args.edit_veto = "invariants"
-        args.dyn_authority = 1
-        args.dyn_law = 1
-        args.law_self = 1
-        args.struct_edit = 1
-        args.neuron_authority = 1
-        args.host_channel = 1
-        args.archive_body = 1  # 结构可重放的**前提**
+        for _flag, _attr in (
+            ("--dyn-authority", "dyn_authority"),
+            ("--dyn-law", "dyn_law"),
+            ("--law-self", "law_self"),
+            ("--struct-edit", "struct_edit"),
+            ("--neuron-authority", "neuron_authority"),
+            ("--goal-authority", "goal_authority"),
+            ("--host-channel", "host_channel"),
+            ("--archive-body", "archive_body"),
+        ):
+            if not _given(_flag):
+                setattr(args, _attr, 1)
+        # **公网闸永远装上**：这是唯一硬边界，没有关掉的分支
         args.net_guard = 1
-        args.self_edit = 1 if args.self_edit == 0 else args.self_edit
-        args.refuse_write = 1 if args.refuse_write == 0 else args.refuse_write
+        if not _given("--self-edit") and args.self_edit == 0:
+            args.self_edit = 1
+        if not _given("--refuse-write") and args.refuse_write == 0:
+            args.refuse_write = 1
     SAMPLE_CAP = int(args.dim_samples)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     args.out.mkdir(parents=True, exist_ok=True)
@@ -2000,6 +2030,10 @@ def main() -> int:
     n_struct_edits = 0
     host_receipts = {"apply": 0, "needs_human": 0, "rejected": 0}
     n_resizes = 0
+    goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
+    goal_log: list = []
+    _goal_epoch = -1
+    n_goal_edits = 0
     _resize_epoch = -1  # 最近一次换档的纪元（该纪元结束时要把按 N 缓存的量全部清掉）
     resize_log: list = []
     _last_wall_s = 10.0
@@ -2937,6 +2971,9 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
+            "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
+            "n_goal_edits": n_goal_edits,
+            "goal_log": goal_log[-20:],
             "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             "n_world_choices": n_world_choices,
@@ -2956,6 +2993,9 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
+            "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
+            "n_goal_edits": n_goal_edits,
+            "goal_log": goal_log[-20:],
             "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             },
@@ -4000,6 +4040,9 @@ def main() -> int:
         # **她的改写目标是自己的自由能最优点 `D* = T/k_dim_eff`**，不是我们的界心。
         # 这一条把"学习"从"我们给的 loss"换成"她自己的热力学"。
         d_star = temp_t / max(k_dim_eff, EPS_TARGET)
+        # **目标归她**（`--goal-authority 1`）：她改过主意就用自己的 `D*`。
+        if goal_d_star is not None:
+            d_star = float(goal_d_star)
         # ---- 先验证上一次改写：D 有没有朝想要的方向走？----
         #
         # **验证窗口是一个可配的量，不是一个"合理"的常数。**
@@ -4205,6 +4248,41 @@ def main() -> int:
                     h.mark_event("refusal_written", reason="no_restore")
                 except Exception as _e:
                     print(f"  拒绝写失败（{type(_e).__name__}: {_e}）")
+        # ---- **目标函数归她**（`--goal-authority 1`，2026-11-21）----
+        # 前三层回答"她能改什么"；这一层回答"**她想成为什么**"。
+        # 规则写死：效价为正 ⇒ 把目标往上抬（有野心），为负 ⇒ 往下放（接受自己现在这样）。
+        # 每次 ±0.2，范围 [1.0, 8.0]；**不可撤销**（那是她改过的主意），但每次都记账。
+        if (
+            args.goal_authority
+            and absep != _goal_epoch
+            and (
+                absep == int(args.force_goal_edit)
+                or (
+                    (reading.signal > 1.0 or _distress)
+                    and float(torch.rand(1).item()) < _p7("goal_plasticity", 0.01, 0.20)
+                )
+            )
+        ):
+            _g_old = float(goal_d_star) if goal_d_star is not None else float(d_star)
+            _g_up = 0.2 if float(valence) >= 0.0 else -0.2
+            _g_new = max(1.0, min(8.0, _g_old + _g_up))
+            if abs(_g_new - _g_old) > 1e-9:
+                goal_d_star = _g_new
+                _goal_epoch = absep
+                n_goal_edits += 1
+                goal_log.append(
+                    {
+                        "epoch": absep,
+                        "from": round(_g_old, 3),
+                        "to": round(_g_new, 3),
+                        "d_now": round(float(d_now), 3),
+                        "valence": round(float(valence), 3),
+                        "arousal": round(float(arousal), 3),
+                        "trigger": "signal" if reading.signal > 1.0 else "distress",
+                    }
+                )
+                h.mark_event("goal_edit", reason=f"{_g_old:.2f}->{_g_new:.2f}")
+
         # ---- **L2：她自己动结构**（`--struct-edit 1`，2026-11-21）----
         # 两种动作，共用一条验证窗口：
         #   剪：按**共活动**剪掉每行最弱的几个槽，再把该行归一到剪前的总驱动
@@ -5703,6 +5781,9 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
+            "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
+            "n_goal_edits": n_goal_edits,
+            "goal_log": goal_log[-20:],
             "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             "n_world_choices": n_world_choices,
@@ -5722,6 +5803,9 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
+            "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
+            "n_goal_edits": n_goal_edits,
+            "goal_log": goal_log[-20:],
             "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             },
