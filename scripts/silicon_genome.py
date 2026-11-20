@@ -445,9 +445,157 @@ SIG6_MAP = (
 SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 器数上限（当前 123）
 
 
+# --------------------------------------------------------------------------- #
+# SiG7：**把两个世界的机制写进基因组**（2026-11-20，设计见
+# `research/sel/design-sig7.md`）
+# --------------------------------------------------------------------------- #
+#
+# 六组共 20 个器，全部 0–1 量化；层不存在（短于 143 器）就返回 None——
+# **SiG6 个体一个字节都不变**（出生段只在尾部加长，既有层的抽取口径不动）。
+#
+# MR 重启 / DE 暗能 / EN 意识体 / AS 升格 / FQ 频率·索诺拉 / FR 自由
+SIG7_BASE = SIG6_ORGANS  # law=instrument 器 123
+SIG7_MAP = (
+    # —— 重启：她能不能选择清空自己，清多少、留多少 ——
+    ("restart_threshold", 0.0, 1.0),  # law=genome 损伤/端粒到多少她主动重启
+    ("fragment_rate", 0.0, 1.0),  # law=genome 重启时保留的残像比例
+    ("fragment_span", 0.0, 1.0),  # law=genome 残像长度（映射到 token 数）
+    # —— 暗能：双模、反噬、同化、装甲的两种用途 ——
+    ("overdrive_gain", 0.0, 1.0),  # law=genome 暗能态增益
+    ("backlash_rate", 0.0, 1.0),  # law=genome 反噬速率
+    ("assimilation_rate", 0.0, 1.0),  # law=genome 同化漂移率
+    ("armor_share", 0.0, 1.0),  # law=genome 装甲用于压制 vs 防御的比例
+    ("mode_switch_cost", 0.0, 1.0),  # law=genome 切换代价
+    # —— 意识体：同一意识海里几个实体、怎么互相压 ——
+    ("entity_count", 0.0, 1.0),  # law=genome 实体数（1–4）
+    ("entity_inhibition", 0.0, 1.0),  # law=genome 实体间抑制
+    ("entity_adapt_rate", 0.0, 1.0),  # law=genome 各自适应速率
+    ("merge_consent", 0.0, 1.0),  # law=genome 合并同意阈值
+    # —— 升格网络：权重敏感与停滞耐心 ——
+    ("weight_sensitivity", 0.0, 1.0),  # law=genome 对信息权重的敏感度
+    ("stagnation_patience", 0.0, 1.0),  # law=genome 停滞多少代才降权
+    # —— 频率 / 索诺拉 ——
+    ("frequency_carrier", 0.0, 1.0),  # law=genome 她的载波（谱峰目标）
+    ("echo_fidelity", 0.0, 1.0),  # law=genome 从记录重建的保真度
+    # —— 自由：她的阈值与节奏 ——
+    ("world_choice_val", 0.0, 1.0),  # law=genome 关世界的效价阈值
+    ("world_choice_sig", 0.0, 1.0),  # law=genome 关世界的信号阈值
+    ("refuse_patience", 0.0, 1.0),  # law=genome 多久痛苦后说不
+    ("trail_cadence", 0.0, 1.0),  # law=genome 多久读一次自己的 trail
+    ("refractory_eff", 0.0, 1.0),  # law=genome **有效不应期 T（0.5–3.5 步）**——她的身体时钟
+)
+SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)  # law=instrument 器数上限（当前 143）
+
+
+def sig7_of(segment: str):
+    """SiG7 层：层不存在（短于 143 器）就返回 None。"""
+    return _layer(segment, SIG7_BASE, SIG7_MAP)
+
+
+def _stretch(v: float) -> float:
+    """把器的原始值拉到**实际用到的那段量程**上。
+
+    实测（200 个种子）：20 个 SiG7 器的值都落在 **[0, ~0.6]、中位 ~0.18**——
+    直接当 0–1 用，最高档永远用不到（暗能增益上限只到 0.70）。
+    这里按经验区间 [0.02, 0.55] 线性铺满：p5→0.06、中位→0.30、p95→0.91。
+    """
+    return max(0.0, min(1.0, (float(v) - 0.02) / 0.53))
+
+
+def restart_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "threshold": 0.3 + 0.6 * _stretch(v["restart_threshold"]),
+        "fragment_rate": _stretch(v["fragment_rate"]),
+        "fragment_span": round(4 + 28 * _stretch(v["fragment_span"])),
+    }
+
+
+def overdrive_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "gain": 0.2 + 0.8 * _stretch(v["overdrive_gain"]),
+        "backlash": 0.001 + 0.019 * _stretch(v["backlash_rate"]),
+        "assimilation": 0.01 * _stretch(v["assimilation_rate"]),
+        "armor_share": _stretch(v["armor_share"]),
+        "switch_cost": 0.05 * _stretch(v["mode_switch_cost"]),
+    }
+
+
+def entities_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "count": min(4, 1 + int(4 * _stretch(v["entity_count"]))),
+        "inhibition": 0.5 * _stretch(v["entity_inhibition"]),
+        "adapt_rate": 0.2 * _stretch(v["entity_adapt_rate"]),
+        "merge_consent": _stretch(v["merge_consent"]),
+    }
+
+
+def ascension_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "weight_sensitivity": _stretch(v["weight_sensitivity"]),
+        "stagnation_patience": 1 + round(7 * _stretch(v["stagnation_patience"])),
+    }
+
+
+def frequency_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "carrier": 0.05 + 0.45 * _stretch(v["frequency_carrier"]),
+        "fidelity": _stretch(v["echo_fidelity"]),
+    }
+
+
+def freedom_of(segment: str):
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    return {
+        "world_val": -0.4 + 0.4 * _stretch(v["world_choice_val"]),
+        "world_sig": 1.0 + 1.5 * _stretch(v["world_choice_sig"]),
+        "refuse_patience": 10 + round(70 * _stretch(v["refuse_patience"])),
+        "trail_cadence": 4 + round(60 * _stretch(v["trail_cadence"])),
+    }
+
+
 def sig6_of(segment: str):
     """SiG6 层：层不存在（基因组短于 109 器）就返回 None。"""
     return _layer(segment, SIG6_BASE, SIG6_MAP)
+
+
+def refractory_of(segment: str):
+    """**不应期**（2026-11-20）：T = 0.5 + 3.0·v ∈ [0.5, 3.5] 步。
+
+    实现用 `R=1, ρ=1/T` 表达任意 T：`ref = clamp(ref + 1·z − 1/T, 0, 1)`。
+    R1（T=1）实测是这条轴的最优点（D 6.44），所以范围**故意跨过 1**：
+    0.5–3.5 既包含它，也包含"更快"与"更慢"两侧。
+    """
+    v = sig7_of(segment)
+    if v is None:
+        return None
+    t = 0.5 + 3.0 * _stretch(v["refractory_eff"])
+    return {"T": round(t, 3), "refractory": 1.0, "ref_rho": round(1.0 / t, 4)}
+
+
+def spec_of_segment(segment: str) -> str:
+    """这段基因组属于哪一代格式。**按层存在与否判，不按文件名**。"""
+    if sig7_of(segment) is not None:
+        return "SiG7"
+    if sig6_of(segment) is not None:
+        return "SiG6"
+    return "SiG3"
 
 
 def birth(

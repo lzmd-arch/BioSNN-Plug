@@ -26,7 +26,35 @@ from scripts import silicon_genome as sg
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "sweep_results" / "organs"
-SRC_FILES = ("scripts/life_run.py", "scripts/m6_pools.py", "scripts/sleeve.py")
+SRC_FILES = (
+    "scripts/life_run.py",
+    "scripts/m6_pools.py",
+    "scripts/sleeve.py",
+    "scripts/long_lineage.py",
+    "scripts/frequency_check.py",
+    "scripts/mechanisms.py",
+)
+
+#: SiG7 的器**经读数函数**接线（不是按名字直接读）：器名 → 读数函数名。
+SIG7_ACCESSOR = {
+    "restart_": "restart_of",
+    "fragment_": "restart_of",
+    "overdrive_": "overdrive_of",
+    "backlash_": "overdrive_of",
+    "assimilation_": "overdrive_of",
+    "armor_": "overdrive_of",
+    "mode_switch_": "overdrive_of",
+    "entity_": "entities_of",
+    "merge_consent": "entities_of",
+    "weight_sensitivity": "ascension_of",
+    "stagnation_": "ascension_of",
+    "frequency_": "frequency_of",
+    "echo_fidelity": "frequency_of",
+    "world_choice_": "freedom_of",
+    "refuse_": "freedom_of",
+    "trail_": "freedom_of",
+    "refractory_": "refractory_of",
+}
 #: 离散通道：读法/基/效价/温标——它们的"调控增益"没有乘法入口。
 #: **设计上不受调控的主器**：33/34 是终止器（权利参数，2026-11-20 起不乘增益）；
 #: 8/9/22/23 是离散通道（读法/基/效价/温标）——它们的增益也不乘。
@@ -35,7 +63,7 @@ NO_GAIN_BASE = {8, 9, 22, 23, 33, 34}
 
 
 def full_organ_table() -> list[tuple[int, str, str]]:
-    """123 个器的完整清单：(序号, 层标签, 名字)。"""
+    """全部器的完整清单（SiG6 123 + SiG7 20）：(序号, 层标签, 名字)。"""
     rows: dict[int, tuple[str, str]] = {}
     for i, (name, _lo, _hi) in enumerate(sg.ORGAN_MAP):
         rows[i] = ("ORGAN", name)
@@ -66,6 +94,8 @@ def full_organ_table() -> list[tuple[int, str, str]]:
         rows[sg.REG_ORGANS + i] = ("REGULATE", f"reg:{rows.get(i, ('?', '?'))[1]}")
     for i, (name, _lo, _hi) in enumerate(sg.SIG6_MAP):
         rows[sg.SIG6_BASE + i] = ("SIG6", name)
+    for i, (name, _lo, _hi) in enumerate(sg.SIG7_MAP):
+        rows[sg.SIG7_BASE + i] = ("SIG7", name)
     return [(i, lab, name) for i, (lab, name) in sorted(rows.items())]
 
 
@@ -83,6 +113,11 @@ def main() -> int:
         elif mname == "SIG6":
             wired = name in src
             note = ""
+        elif mname == "SIG7":
+            # 经读数函数接线（组级判定）：`overdrive_of` 等真的被运行时调用才算。
+            fn = next((v for k, v in SIG7_ACCESSOR.items() if name.startswith(k)), None)
+            wired = bool(fn and fn in src)
+            note = f"（经 `{fn}`）" if wired else "（无读数函数）"
         else:
             wired = True if idx <= 52 else (name in src)
             note = ""
@@ -90,9 +125,9 @@ def main() -> int:
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# 器审计：**全部 123 个器**的接线",
+        "# 器审计：**全部 143 个器**的接线（SiG6 123 + SiG7 20）",
         "",
-        f"共 {len(rows)} 个器（53 主器 + 53 调控器 + 17 SiG6）；**死旋钮 {len(inert)} 个**。",
+        f"共 {len(rows)} 个器（53 主器 + 53 调控器 + 17 SiG6 + 20 SiG7）；**死旋钮 {len(inert)} 个**。",
         "",
     ]
     lines += ["| 器 | 层 | 名字 | 状态 |", "| ---: | :--- | :--- | :--- |"]

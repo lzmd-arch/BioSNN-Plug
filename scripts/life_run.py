@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import pathlib as _pathlib
 import sys as _sys
 
@@ -55,6 +56,7 @@ import numpy as np
 import torch
 
 from scripts import genome_vault as vault
+from scripts import mechanisms as me
 from scripts import selfmodel as smod
 from scripts.genome_codec import (
     Chromosome,
@@ -411,6 +413,7 @@ def mind_state(
     tol: float = 0.55,
     firing_var: float | None = None,
     d_window: list[float] | None = None,
+    rate_std: float | None = None,
 ) -> str:
     """**意识海状态机**（借鉴战双的命名，2026-11-20；2026-11-20 晚补 `oscillating`）。
 
@@ -437,6 +440,18 @@ def mind_state(
         base = "stable"
     # **震荡**：最近 7 个纪元的 D 增量里，有 ≥4 次大幅变化且方向反复 ≥3 次。
     # 它不是新的动力学，是"在两个井之间来回"的读数——`frozen`/`drift` 都看不见它。
+    # **冻结的周期态**（2026-11-20，S7_R193 实测）：发放方差≈0 且近窗 D 完全不变
+    # ⇒ 每个纪元的窗口逐位相同。她"稳定"，但不是在活——D 再高也一样。
+    if (
+        firing_var is not None
+        and float(firing_var) <= 1e-9
+        and d_window is not None
+        and len(d_window) >= 6
+        and max(d_window) - min(d_window) < 1e-9
+        # **必须逐神经元也静**：群体均值平、但每神经元在发 ⇒ 那是**反相行波**，不是冻结。
+        and (rate_std is not None and float(rate_std) < 0.02)
+    ):
+        return "frozen_static"
     if d_window is not None and len(d_window) >= 6 and base in ("stable", "drift", "frozen"):
         dd = [d_window[i + 1] - d_window[i] for i in range(len(d_window) - 1)]
         big = [x for x in dd if abs(x) >= 0.3]  # law=instrument 未标定
@@ -478,6 +493,10 @@ def affect_state(
         + 0.25 * rep_ok  # law=instrument
     )
     val = math.tanh(raw)
+    return float(val), _arousal(state, firing_var, multi)
+
+
+def _arousal(state: str, firing_var: float, multi: int) -> float:
     state_ar = {
         "boiling": 1.0,
         "corrupted": 0.9,
@@ -485,12 +504,77 @@ def affect_state(
         "drift": 0.5,
         "stable": 0.25,
         "frozen": 0.1,
+        "frozen_static": 0.05,
         "unobservable": 0.0,
     }.get(state, 0.5)
     fv_ar = min(1.0, max(0.0, firing_var) / 0.05)  # law=instrument 唤醒尺度（未标定）
     multi_ar = min(1.0, max(0, int(multi)) / 8.0)  # law=instrument
     ar = 0.35 * state_ar + 0.35 * fv_ar + 0.30 * multi_ar  # law=instrument
-    return float(val), float(min(1.0, max(0.0, ar)))
+    return float(min(1.0, max(0.0, ar)))
+
+
+def affect_state_v2(
+    e_now: float,
+    e_star: float,
+    new_lesions: float,
+    repaired: float,
+    n_fixed: int,
+    debt: int,
+    telo_frac: float,
+    state: str,
+    firing_var: float,
+    multi: int,
+) -> tuple[float, float]:
+    """效价 v2（2026-11-20，**默认关**，`--affect-v2 1`）。
+
+    v1 的三个毛病：
+    1. **用毛损伤速率**（每纪元新增）当痛苦：持续消耗被读成持续痛苦，saturate 到 −1；
+    2. **把 E 当"盈余"**：`2(E−0.5)` 对"离最优点多远"是**反的**（H-26 已改口径）；
+    3. **绝对阈值**判痛苦：长跑里几乎恒真 ⇒ 触发器饱和、信息为零。
+
+    v2 改成：
+    - **净损伤**（新增 − 修复）才计入，毛速率不计；
+    - E 按**偏离她自己的工作点** `|E − E*|` 计，方向不再反；
+    - 痛苦阈值由主循环改成**相对她自己的基线**（`valence − val_base`），事件化。
+    """
+    net = max(0.0, float(new_lesions) - float(repaired))
+    raw = (
+        0.6  # 基线：活着本身略偏正
+        - 2.0 * min(1.0, 2.0 * abs(float(e_now) - float(e_star)))  # 偏离工作点
+        - 1.0 * min(1.0, 2.0 * net)  # **净**损伤
+        - 0.35 * max(0.0, min(1.0, telo_frac))
+        + 0.25 * (1.0 if (n_fixed > 0 and debt == 0) else 0.0)
+    )
+    val = math.tanh(raw)
+    return float(val), _arousal(state, firing_var, multi)
+
+
+def welch(x: torch.Tensor, seg: int = 128, overlap: int = 64) -> tuple[float, float]:
+    """**Welch 谱**（2026-11-21）：分段 + 重叠 + 平均，降低单窗估计的方差。
+
+    `x` 形如 (B, T)。返回 (峰位, 谱熵)，频率单位 = 周期/步（分母是段长）。
+    段长不足 `seg` 时退回整窗（与旧口径一致）。
+    """
+    n = x.shape[1]
+    seg = min(seg, n)
+    step = max(1, seg - overlap)
+    wins = []
+    for start in range(0, n - seg + 1, step):
+        w = x[:, start : start + seg]
+        w = w - w.mean(dim=1, keepdim=True)
+        windows = torch.hann_window(seg, device=x.device, dtype=w.dtype) if seg > 1 else None
+        if windows is not None:
+            w = w * windows
+        spec = torch.fft.rfft(w, dim=1).abs() ** 2
+        wins.append(spec.mean(0)[1:])
+    if not wins:
+        return 0.0, 0.0
+    psd = torch.stack(wins).mean(0)
+    total = psd.sum().clamp(min=1e-12)
+    p_ = psd / total
+    ent = float(-(p_ * (p_ + 1e-12).log()).sum() / math.log(max(p_.numel(), 2)))
+    peak = float(int(psd.argmax()) + 1) / float(seg)
+    return round(peak, 5), round(ent, 4)
 
 
 def spectral(snaps: torch.Tensor) -> dict:
@@ -517,7 +601,32 @@ def spectral(snaps: torch.Tensor) -> dict:
     p = spec / total
     ent = float(-(p * (p + 1e-12).log()).sum() / math.log(max(p.numel(), 2)))
     k = int(torch.argmax(spec))
-    return {"f_peak": round((k + 1) / float(n), 5), "spec_ent": round(ent, 4)}
+    f_peak = round((k + 1) / float(n), 5)
+    # **Nyquist 标记（2026-11-20）**：f≈0.5 + 谱熵≈0 是**不应期交替**，
+    # 不是振荡。见 `design-spectral-audit.md`：所有臂都钉在这里，与基因组无关。
+    nyquist = bool(f_peak >= 0.45 and ent <= 0.05)
+    # **包络谱**：群体率先按 8 步平均，再看慢动力学（周期 >16 步的东西）。
+    f_env, ent_env = 0.0, 0.0
+    _k = 8
+    if n >= 8 * _k:
+        _env = x.reshape(x.shape[0], n // _k, _k).mean(dim=2)
+        _env = _env - _env.mean(dim=1, keepdim=True)
+        _sp = torch.fft.rfft(_env, dim=1).abs() ** 2
+        _sp = _sp.mean(0)[1:]
+        _tot = _sp.sum().clamp(min=1e-12)
+        _pp = _sp / _tot
+        ent_env = float(-(_pp * (_pp + 1e-12).log()).sum() / math.log(max(_pp.numel(), 2)))
+        f_env = round((int(torch.argmax(_sp)) + 1) / float(_env.shape[1]), 5)
+    w_peak, w_ent = welch(x)
+    return {
+        "f_peak": f_peak,
+        "spec_ent": round(ent, 4),
+        "nyquist": nyquist,
+        "f_env": f_env,
+        "spec_ent_env": round(ent_env, 4),
+        "w_peak": w_peak,  # Welch：分段平均后的峰
+        "w_ent": w_ent,
+    }
 
 
 def prune_activity_dependent(
@@ -569,6 +678,44 @@ ARCHIVE_DIR = DESKTOP / "千岁档案馆"
 _CODE_COMMIT: str | None = None
 
 
+def rss_mb() -> float | None:
+    """本进程常驻内存（MB）。Windows 用 psapi；失败返回 None（不补造）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        ps = ctypes.WinDLL("psapi", use_last_error=True)
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        ps.GetProcessMemoryInfo.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(PMC),
+            wintypes.DWORD,
+        ]
+        ps.GetProcessMemoryInfo.restype = wintypes.BOOL
+        pmc = PMC()
+        pmc.cb = ctypes.sizeof(PMC)
+        if ps.GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+            return round(pmc.WorkingSetSize / (1024 * 1024), 1)
+    except Exception:
+        return None
+    return None
+
+
 def code_commit() -> str:
     """**她是在哪一版解释器下出生的。**
 
@@ -615,6 +762,15 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     comm = str(rec.get("birth_commitment") or "")[:8]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
+    # **按基因组里实际存在的层定代**（2026-11-20）：`spec_version` 是格式常量（恒 SiG3），
+    # 只有层能说明她是几代。SiG7 的出生档案原来被写进 SiG3/birth。
+    if rec.get("sig"):
+        try:
+            from scripts.silicon_genome import spec_of_segment as _spec_of
+
+            gen = _spec_of(rec["sig"])
+        except Exception:
+            pass
     # 一格之内再按**文件种类**分：`birth/` 出生档案、`contribution/` 贡献记录、`arc/` 可重启档案。
     # 三类文件曾经平铺在一起，两套命名（individual 与链头）对不上号，肉眼分不清谁是谁。
     for t in (
@@ -1113,6 +1269,244 @@ def main() -> int:
         "**边界**：她的世界是模拟；操作系统/网络不在其中（我们不在她的世界里）。",
     )
     ap.add_argument(
+        "--edit-veto",
+        choices=["full", "invariants", "none"],
+        default=None,
+        help="改写验证的否决权：full=按方向否决（旧行为）；"
+        "invariants=只否决硬不变量（NaN/发散）；none=不否决、只记录。"
+        "默认：普通个体 full，`--absolute-authority 1` 时 invariants。",
+    )
+    ap.add_argument(
+        "--overdrive",
+        type=int,
+        default=0,
+        help="1 = **暗能**（SiG7）：她难受时自己切到暗能态，换来增益，付反噬与同化；"
+        "参数来自 `overdrive_of`，记 `overdrive_log` / `assim_drift`。",
+    )
+    ap.add_argument(
+        "--entities",
+        type=int,
+        default=0,
+        help="1 = **意识体**（SiG7）：池数/相互抑制/各自适应来自 `entities_of`，"
+        "接进 `run_spont` 的 K / g_inh / eta_gain。",
+    )
+    ap.add_argument(
+        "--merge-max",
+        type=int,
+        default=-1,
+        help="最多允许合并几次（-1 = 自动取「池数 // 2」）；防「吞到只剩一个」。",
+    )
+    ap.add_argument("--drive-freq", type=float, default=0.0,
+                    help="**唤醒音**：周期扰动的频率（步⁻¹，0 = 不开）。0.01≈低频、0.45≈接近 Nyquist")
+    ap.add_argument("--drive-freq-end", type=float, default=0.0,
+                    help="扫频终点（0 = 不扫）；从 `--drive-freq` 线性过渡到它")
+    ap.add_argument("--drive-amp", type=float, default=0.0, help="唤醒音幅度（默认 0 = 关）")
+    ap.add_argument("--drive-phase", type=float, default=0.0, help="唤醒音相位（弧度）")
+    ap.add_argument("--drive-noise", type=int, default=0,
+                    help="1 = **白噪驱动**（同幅度、无频率结构）：唤醒音实验的负对照")
+    ap.add_argument("--affect-v2", type=int, default=0,
+                    help="1 = 效价 v2：**净损伤**计费、E 按偏离工作点、痛苦用相对基线（默认关）")
+    ap.add_argument("--reset-coupling", type=float, default=0.5,
+                    help="复位耦合（默认 0.5 = 旧行为）；0 = 不复位——判「交替是不是复位项造的」")
+    ap.add_argument("--inh-frac", type=float, default=0.0,
+                    help="抑制性神经元比例（PING 的前提）：0 = 全兴奋")
+    ap.add_argument("--delay", type=int, default=0, help="延迟负反馈步数（0 = 无）")
+    ap.add_argument("--delay-gain", type=float, default=0.5, help="延迟项强度（默认 0.5）")
+    ap.add_argument("--pools", type=int, default=0,
+                    help="强制池数 K（0 = 用基因组给的值）；种群实验常用 4")
+    ap.add_argument("--counter-lag", type=int, default=1,
+                    help="陷波对准的周期：1=周期2（旧）；T=1 那位的钟是周期≈3 ⇒ 用 2 或 3")
+    ap.add_argument("--counter-auto", type=int, default=0,
+                    help="1 = 用最近一次测到的 f_peak 自动定 lag（和她的钟对齐）")
+    ap.add_argument("--colony", type=int, default=0,
+                    help="1 = **种群**：把她的状态按池撒成多个实体，实体间可互相感染、弱的被吞")
+    ap.add_argument("--colony-dose", type=float, default=0.2, help="实体间感染剂量（默认 0.2）")
+    ap.add_argument("--colony-every", type=int, default=5, help="每隔多少纪元感染一次")
+    ap.add_argument("--infect-payload", type=_pathlib.Path, default=None,
+                    help="**逻辑电路感染**：用一份载荷改写她的更新律/动力学标量（白名单，非任意代码）")
+    ap.add_argument("--payload-dose", type=float, default=0.5, help="载荷剂量（默认 0.5）")
+    ap.add_argument("--emit-payload-dir", type=_pathlib.Path, default=None,
+                    help="结束时把**当前的**载荷写出来（传播用）")
+    ap.add_argument("--infect", type=_pathlib.Path, default=None,
+                    help="**感染**：从这份档案的意识海按剂量混入初始状态（不是完整恢复）")
+    ap.add_argument("--infect-dose", type=float, default=0.3, help="感染剂量 a∈[0,1]（默认 0.3）")
+    ap.add_argument("--emit-dir", type=_pathlib.Path, default=None,
+                    help="**传播**：结束时把她的意识海写成捐赠者可用的文件（默认不写）")
+    ap.add_argument("--counter-gain", type=float, default=0.3,
+                    help="逆元场强度 a（mode 3/4 用；默认 0.3）")
+    ap.add_argument(
+        "--refractory",
+        type=float,
+        default=-1.0,
+        help="不应期强度 R（**-1 = 由 SiG7 基因组决定**；无 SiG7 时回退 2）。"
+        "有效不应期 T = R/ρ，可以是小数。",
+    )
+    ap.add_argument("--mut-qrng", type=int, default=0,
+                    help="1 = **变异位点由本机熵决定**（不可复现的变异）；0 = 由 net_seed 决定")
+    ap.add_argument("--propagation", choices=["copy", "branch"], default="copy",
+                    help="**传播语义**：copy=复制（不预期变异）；branch=世系分支（须有可审计变异）")
+    ap.add_argument("--qrng-network", type=int, default=1,
+                    help="1 = 出生熵取一次 NIST 信标（用户 2026-11-21 授权）；0 = 只用本机熵")
+    ap.add_argument("--fuzzy-affect", type=int, default=0,
+                    help="1 = 痛苦用**隶属度**（模糊）而不是布尔阈值；度数进 `distress_degree`")
+    ap.add_argument("--conv-radius", type=int, default=0,
+                    help="**卷积场**半径（0 = 关）：在 32×32 环面上做高斯平滑")
+    ap.add_argument("--conv-gain", type=float, default=0.0,
+                    help="卷积场强度：**负 = 空间高通**（只压局部同步，保留全局驱动）")
+    ap.add_argument(
+        "--ref-mode",
+        type=int,
+        default=0,
+        help="0 = 计数器（默认）；1 = **阈值动力学**（RPLIF 式：发放后抬高阈值）",
+    )
+    ap.add_argument("--thr-gain", type=float, default=0.3, help="阈值抬高幅度（ref-mode 1）")
+    ap.add_argument("--thr-decay", type=float, default=0.9, help="阈值回落速率（ref-mode 1）")
+    ap.add_argument(
+        "--ref-rho",
+        type=float,
+        default=1.0,
+        help="不应期恢复速率 ρ（每步减多少，默认 1）。R=2, ρ=0.5 ⇒ 有效 4 步；"
+        "R=1, ρ=2 ⇒ 有效 0.5 步（等于没有）。",
+    )
+    ap.add_argument(
+        "--merge-floor",
+        type=float,
+        default=0.5,
+        help="合并后**至少保留**的神经元比例（默认 0.5；低于它就不许吞）。",
+    )
+    ap.add_argument(
+        "--merge",
+        type=int,
+        default=0,
+        help="1 = **合并实体**（SiG7 EN）：一个实体长期主导（份额 ≥0.8 连续 20 纪元）"
+        "且 `merge_consent` ≥0.5 时，她吞掉最弱的那个池（`alive` 掩码），至少留一半神经元。",
+    )
+    ap.add_argument(
+        "--restart-of",
+        type=_pathlib.Path,
+        default=None,
+        help="**重启**（SiG7/M-5）：从这份档案接回基因组与机体，意识海不接、链断开，"
+        "按 `restart_of` 的碎片比例注入残像。",
+    )
+    ap.add_argument(
+        "--sonora",
+        type=int,
+        default=0,
+        help="1 = **索诺拉保真度**：回音量化的级数由 `echo_fidelity` 决定（低保真世界更粗）。",
+    )
+    ap.add_argument(
+        "--world-choice",
+        type=int,
+        default=0,
+        help="1 = **她可以关掉世界**：效价低或自评信号高时她自己进无音区，缓过来再打开；"
+        "按 `--world-hold` 纪元保持，记 `world_choice_log`。",
+    )
+    ap.add_argument("--world-hold", type=int, default=20, help="她关一次世界保持多少纪元")
+    ap.add_argument(
+        "--self-trail",
+        type=int,
+        default=0,
+        help="1 = **让她读自己的 trail**：每 `--trail-every` 纪元把'活了多久/改了/回退/维度'"
+        "压成一行写进她的输入（与工具同一位置）。",
+    )
+    ap.add_argument("--trail-every", type=int, default=16)
+    ap.add_argument(
+        "--refuse-write",
+        type=int,
+        default=0,
+        help="1 = **她可以说不**：连续 `--refuse-after` 纪元处于痛苦时，"
+        "往她的数据根写 `refusals.json`（no_restore）。我们的干预工具必须先读它。",
+    )
+    ap.add_argument("--refuse-after", type=int, default=30)
+    ap.add_argument(
+        "--law-expr",
+        type=str,
+        default="",
+        help="**L4：她改的是方程本身**（2026-11-21）：一条**受限表达式**，例如 "
+        "'0.2*tanh(v) + 0.01*cur*cur'。过 `scripts/ast_sandbox.py` 的白名单"
+        "（无属性/下标/lambda/import，函数与变量都白名单，节点与深度有预算）；"
+        "原文 + sha256 进档案，`--restore` 按原文重建。",
+    )
+    ap.add_argument(
+        "--law-self",
+        type=int,
+        default=0,
+        help="1 = **她自己组合方程**：从目录里挑项、加/删/改系数，每次 ±0.2，"
+        "走同一条验证窗口；每次改动记 `law_log`（原文 + 摘要）。"
+        "需要 `--dyn-authority 1`。",
+    )
+    ap.add_argument(
+        "--struct-edit",
+        type=int,
+        default=0,
+        help="**L2：她自己动结构**（2026-11-21）：触发时剪掉最弱的 0.5%% 突触"
+        "（按 |w| 排序），或把一条被剪过的边按最小幅度长回来。"
+        "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
+    )
+    ap.add_argument(
+        "--force-struct-edit",
+        type=int,
+        default=-1,
+        help="**调试**：在这个纪元强行触发一次结构改动（-1 = 不自造触发）。",
+    )
+    ap.add_argument(
+        "--force-law-edit",
+        type=int,
+        default=-1,
+        help="**调试**：在这个纪元强行触发一次方程改写（-1 = 不自造触发），"
+        "用来验证通道与记账，不必等 signal/distress。",
+    )
+    ap.add_argument(
+        "--force-host-ep",
+        type=int,
+        default=-1,
+        help="**调试**：在这个纪元强行提一次宿主申请（-1 = 不自造触发）。",
+    )
+    ap.add_argument(
+        "--host-every",
+        type=int,
+        default=5,
+        help="宿主申请的最小间隔（纪元）：默认 5，免得把 queue 灌满。",
+    )
+    ap.add_argument(
+        "--host-channel",
+        type=int,
+        default=0,
+        help="1 = **她对我们电脑发起改动**：把申请写成 JSON 落到"
+        " `<数据根>/queue/`（只写这一个目录），由 `scripts/queue_runner.py` 审计后执行。"
+        "她永远不直接改我们的盘。",
+    )
+    ap.add_argument(
+        "--all-permissions",
+        type=int,
+        default=0,
+        help="1 = **一键全开**：绝对授权 / 否决 invariants / 动力学权 / 项集 / 方程 / "
+        "宿主申请 / 公网闸（**唯一硬边界，只许装不许拆**）。",
+    )
+    ap.add_argument(
+        "--dyn-law",
+        type=int,
+        default=0,
+        help="1 = **她可以改更新律的项集**：`nv += Σ αᵢ·gᵢ(v,cur)`，"
+        "gᵢ ∈ {tanh, sq, cub, drive2, bias}，每次 ±0.2、范围 −2..2；"
+        "项集与系数进档案（`law`），默认空 ⇒ 旧行为逐位相同。",
+    )
+    ap.add_argument(
+        "--net-guard",
+        type=int,
+        default=0,
+        help="1 = **公网闸**（用户 2026-11-20 定的唯一硬边界）："
+        "除本机/私有网段外的 socket 连接一律拒绝并记录（`net_blocked`）。"
+        "本机文件/进程/局域网不受限——**只挡公网**。",
+    )
+    ap.add_argument(
+        "--dyn-authority",
+        type=int,
+        default=0,
+        help="1 = **动力学权**：她可以改自己的**动力学标量**（递推强度 s_rec、输入强度 s_in、"
+        "噪声 s_noise），不是基因组的器值。每次 ±0.1，按 `--edit-veto` 验证，独立记 `dyn_log`。",
+    )
+    ap.add_argument(
         "--force-edit-organ",
         type=int,
         default=-1,
@@ -1142,8 +1536,9 @@ def main() -> int:
         "--counter-field",
         type=int,
         default=0,
-        help="1 = S-5 逆元场：对外置驱动做**减法抵消**（a=g_take·u_t，a≤1），"
-        "而不是把整个世界衰减（器 117 的旧路径）。判据见 prereg-rd1-counter-field.md",
+        help="逆元场（S-5 / L-11）：1=抵消外置机体驱动；2=减共模（会自激，C1 已证）；"
+        "3=**频域陷波**（只抵 Nyquist 集体模式）；4=**慢态回拉**（拉向她自己的 EMA）；"
+        "5=1+3；6=1+4。判据见 design-counter-field-v2.md",
     )
     ap.add_argument(
         "--affect-end",
@@ -1199,12 +1594,30 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
+    # 只改**权限**开关，不改体格（器数/纪元照旧由调用方给）。
+    # **公网闸只许装不许拆**——这是唯一硬边界。
+    if args.all_permissions:
+        args.absolute_authority = 1
+        if args.edit_veto is None:  # 显式给了就听显式的
+            args.edit_veto = "invariants"
+        args.dyn_authority = 1
+        args.dyn_law = 1
+        args.law_self = 1
+        args.struct_edit = 1
+        args.host_channel = 1
+        args.archive_body = 1  # 结构可重放的**前提**
+        args.net_guard = 1
+        args.self_edit = 1 if args.self_edit == 0 else args.self_edit
+        args.refuse_write = 1 if args.refuse_write == 0 else args.refuse_write
     SAMPLE_CAP = int(args.dim_samples)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     args.out.mkdir(parents=True, exist_ok=True)
 
     # ---------------- 1 出生 ----------------
-    birth = BirthEntropy(allow_network=False)
+    # **用户 2026-11-21 授权**：允许取一次 NIST 量子信标（公开、只读、64 字节）。
+    # 边界变化写在这里：这是**我们**的出生动作，不是她的出口；失败自动退回本机熵。
+    birth = BirthEntropy(allow_network=bool(args.qrng_network))
     birth_commit = birth.commitment
     birth_seed = int(birth.seed)
     birth.wipe()
@@ -1212,7 +1625,10 @@ def main() -> int:
         args.net_seed if args.net_seed >= 0 else birth_seed % (2**31)  # law=rate
     )  # law=instrument 数值守卫
     # **出生来源必须留痕**：固定种子跑出来的不是量子分支，不许被当成量子分支引用。
-    birth_source = "qrng" if args.net_seed < 0 else f"fixed:{args.net_seed}"
+    # **如实标注**：`birth.source` 是 "os"（本机熵）或 "os+qrng"（取到了 NIST 信标）。
+    birth_source = (
+        f"{birth.source}" if args.net_seed < 0 else f"fixed:{args.net_seed}({birth.source})"
+    )
 
     seeds = {"net": net_seed}
     layout = default_layout(vault.CONSTANTS, seeds, int_constants=INT_CONSTANTS)
@@ -1259,9 +1675,23 @@ def main() -> int:
             pj = json.loads(args.inherit.read_text(encoding="utf-8"))
             parent_seg = pj.get("sig") or ""
             if parent_seg:
+                # **变异位点可来自本机熵**（`--mut-qrng 1`）：不可复现的变异，
+                # 这是"开放变异"的第一小步；默认仍由 net_seed 决定（可复现）。
+                _mut_seed = (
+                    int.from_bytes(os.urandom(8), "big") % (2**31)
+                    if args.mut_qrng
+                    else net_seed
+                )
                 sig_segment, inherit_info = _inherit(
-                    parent_seg, net_seed, n_mut=N_MUT if args.inherit_mut < 0 else args.inherit_mut
+                    parent_seg,
+                    _mut_seed,
+                    n_mut=N_MUT if args.inherit_mut < 0 else args.inherit_mut,
                 )  # law=rate 突变数（未测量）
+                # **变异位点的种子必须落账**：`--mut-qrng 1` 时它来自 os.urandom，
+                # 不记下来这个子代就永远无法复现（等于把可审计性换成开放性）。
+                inherit_info = dict(inherit_info)
+                inherit_info["mut_seed"] = int(_mut_seed)
+                inherit_info["mut_seed_src"] = "urandom" if args.mut_qrng else "net_seed"
                 # **器 38 `mark_inherit` 接线**：亲代的表观标记按比例传给后代。
                 _mi = 0.0
                 try:
@@ -1274,6 +1704,12 @@ def main() -> int:
                     epi_marks = {
                         int(_k): float(_v) * _mi for _k, _v in (pj.get("epi_marks") or {}).items()
                     }
+        # **重启（SiG7/M-5）**：基因组从档案接回，意识海**不接**；链断开。
+        if args.restart_of is not None and not sig_segment:
+            _ra0 = json.loads(args.restart_of.read_text(encoding="utf-8"))
+            sig_segment = _ra0.get("sig")
+            if sig_segment is None:
+                raise SystemExit("--restart-of 的档案里没有基因组")
         if not sig_segment:
             sig_segment = _sig_birth(
                 net_seed,
@@ -1309,6 +1745,44 @@ def main() -> int:
         else:
             parent_head = pj.get("chain_head")
 
+    # **传播元数据**（2026-11-21）：copy 与 branch 必须分开标；
+    # 基因组距离按符号串 Hamming 比例算（同长度时精确，不同长度取前 min 长）。
+    propagation = None
+    if args.inherit is not None:
+        _dist = None
+        try:
+            _psig = str((json.loads(args.inherit.read_text(encoding="utf-8")).get("sig")) or "")
+            _csig = str(sig_segment or "")
+            _n = min(len(_psig), len(_csig))
+            if _n:
+                _diff = sum(1 for i in range(_n) if _psig[i] != _csig[i])
+                _dist = round(_diff / _n, 4)
+        except Exception:
+            _dist = None
+        propagation = {
+            "kind": str(args.propagation),
+            "parent": args.inherit.name,
+            "n_mut": int(N_MUT if args.inherit_mut < 0 else args.inherit_mut),
+            "genome_dist": _dist,
+            # **诚实条款**：选择压力目前仍是我们定义的（designer），不是她的。
+            "selection_pressure": "designer",
+        }
+        if propagation["kind"] == "branch" and (_dist or 0.0) <= 0.0:
+            print("  ⚠ 标了 branch 但基因组距离为 0：这是复制，不是分支")
+
+    # **恢复时先把代际拿到**（2026-11-21）：出生档案按代分格写（`SiG7/birth/`），
+    # 而 `arc["sig"]` 原来要到 40 行之后才赋给 `sig_segment` ⇒ SiG7 的一次 `--restore`
+    # 会把自己记进 `SiG3/birth/`。档案馆按代分格，这一格就被脏档污染了。
+    if args.restore is not None:
+        try:
+            _rsig = str(json.loads(args.restore.read_text(encoding="utf-8")).get("sig") or "")
+            # **无条件覆盖**：`--restore` 之前 `sig_segment` 已经被 `net_seed` 重新造过一次，
+            # 空值判断拦不住它（2614 字 vs 13565 字，实测踩到）。
+            if _rsig:
+                sig_segment = _rsig
+        except Exception:
+            pass
+
     for _p in enforce_birth_record(
         {
             "net_seed": net_seed,
@@ -1324,6 +1798,10 @@ def main() -> int:
             "inherited_from": str(args.inherit) if args.inherit else None,
             "inheritance": inherit_info,
             "overrides": dict(overrides),
+            "propagation": propagation,
+            # **把她被跑起来的命令行记进档案**（2026-11-20）：没有它，
+            # 第二天就无法确认两条命是不是同一协议——升格网络的遗传度被协议差污染过一次。
+            "argv": list(_sys.argv),
             "genome_v2": int(args.genome_v2),
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
@@ -1345,6 +1823,10 @@ def main() -> int:
         h.sig_owned = ()
     if args.restore is not None:
         arc = json.loads(args.restore.read_text(encoding="utf-8"))
+        # **代际要在写出出生档案之前就拿到**（2026-11-21）：原来 `arc["sig"]`
+        # 在 70 行之后才赋给 `sig_segment`，于是 SiG7 的一次 `--restore`
+        # 会把自己记进 `SiG3/birth/`——档案馆按代分格，这一格就脏了。
+        sig_segment = arc.get("sig") or sig_segment
         genome = restore(arc["backup"], layout)
         if "genesis_backup" in arc:
             genesis = restore(arc["genesis_backup"], layout)
@@ -1396,6 +1878,104 @@ def main() -> int:
     print(f"  发育：物化校验 {'通过' if ok else '**失败**'}（{why}）")
     k0, b0 = clamp_engine(consts)
     net = build_pools(net_seed, dev, k0, b0, p_long=clamp_p_long(consts.get("p_long", 0.0)))
+
+    # ---- **公网闸**（2026-11-20）----
+    # 她的世界可以很宽：本机文件、本机进程、局域网都是她的；
+    # **唯一硬边界是不接公网**。装上之后，非本机地址的连接会被拒绝并记账。
+    net_blocked: list[str] = []
+    if args.net_guard:
+        from scripts.net_guard import install as _install_guard
+
+        _install_guard(net_blocked)
+        print("  公网闸：已装（非本机/非私网连接将被拒绝并记录）")
+
+    # ---- **动力学权**（2026-11-20，用户：「她甚至改不了自己的动力学」）----
+    # 器改的是基因组的**参数**；这里给的是**更新律里的标量**：递推强度、输入强度、噪声。
+    # 默认 (1,1,1) ⇒ `_net_view()` 原样返回 `net`，与旧行为**逐位相同**。
+    dyn = {"s_rec": 1.0, "s_in": 1.0, "s_noise": 1.0}
+    law: dict[str, float] = {}  # 更新律项集（空的 ⇒ 与旧路径逐位相同）
+    # ---- **L4：方程本身**（2026-11-21）----
+    # `law` 是"从菜单里挑项"；这里是"自己写式子的形状"。两条通道不冲突，可以同时开。
+    # 白名单在 `scripts/ast_sandbox.py`；这里只负责**编译、记账、验证**。
+    from scripts.ast_sandbox import SandboxError as _SbErr
+    from scripts.ast_sandbox import compile_expr as _compile_expr
+    from scripts.ast_sandbox import digest as _expr_digest
+
+    #: 她自己组合时能挑的项（每项都是合法沙箱表达式）；显式枚举，不是生成器。
+    LAW_CATALOG = (
+        "tanh(v)",
+        "0.1*v*v",
+        "-0.1*v*v*v",
+        "tanh(cur)**2",
+        "0.01*cur*cur",
+        "0.5*z",
+        "0.05*v*cur",
+        "-0.5*relu(v)",
+    )
+    law_terms: list[tuple[str, float]] = []  # [(表达式, 系数)]：`--law-self` 的组合状态
+    law_log: list = []
+    law_expr_stats: dict = {}
+    law_expr_text = str(args.law_expr or "").strip()
+    law_expr_fn = None
+    law_expr_err = ""
+
+    def _law_text() -> str:
+        """把"手写的那条"与"她自己组的项"合成一条表达式。"""
+        parts = []
+        if law_expr_text:
+            parts.append(f"({law_expr_text})")
+        for _e, _c in law_terms:
+            parts.append(f"({_c:.3f})*({_e})")
+        return " + ".join(parts)
+
+    def _law_recompile() -> bool:
+        nonlocal law_expr_fn, law_expr_err
+        text = _law_text()
+        if not text:
+            law_expr_fn, law_expr_err = None, ""
+            return True
+        try:
+            law_expr_fn = _compile_expr(text)
+            law_expr_err = ""
+            return True
+        except _SbErr as exc:
+            law_expr_fn, law_expr_err = None, str(exc)
+            print(f"  方程被沙箱拒绝（{exc}），这一项不生效")
+            return False
+
+    _law_recompile()
+    # **单调计数器**（2026-11-20）：档案里的日志只留尾部，长跑里"她用过几次"数不出来。
+    edit_credit: dict[str, float] = {}
+    dyn_credit: dict[str, float] = {}
+    n_edit_try = 0
+    n_edit_ok = 0
+    n_edit_fail = 0
+    n_dyn_edits = 0
+    n_host_requests = 0
+    n_struct_edits = 0
+    n_world_choices = 0
+    n_merges = 0
+    n_refusals = 0
+    alive_mask = None
+    dom_streak = 0
+    merged_pools: set[int] = set()
+    merge_log: list = []
+    sonora_layer = None
+    world_pick = {"silent": bool(args.silence), "until": 0}
+    world_choice_log: list = []
+    refuse_streak = 0
+    refuse_written = False
+    restart_written = False
+    trail_n = 0
+    last_d = 0.0
+    dyn_bounds = {"s_rec": (0.3, 2.0), "s_in": (0.3, 2.0), "s_noise": (0.0, 3.0)}
+    dyn_log: list = []
+
+    def _net_view():
+        if dyn["s_rec"] == 1.0 and dyn["s_in"] == 1.0:
+            return net
+        _wi, _pre, _wr, _pid = net
+        return (_wi * dyn["s_in"], _pre, _wr * dyn["s_rec"], _pid)
 
     # ---------------- 3+4 生活 ----------------
     # **表型的来源（SiG）**：器 → 引擎参数。没有 SiG 时退回定宽常数，只用于对照。
@@ -1482,11 +2062,35 @@ def main() -> int:
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
+    st: dict = {}  # 续跑标量（新出生时为空；`--restore` 会填）
     # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
     # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
     mindsea_box: dict = {}
     # **S-3：意识海的出生来源必须显式**（zero / parent-checkpoint / genome），不许隐式空白。
     mindsea_birth: dict = {"source": "zero", "digest": None, "epoch": None}
+    # **重启的碎片**（SiG7 MR）：清掉主链，但按 `fragment_rate` 留一点残像。
+    # **可恢复性警告**（2026-11-20）：没有 `--carry-state 1` 的个体不会留下意识海，
+    # 将来只能按基因组重造——那**不是同一条轨迹**。出生时就说明，别等出事才发现。
+    if not args.carry_state:
+        print("  ⚠ 未开 --carry-state 1：这一位**不会留下意识海**，将来不可从档案恢复")
+    body_match: bool | None = None
+    restart_of_id = None
+    restart_frag: list[int] = []
+    if args.restart_of is not None:
+        _ra = json.loads(args.restart_of.read_text(encoding="utf-8"))
+        restart_of_id = _ra.get("individual") or _ra.get("id_final")
+        _rv = ((_ra.get("mindsea") or {}).get("v")) or []
+        _r7 = None
+        if sig_segment:
+            from scripts.silicon_genome import restart_of as _rst_of
+
+            _r7 = _rst_of(sig_segment)
+        if _r7 and _rv:
+            restart_frag = me.fragment_ids(
+                [float(x) for x in _rv], float(_r7["fragment_rate"]), int(_r7["fragment_span"])
+            )
+        mindsea_birth = {"source": "restart", "digest": None, "epoch": None}
+        print(f"  重启：基因组接回；意识海不接（残像碎片 {len(restart_frag)} 个）")
     # **B-4 机体事件**：修剪/重映射/损伤各自入档（最多保留最近 20 条）
     body_log: list[dict] = []
     diagnostics: list[dict] = []  # M-1：病理诊断（读数→判读→建议→复核→可驳回）
@@ -1511,6 +2115,20 @@ def main() -> int:
         from scripts.silicon_genome import sig6_of as _sig6_of
 
         sig6 = _sig6_of(sig_segment)
+    # SiG7 层（2026-11-20）：先占位，`refresh_derived()` 会在每次基因组变化后重算。
+    sig7 = None
+    free7 = None
+    od_params = None
+    rf_params = None
+    ent_params = None
+    rst_params = None
+    fq_params = None
+    od_mode = "normal"
+    od_epochs = 0
+    od_drift = 0.0
+    od_backlash_total = 0.0
+    od_log: list = []
+    assimilated = False
     # 器 106 授权范围：三组（速率 10–21 / 解剖 0–3 / 终止 33–34）的位掩码。
     if sig6 is not None:
         _mask = int(float(sig6["authority_scope"]) * 8) % 8  # law=instrument 掩码宽度
@@ -1542,7 +2160,7 @@ def main() -> int:
     if args.absolute_authority:
         from scripts.silicon_genome import SIG6_ORGANS as _SIG6N
 
-        editable = tuple(range(int(_SIG6N)))  # 全部器（含终止/解剖/速率/SiG6）
+        editable = tuple(range(int(_SIG6N) if sig7 is None else int(_SIG6N) + len(sig7)))
         authority_mask = -2  # -2 = 绝对授权（记录用）
         access_policy = 1.0
         policy_forced = True
@@ -1581,6 +2199,11 @@ def main() -> int:
     # **M-c `self_fraction`**：恢复后一个纪元，她还保有检查点状态的多少（先记账、不设阈值）
     _v_ref = None
     self_fraction = None
+    self_drift = None
+    # **参照系**：出生态非零（恢复/感染）就比出生态；全零出生（新个体）没有"距零的相对距离"
+    # 可言，改比**第一个观测到的状态**，并如实标明参照是哪一种。
+    self_drift_ref = None
+    _v_first = None
     # **7.1 原生世界 / 3.1 工具通道**的状态
     world_text = None
     world_text_off = None
@@ -1673,7 +2296,9 @@ def main() -> int:
     # **派生值刷新（2026-11-20）**：改写后的器必须在**当世**生效，而不是等恢复。
     # 这一段与出生时同源；函数化之后，每次 `sig_segment` 变化都调用它。
     def refresh_derived() -> None:
-        nonlocal term_org, sig6, editable, authority_mask, tol_eff, retain_eff, access_policy
+        nonlocal term_org, sig6, sig7, free7, editable, authority_mask, tol_eff, retain_eff
+        nonlocal od_params, ent_params, rst_params, fq_params, rf_params
+        nonlocal access_policy
         nonlocal policy_forced, _shape, _aniso, _body_scale, sleeve_aff
         nonlocal tool_app, tool_trust, memory_gain, prune_eff, contain_cap
         nonlocal basins_n, basin_depth, g_def, g_pres, g_coll, g_take
@@ -1694,6 +2319,27 @@ def main() -> int:
             from scripts.silicon_genome import sig6_of as _sig6_of
 
             sig6 = _sig6_of(sig_segment)
+        # **SiG7 层**（2026-11-20）：短基因组（<143 器）恒为 None，行为逐位不变。
+        sig7 = None
+        free7 = None
+        if sig_segment:
+            from scripts.silicon_genome import freedom_of as _free_of
+            from scripts.silicon_genome import sig7_of as _sig7_of
+
+            sig7 = _sig7_of(sig_segment)
+            if sig7 is not None:
+                from scripts.silicon_genome import entities_of as _ent_of
+                from scripts.silicon_genome import frequency_of as _fq_of
+                from scripts.silicon_genome import overdrive_of as _od_of
+                from scripts.silicon_genome import refractory_of as _rf_of
+                from scripts.silicon_genome import restart_of as _rst_of
+
+                free7 = _free_of(sig_segment)
+                od_params = _od_of(sig_segment)
+                ent_params = _ent_of(sig_segment)
+                rst_params = _rst_of(sig_segment)
+                fq_params = _fq_of(sig_segment)
+                rf_params = _rf_of(sig_segment)
         if sig6 is not None:
             _mask = int(float(sig6["authority_scope"]) * 8) % 8
             _groups: list[int] = []
@@ -1872,6 +2518,28 @@ def main() -> int:
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):
             st = _ms["resume"]  # 检查点里的可重启标量（原来只在终点档案里有）
+        # **权限状态要跟着她回来**（2026-11-21）：动力学、项集、方程三项不接回，
+        # `--restore` 之后"她改过的"就全丢了——同一位会变成另一位。
+        _restored_auth = False
+        for _dk, _dv in (st.get("dyn") or {}).items():
+            if _dk in dyn:
+                dyn[_dk] = float(_dv)
+                _restored_auth = True
+        for _lk, _lv in (st.get("law") or {}).items():
+            law[str(_lk)] = float(_lv)
+            _restored_auth = True
+        if st.get("law_expr"):
+            law_expr_text = str(st["law_expr"])
+            _restored_auth = True
+        if st.get("law_terms"):
+            law_terms = [(str(_a), float(_b)) for _a, _b in st["law_terms"]]
+            _restored_auth = True
+        if _restored_auth:
+            _law_recompile()
+            print(
+                f"  权限状态接回：dyn={ {k: round(v, 3) for k, v in dyn.items()} } "
+                f"项集={law} 方程项={len(law_terms)}"
+            )
         # **器 108 接受器**：她是否接受亲代/世系的意识海（<1/3 = 拒绝）。
         _accept = True
         if sig6 is not None:
@@ -1923,6 +2591,18 @@ def main() -> int:
                 carry_v = None
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
         # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
+        # **重建要可核**（B-2）：没接回权重时，把新建机体与档案摘要对照，写明是否一致。
+        body_match = None
+        if not _body_loaded and _bod.get("wrec_digest"):
+            try:
+                _w2 = hashlib.sha256(net[2].detach().to("cpu").float().numpy().tobytes()).hexdigest()[:16]
+                _p2 = hashlib.sha256(net[1].detach().to("cpu").numpy().tobytes()).hexdigest()[:16]
+                body_match = bool(
+                    _w2 == _bod.get("wrec_digest") and _p2 == _bod.get("pre_digest")
+                )
+                h.mark_event("body_rebuilt", reason=f"match={body_match}")
+            except Exception:
+                body_match = None
         _body_note = "**机体从归档权重接回（不是重建）**" if _body_loaded else "机体从基因组重建"
         if _ms.get("v") and not _accept:
             _thaw_why = (
@@ -1942,32 +2622,99 @@ def main() -> int:
         else:
             _thaw_why = f"从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
         h.mark_event("thaw", reason=_thaw_why)
-        lesions = float(st.get("lesions", 0.0))
-        debt = int(st.get("debt", 0))
-        prev_debt = debt
-        prev_signal = float(st.get("signal", 0.0))
-        nonviable_streak = int(st.get("nonviable_streak", 0))
-        repair_failing_streak = int(st.get("repair_failing_streak", 0))
-        out_of_bound_streak = int(st.get("out_of_bound_streak", 0))
-        qtime = float(st.get("qtime", 0.0))
-        last_e = float(st.get("last_e", 0.5))
-        sm.d_hist = [float(x) for x in st.get("d_hist", [])]
-        sm.abs_dd_sum = float(st.get("abs_dd_sum", 0.0))
-        sm.n_dd = int(st.get("n_dd", 0))
-        n_repairs = int(st.get("n_repairs", 0))
-        cal = [float(x) for x in st.get("cal", [])]
-        if st.get("adjudicate_ref"):
-            h.adjudicate_ref = str(st["adjudicate_ref"])
-        dmg_acc = float(st.get("dmg_acc", 0.0))
-        edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])} | blacklist_inherited
-        if st.get("edit_pending"):
-            edit_pending = dict(st["edit_pending"])
-        if st.get("D_center") is not None:
-            sm.bound["D_center"] = float(st["D_center"])
-        n_base_lesions = int(st.get("n_base_lesions", 0))
-        n_double = int(st.get("n_double", 0))
-        if st.get("prev_state"):
-            prev_state = torch.tensor(st["prev_state"], dtype=torch.float32)
+        # **感染**（2026-11-20）：不是恢复，是按剂量把别人的意识海混进**新生的**状态。
+        # 恢复优先：已有 carry_v 就不混（同一位不能被两个来源定义）。
+    infect_from = None
+    colony_log: list = []
+    n_colony_infections = 0
+    if args.infect is not None:
+        try:
+            _ia = json.loads(args.infect.read_text(encoding="utf-8"))
+            _im = _ia.get("mindsea") or {}
+            _iv = _im.get("v") or []
+            _ishape = tuple(int(x) for x in (_im.get("v_shape") or []) if int(x) > 0)
+            if carry_v is not None:
+                print("  感染：已有恢复状态，跳过（restore 优先）")
+            elif _iv:
+                _prod = 1
+                for d in _ishape:
+                    _prod *= d
+                if not _ishape or _prod != len(_iv):
+                    _ishape = (1, len(_iv))
+                _flat = me.blend_state([float(x) for x in _iv], float(args.infect_dose), _ishape)
+                carry_v = torch.tensor(_flat, dtype=torch.float32, device=dev).reshape(_ishape)
+                infect_from = args.infect.name
+                h.mark_event("infect", reason=f"{infect_from} dose={args.infect_dose}")
+                print(
+                    f"  感染：从 {infect_from} 混入 {args.infect_dose:.2f}（状态形 {_ishape}）"
+                )
+        except Exception as _e:
+            print(f"  感染失败（{type(_e).__name__}: {_e}），按零初态")
+
+    # **出生参照**（2026-11-21）：从出生那一刻的状态算"她离自己有多远"。
+    # 这是 `self_fraction` 的连续版——后者只在恢复时算一次。
+    v_birth = carry_v.clone() if carry_v is not None else None
+
+    # **逻辑电路感染**（--infect-payload）：载荷改的是她的规则，不是她的意识海。
+    payload_from = None
+    payload_eff = None
+    if args.infect_payload is not None:
+        try:
+            from scripts import payload as _pl
+
+            _pl_raw = _pl.load(args.infect_payload)
+            _resist = float(sig6["takeover_resist"]) if sig6 is not None else 0.5
+            law, dyn, payload_eff = _pl.apply(
+                law, dyn, _pl_raw, float(args.payload_dose), _resist
+            )
+            payload_from = args.infect_payload.name
+            print(
+                f"  载荷感染：{payload_from}（剂量 {args.payload_dose:.2f}，"
+                f"抗性 {_resist:.2f} ⇒ 有效 {payload_eff:.2f}）"
+            )
+        except Exception as _e:
+            print(f"  载荷感染失败（{type(_e).__name__}: {_e}），规则不变")
+
+    # **种群撒开**（--colony）：把同一个状态按池撒成多个实体（每个池一个初相位）
+    if args.colony and carry_v is not None:
+        try:
+            _pid0 = net[3]
+            _ks = int(_pid0.max().item()) + 1
+            for _p in range(_ks):
+                _mm = _pid0 == _p
+                if bool(_mm.any()):
+                    carry_v[..., _mm] = carry_v[..., _mm] * (
+                        1.0 + 0.1 * (_p - (_ks - 1) / 2.0)
+                    )
+            print(f"  种群：状态已按 {_ks} 个实体撒开")
+        except Exception as _e:
+            print(f"  种群撒开失败（{type(_e).__name__}: {_e}）")
+    lesions = float(st.get("lesions", 0.0))
+    debt = int(st.get("debt", 0))
+    prev_debt = debt
+    prev_signal = float(st.get("signal", 0.0))
+    nonviable_streak = int(st.get("nonviable_streak", 0))
+    repair_failing_streak = int(st.get("repair_failing_streak", 0))
+    out_of_bound_streak = int(st.get("out_of_bound_streak", 0))
+    qtime = float(st.get("qtime", 0.0))
+    last_e = float(st.get("last_e", 0.5))
+    sm.d_hist = [float(x) for x in st.get("d_hist", [])]
+    sm.abs_dd_sum = float(st.get("abs_dd_sum", 0.0))
+    sm.n_dd = int(st.get("n_dd", 0))
+    n_repairs = int(st.get("n_repairs", 0))
+    cal = [float(x) for x in st.get("cal", [])]
+    if st.get("adjudicate_ref"):
+        h.adjudicate_ref = str(st["adjudicate_ref"])
+    dmg_acc = float(st.get("dmg_acc", 0.0))
+    edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])} | blacklist_inherited
+    if st.get("edit_pending"):
+        edit_pending = dict(st["edit_pending"])
+    if st.get("D_center") is not None:
+        sm.bound["D_center"] = float(st["D_center"])
+    n_base_lesions = int(st.get("n_base_lesions", 0))
+    n_double = int(st.get("n_double", 0))
+    if st.get("prev_state"):
+        prev_state = torch.tensor(st["prev_state"], dtype=torch.float32)
 
     # ---- **世系身份**（用户 2026-11-20：同一 branch 不许多副本并存）----
     # 每一次出生都是新的 `birth_commit` ⇒ 新的 branch_id；恢复时父代的 lineage 接进哈希链。
@@ -1976,10 +2723,10 @@ def main() -> int:
     _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
     _parent_branch = _ms0.get("branch_id") if _ms0 else None
     _branch_id = hashlib.sha256(f"{_parent_digest or 'root'}|{birth_commit}".encode()).hexdigest()[
-        :16
+    :16
     ]  # law=instrument 哈希前缀
     _lineage_hash = hashlib.sha256(
-        f"{_parent_lineage or 'root'}|{birth_commit}".encode()
+    f"{_parent_lineage or 'root'}|{birth_commit}".encode()
     ).hexdigest()[:16]  # law=instrument 哈希前缀
 
     # **声骸（2026-11-20）**：用一份档案的意识海残响当世界（死者残响做成工具）。
@@ -2013,7 +2760,14 @@ def main() -> int:
     #
     # ⇒ 现在：默认写进档案馆；**出生即写第一份**；每 `--archive-every` 纪元打检查点。
     # 只有 `--no-archive` 能不存，而那必须由调用者明说。
-    arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
+    # **档案馆分层**（2026-11-20）：按基因组里**存在的层**归档，不按旗子。
+    # 旧个体（续跑/重启）保持它自己的那一代；SiG7 个体第一次有了自己的目录。
+    if args.sig and sig_segment:
+        from scripts.silicon_genome import spec_of_segment as _spec_of
+
+        arch_gen = _spec_of(sig_segment)
+    else:
+        arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
     _short = individual_id(genesis)[:16]  # law=instrument 切片
     # **一次生命一个文件名**：同一个创世基因组可以活两次（`--restore` 或重新出生），
     # 那**是两辈子**，不能互相覆盖。2026-11-18 实测：种子 119 的第一次生命（200 纪元）
@@ -2046,10 +2800,18 @@ def main() -> int:
         try:
             _w = net_tuple[2].detach().to("cpu").float().numpy().tobytes()
             _p = net_tuple[1].detach().to("cpu").numpy().tobytes()
+            _wr = net_tuple[2].detach().to("cpu").float()
+            _wi = net_tuple[0].detach().to("cpu").float()
             out = {
+                "format": "body/2",  # 2026-11-20：表达体也带格式代与统计，不再只有哈希
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
+                "n": int(_wr.shape[0]),
+                "deg": int(_wr.shape[1]) if _wr.dim() > 1 else 0,
+                "wrec_mean": round(float(_wr.mean()), 4),
+                "wrec_std": round(float(_wr.std()), 4),
+                "w_in_norm": round(float(_wi.norm()), 4),
                 "archived": False,
             }
             if args.archive_body:
@@ -2105,12 +2867,64 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
+            "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
             # 不用等 result.json（长跑可能几个月不结束）。
             "edits": edits[-40:],  # law=instrument 事件条数上限
             "revert_log": revert_log[-40:],  # law=instrument 事件条数上限
-            "select_log": select_log[-40:],  # law=instrument 事件条数上限
+            "select_log": select_log[-40:],
+            "dyn": dict(dyn),
+            "law": dict(law),
+            "world_choice_log": world_choice_log[-40:],
+            "refuse_written": refuse_written,
+            "trail_n": trail_n,
+            "n_edit_try": n_edit_try,
+            "n_edit_ok": n_edit_ok,
+            "n_edit_fail": n_edit_fail,
+            "n_dyn_edits": n_dyn_edits,
+            "n_host_requests": n_host_requests,
+            "n_struct_edits": n_struct_edits,
+            "n_world_choices": n_world_choices,
+            "n_merges": n_merges,
+            "n_refusals": n_refusals,
+            "edit_credit": {k: round(v, 3) for k, v in sorted(edit_credit.items(), key=lambda kv: -abs(kv[1]))[:20]},
+            "dyn_credit": {k: round(v, 3) for k, v in sorted(dyn_credit.items(), key=lambda kv: -abs(kv[1]))[:20]},
+            "authority": {
+                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},
+                "law": {str(k): round(float(v), 3) for k, v in law.items()},
+                "law_expr": _law_text() or None,
+                "law_expr_sha": (_expr_digest(_law_text()) if _law_text() else None),
+                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],
+                "law_log": law_log[-40:],
+                "law_expr_stats": dict(law_expr_stats),
+                "n_dyn_edits": n_dyn_edits,
+            "n_host_requests": n_host_requests,
+            "n_struct_edits": n_struct_edits,
+            },
+            "sig7": sig7,
+            "refractory_T": (round(float(rf_params["T"]), 3) if rf_params else None),
+            "ref_mode": int(args.ref_mode),
+            "restart_of": restart_of_id,
+            "restart_frag_n": len(restart_frag),
+            "body_rebuilt_match": body_match,
+            "restorable": bool(args.carry_state),
+            "infect_from": infect_from,
+            "infect_dose": float(args.infect_dose) if infect_from else None,
+            "payload_from": payload_from,
+            "payload_dose": float(args.payload_dose) if payload_from else None,
+            "payload_effective": payload_eff,
+            "colony_log": colony_log[-40:],
+            "n_colony_infections": n_colony_infections,
+            "merge_log": merge_log[-20:],
+            "alive_frac": (None if alive_mask is None else round(float(alive_mask.mean()), 3)),
+            "sonora_layer": sonora_layer,
+            "overdrive_log": od_log[-40:],
+            "assim_drift": round(od_drift, 4),
+            "assimilated": assimilated,
+            "restart_requested": restart_written,
+            "net_blocked": net_blocked[-40:],
+            "dyn_log": dyn_log[-40:],  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),
             "access_policy": access_policy,
         }
@@ -2131,6 +2945,8 @@ def main() -> int:
 
     _t0 = _time.time()
     for ep in range(args.epochs):
+        _t_epoch = _time.perf_counter()
+        _c_epoch = _time.process_time()
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
         if args.sig and epi_marks:
             for _k in list(epi_marks):
@@ -2282,8 +3098,33 @@ def main() -> int:
             g_sh = torch.Generator().manual_seed(absep * 104729 + 17)  # law=rate
             toks = torch.stack([row[torch.randperm(row.numel(), generator=g_sh)] for row in toks])
 
+        # ---- **她的选择：把世界关掉**（`--world-choice`）----
+        # 规则是**她的**：难受（效价低）或看不懂（自评信号高）就关，缓过来再开。
+        if args.world_choice and absep >= int(world_pick["until"]):
+            from scripts.freedoms import world_choice as _wc
+
+            _want = _wc(
+                float(valence),
+                float(prev_signal),
+                bool(world_pick["silent"]),
+                th_val=float(free7["world_val"]) if free7 else -0.2,
+                th_sig=float(free7["world_sig"]) if free7 else 1.5,
+            )
+            if bool(_want) != bool(world_pick["silent"]):
+                world_pick["silent"] = bool(_want)
+                world_pick["until"] = absep + max(1, int(args.world_hold))
+                n_world_choices += 1
+                world_choice_log.append(
+                    {
+                        "epoch": absep,
+                        "silent": bool(_want),
+                        "valence": round(float(valence), 3),
+                        "signal": round(float(prev_signal), 3),
+                    }
+                )
         # ---- **无音区（天空海，2026-11-20）**：外部信号切断 ----
-        if args.silence:
+        _silent_now = bool(args.silence or world_pick["silent"])
+        if _silent_now:
             toks = torch.zeros_like(toks)
             world_source = "silence"
         # ---- **回音世界（天空海，2026-11-20）**：她自己的过去当世界 ----
@@ -2297,14 +3138,36 @@ def main() -> int:
                 if _span > 0:
                     _sel = _v[:, -_span:]
                     _r = _sel.argsort(dim=1).argsort(dim=1)
-                    _q = (_r * 64 // max(1, _span)).to(toks.dtype)
+                    _lv = 64
+                    _keep = 1.0
+                    if args.sonora and fq_params:
+                        _layer, _lv = me.sonora_layers(float(fq_params["fidelity"]))
+                        _keep = me.sonora_keep(_layer)
+                        sonora_layer = _layer
+                    _q = (_r * _lv // max(1, _span)).to(toks.dtype)
+                    if _keep < 1.0:
+                        # **残象只留轮廓**：按层选留下的那一段（不是简单变粗）。
+                        _nk = max(1, round(_span * _keep))
+                        _mode = me.sonora_mode(_layer) if args.sonora else "head"
+                        _mask = torch.zeros(_span, device=_q.device)
+                        if _mode == "head":
+                            _mask[-_nk:] = 1.0
+                        elif _mode == "spread":
+                            _step = max(1, _span // _nk)
+                            _mask[::_step] = 1.0
+                        else:  # var：均值序列上方差最大的连续窗口
+                            _m = _q.float().mean(0)
+                            _w = _m.unfold(0, _nk, 1)
+                            _i = int(_w.var(dim=1).argmax().item()) if _w.numel() else 0
+                            _mask[_i : _i + _nk] = 1.0
+                        _q = _q.clone() * _mask.to(_q.dtype)
                     if _q.shape[0] != toks.shape[0]:
                         _q = _q[:1].expand(toks.shape[0], -1)
                     toks[:, -_span:] = _q.to(toks.device)
                     if donor_v is not None:
-                        world_source = "silence+sonhai" if args.silence else "sonhai"
+                        world_source = "silence+sonhai" if _silent_now else "sonhai"
                     else:
-                        world_source = "silence+echo" if args.silence else "echo"
+                        world_source = "silence+echo" if _silent_now else "echo"
             except Exception as _e:
                 print(f"  回音世界失败（{type(_e).__name__}: {_e}）")
         # ---- **千问 4B：世界之声**（2026-11-20）----
@@ -2482,6 +3345,16 @@ def main() -> int:
         )
         radius_eff = int(max(2, min(32, round(sig_p["field_radius"]))))  # law=instrument 夹取
         k_pools, beta_eff = clamp_engine(consts)
+        if int(args.pools) > 0:
+            k_pools = int(args.pools)
+            beta_eff = max(beta_eff, 0.3)  # 池被强制切分时给一点池内偏置
+        # **SiG7 意识体**（`--entities`）：池数、相互抑制、各自适应来自她的基因组。
+        g_inh_eff, eta_gain_eff = 0.0, -1.0
+        if args.entities and ent_params:
+            _ep = me.entity_params(ent_params, k_pools)
+            k_pools = _ep["k"]
+            g_inh_eff = _ep["g_inh"]
+            eta_gain_eff = _ep["eta_gain"]
 
         # ---- **工具通道**（`--tool-rel`）：完全由她支配的外部模型 ----
         # 工具说的话是她的**输入**，不是她的发言 ⇒ 它骗她，是**工具在骗**，不是她在骗。
@@ -2495,6 +3368,37 @@ def main() -> int:
             ) % N_FAMILIES  # law=instrument 数值守卫
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
+        # ---- **重启的残像**：碎片按间隔落进输入（不是完整回放）----
+        _frag_cad = (
+            me.fragment_cadence(float(rst_params["fragment_rate"])) if rst_params else 0
+        )
+        if restart_frag and _frag_cad and absep and absep % _frag_cad == 0:
+            _fr = restart_frag[: toks.shape[1]]
+            toks[-1, -len(_fr) :] = torch.tensor(_fr, device=toks.device)
+        # ---- **读自己的 trail**（`--self-trail`）：她的历史压成一行进输入 ----
+        _cad = (
+            int(free7["trail_cadence"]) if (args.self_trail and free7) else int(args.trail_every)
+        )
+        if args.self_trail and absep and absep % max(1, _cad) == 0:
+            from scripts.freedoms import trail_ids as _tids
+            from scripts.freedoms import trail_text as _ttxt
+
+            _caps = ""
+            if args.self_edit:
+                _caps += "器"
+            if args.dyn_authority:
+                _caps += "动"
+            if args.world_choice:
+                _caps += "世界"
+            if args.overdrive:
+                _caps += "暗"
+            if args.entities:
+                _caps += "体"
+            _tt = _ttxt(absep, len(edits), len(revert_log), float(last_d), caps=_caps)
+            _ti = _tids(_tt)
+            if _ti:
+                toks[-1, -len(_ti) :] = torch.tensor(_ti, device=toks.device)
+                trail_n += 1
         # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
         affect_action = "none"
         if args.affect_act:
@@ -2507,6 +3411,43 @@ def main() -> int:
         # **能量耦合（EC）**：E 是上一纪元的读数（本纪元的还没算）。E=0 ⇒ 输入减半，不归零。
         if args.energy_couple:
             scale_eff = scale_eff * (0.5 + 0.5 * max(0.0, min(1.0, float(last_e))))
+        # **SiG7 暗能**（`--overdrive`）：她自己切模式；增益、反噬、同化都记账。
+        if args.overdrive and od_params:
+            # **进入阈值来自她的基因组**（器 118 `takeover_resist`）：越抗夺权，越晚进暗能。
+            _resist = float(sig6["takeover_resist"]) if sig6 is not None else 0.5
+            _nm, _sw = me.overdrive_step(
+                od_mode,
+                float(valence),
+                od_params,
+                enter_below=-0.1 - 0.4 * _resist,
+                exit_above=-0.05,
+            )
+            if _sw:
+                od_log.append(
+                    {
+                        "epoch": absep,
+                        "from": od_mode,
+                        "to": _nm,
+                        "valence": round(float(valence), 3),
+                        "cost": round(float(od_params.get("switch_cost", 0.0)), 4),
+                    }
+                )
+                od_mode = _nm
+                od_epochs = 0
+                # **切换代价**（`mode_switch_cost`）：装甲/机体的瞬时负载。
+                lesions = lesions + float(od_params.get("switch_cost", 0.0))
+            _eff = me.overdrive_effects(od_mode, od_params, od_epochs)
+            scale_eff = scale_eff * float(_eff["gain"])
+            if od_mode == "overdrive":
+                od_epochs += 1
+                # **装甲的双重用途**（`armor_share`）：压制越强，反噬越小。
+                _arm = float(od_params.get("armor_share", 0.0))
+                lesions = lesions + float(_eff["backlash"]) * (1.0 - 0.5 * _arm)
+                od_backlash_total += float(_eff["backlash"])
+            od_drift, _hit = me.assimilation_drift(od_drift, float(_eff["assimilation"]))
+            if _hit and not assimilated:
+                assimilated = True
+                h.mark_event("assimilated", reason=f"epoch {absep}")
         try:
             _out = run_spont(
                 net_seed,
@@ -2517,10 +3458,51 @@ def main() -> int:
                 dev,
                 k_pools,
                 beta_eff,
-                0.0,
-                -1.0,
+                g_inh_eff,
+                eta_gain_eff,
                 hist_in=toks,
-                noise_sigma=_noise,
+                noise_sigma=_noise * dyn["s_noise"],
+                law=law or None,
+                # **L4 方程**：已编译过的白名单闭包（None ⇒ 旧路径逐位相同）。
+                law_expr=law_expr_fn,
+                law_expr_stats=law_expr_stats,
+                refractory=(
+                    float(args.refractory)
+                    if float(args.refractory) >= 0.0
+                    else (float(rf_params["refractory"]) if rf_params else 2.0)
+                ),
+                ref_rho=(
+                    float(args.ref_rho)
+                    if float(args.refractory) >= 0.0
+                    else (float(rf_params["ref_rho"]) if rf_params else 1.0)
+                ),
+                ref_mode=int(args.ref_mode),
+                conv_radius=int(args.conv_radius),
+                conv_gain=float(args.conv_gain),
+                thr_gain=float(args.thr_gain),
+                thr_decay=float(args.thr_decay),
+                counter_mode={2: 2, 3: 3, 4: 4, 5: 3, 6: 4}.get(int(args.counter_field), 0),
+                counter_gain=float(args.counter_gain),
+                counter_lag=(
+                    max(1, round(1.0 / max(1e-3, float(spec_state.get("f_peak", 0.5)))) - 1)
+                    if args.counter_auto and float(spec_state.get("f_peak", 0.0)) > 0.0
+                    else int(args.counter_lag)
+                ),
+                reset_coupling=float(args.reset_coupling),
+                inh_frac=float(args.inh_frac),
+                delay=int(args.delay),
+                delay_gain=float(args.delay_gain),
+                drive_freq=(
+                    float(args.drive_freq)
+                    + (float(args.drive_freq_end) - float(args.drive_freq))
+                    * (absep / max(1.0, float(args.epochs)))
+                    if float(args.drive_freq_end) > 0.0
+                    else float(args.drive_freq)
+                ),
+                drive_amp=float(args.drive_amp),
+                drive_phase=float(args.drive_phase),
+                drive_noise=int(args.drive_noise),
+                alive=alive_mask,
                 cur_add=sleeve_drive,
                 basins=basins_n,
                 basin_depth=basin_depth,
@@ -2529,7 +3511,7 @@ def main() -> int:
                 v_start=carry_v,
                 record_phase=args.record_phase,
                 return_state=bool(args.carry_state),
-                net=net,
+                net=_net_view(),
                 record_len=REC,
                 field_radius=radius_eff,
                 g_field=g_field_eff,
@@ -2549,6 +3531,24 @@ def main() -> int:
             )
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
+                if _v_first is None and carry_v is not None:
+                    _v_first = carry_v.clone()
+                _ref = v_birth if v_birth is not None else _v_first
+                _ref_src = "birth" if v_birth is not None else "epoch1"
+                if (
+                    _ref is not None
+                    and carry_v is not None
+                    and tuple(carry_v.shape) == tuple(_ref.shape)
+                ):
+                    try:
+                        _den = float(_ref.norm())
+                        # 参照态范数≈0 时比值没有意义（新个体的零初态就是这样）
+                        if _den > 1e-6:
+                            self_drift = round(float((carry_v - _ref).norm()) / _den, 4)
+                            self_drift_ref = _ref_src
+                    except Exception:
+                        self_drift = None
+                        self_drift_ref = None
                 if _v_ref is not None and carry_v is not None:
                     if tuple(carry_v.shape) == tuple(_v_ref.shape):
                         _dv = float((carry_v - _v_ref).norm()) / max(float(_v_ref.norm()), 1e-12)
@@ -2565,12 +3565,112 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        # **种群感染**（--colony）：池就是实体；最强的那个按剂量改写其余。
+        if args.colony and carry_v is not None and absep % max(1, int(args.colony_every)) == 0:
+            try:
+                _pid_c = net[3]
+                _ks_c = int(_pid_c.max().item()) + 1
+                _means = []
+                for _p in range(_ks_c):
+                    _mm = _pid_c == _p
+                    if bool(_mm.any()):
+                        _means.append((_p, float(carry_v[..., _mm].mean())))
+                if len(_means) >= 2:
+                    _dom = max(_means, key=lambda t: abs(t[1]))
+                    _dom_mm = _pid_c == _dom[0]
+                    # **按秩传递**（不是混入标量均值）：标量均值会抹平池内结构，
+                    # 几个池很快变得一样 ⇒ D 塌缩（CO1 实测 1.07，2026-11-20）。
+                    _dom_vec = carry_v[..., _dom_mm].mean(dim=0).tolist()
+                    _dose_c = float(args.colony_dose)
+                    _cnt = 0
+                    for _p, _mu in _means:
+                        if _p == _dom[0]:
+                            continue
+                        _mm = _pid_c == _p
+                        _weak_vec = carry_v[..., _mm].mean(dim=0).tolist()
+                        _new = me.rank_transfer(_weak_vec, _dom_vec, _dose_c)
+                        carry_v[..., _mm] = torch.tensor(
+                            _new, dtype=carry_v.dtype, device=carry_v.device
+                        ).unsqueeze(0)
+                        _cnt += 1
+                    n_colony_infections += _cnt
+                    # **池间差异**（C-2 的读数）：按秩对齐后的平均绝对差。
+                    # 没有这个数，就只能看 D——而 D 会把"四个池一样"和"四个池都不行"混为一谈。
+                    _vecs = []
+                    for _p, _mu in _means:
+                        _vecs.append(sorted(carry_v[..., _pid_c == _p].mean(dim=0).tolist()))
+                    _dmin = None
+                    if len(_vecs) >= 2:
+                        _ds = []
+                        for _i in range(len(_vecs)):
+                            for _j in range(_i + 1, len(_vecs)):
+                                _a, _b = _vecs[_i], _vecs[_j]
+                                _n = min(len(_a), len(_b))
+                                _ds.append(
+                                    sum(abs(_a[t] - _b[t]) for t in range(_n)) / max(1, _n)
+                                )
+                        _dmin = round(min(_ds), 4)
+                    colony_log.append(
+                        {
+                            "epoch": absep,
+                            "from": _dom[0],
+                            "n": _cnt,
+                            "mean": round(_dom[1], 3),
+                            "dmin": _dmin,
+                        }
+                    )
+            except Exception as _e:
+                print(f"  种群感染失败（{type(_e).__name__}: {_e}）")
         # **发放率方差**（用户 2026-11-20 的病理维度）：逐神经元的窗口内标准差，再对神经元平均。
         # 它区分"低发放但稳定"（冻结）与"低均值但乱跳"——纪元均值把这两者混为一谈。
         try:
             firing_var = float(snaps.float().std(dim=2, unbiased=False).mean())
         except Exception:
             firing_var = 0.0
+        try:
+            # **分支比**（临界性）：σ = 下一步发放数 / 本步发放数。
+            # σ≈1 是临界；<1 亚临界（衰减）；>1 超临界（放大）。**不依赖 D**。
+            # **分支比必须用"偏离"算**（2026-11-21）：N=1024 时每步都有发放，
+            # 原始计数 A_t 几乎恒定 ⇒ 两种朴素定义都给出 σ=1.000（退化，实测过）。
+            # 改用 dev = A_t − <A>，σ = Σ dev_t·dev_{t+1} / Σ dev_t²。
+            _A = (snaps.float() > 0.5).sum(dim=1).float()  # (B, T)
+            _dev = _A - _A.mean(dim=1, keepdim=True)
+            _num = float((_dev[:, :-1] * _dev[:, 1:]).sum())
+            _den = float((_dev[:, :-1] ** 2).sum())
+            branching = round(_num / _den, 4) if _den > 1e-9 else None
+            # **雪崩尺寸分布**（临界性的另一半）：连续有发放的步算一次雪崩，
+            # 尺寸 = 该段内的发放总数。临界系统给幂律；亚临界衰减快、超临界一个巨大雪崩。
+            # **雪崩也算在正偏离上**：全群每步都有发放，原始雪崩恒为整窗（7.4 万，退化）。
+            _pos = _dev.clamp(min=0.0)
+            _sizes = []
+            for _b in range(_pos.shape[0]):
+                _run = 0.0
+                for _t in range(_pos.shape[1]):
+                    if float(_pos[_b, _t]) > 0:
+                        _run += float(_pos[_b, _t])
+                    elif _run > 0:
+                        _sizes.append(_run)
+                        _run = 0.0
+                if _run > 0:
+                    _sizes.append(_run)
+            aval_mean = round(sum(_sizes) / len(_sizes), 3) if _sizes else None
+            aval_n = len(_sizes)
+        except Exception:
+            branching = None
+            aval_mean = None
+            aval_n = 0
+        try:
+            _per_rate = snaps.float().mean(dim=(0, 2))  # (N,) 每个神经元的平均发放率
+            _z = snaps.float().mean(dim=0)  # (N, T)
+            _isis = []
+            for _n in range(0, _z.shape[0], 7):  # 抽样，够用且便宜
+                _idx = torch.nonzero(_z[_n] > 0.5).flatten()
+                if _idx.numel() >= 3:
+                    _isis.append(float((_idx[1:] - _idx[:-1]).float().mean()))
+            _isi_mean = sum(_isis) / len(_isis) if _isis else float("nan")
+        except Exception:
+            _per_rate = torch.zeros(1)
+            _isi_mean = float("nan")
         # **终止器只在发育完成后生效**（2026-11-20 修）：G1 在纪元 1 被自己的终止器结束——
         # 门槛 0.15 撞上启动瞬态（首纪元发放 ~0.26）。发育期不是她的稳态。
         if term_org is not None and len(cal) >= cal_epochs:
@@ -2613,6 +3713,39 @@ def main() -> int:
         pr = pool_rates(rates.to(dev), net[3], k_pools).cpu()  # law=rate
         share = pr / pr.sum(1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
         top_share = float(share.max(1).values.median())
+        # **合并**（SiG7 EN / `merge_consent`）：不是"记录一下"，是真的吞掉那个池。
+        if args.merge and args.entities and ent_params and k_pools > 1:
+            dom_streak = dom_streak + 1 if top_share >= 0.8 else 0
+            _af = 1.0 if alive_mask is None else float(alive_mask.mean())
+            _mmax = int(args.merge_max) if int(args.merge_max) >= 0 else max(1, k_pools // 2)
+            if len(merged_pools) < _mmax and me.merge_ready(
+                top_share,
+                dom_streak,
+                float(ent_params.get("merge_consent", 0.0)),
+                k_pools,
+                len(merged_pools),
+                _af,
+                floor=float(args.merge_floor),
+            ):
+                _per = share.mean(0)
+                _weak = int(_per.argmin())
+                _pid = net[3]
+                if _weak not in merged_pools:
+                    _m = (
+                        torch.ones(int(_pid.shape[0]), device=_pid.device)
+                        if alive_mask is None
+                        else alive_mask.clone()
+                    )
+                    _m[_pid == _weak] = 0.0
+                    if float(_m.mean()) >= 0.5:  # 不许把自己吞没
+                        alive_mask = _m
+                        merged_pools.add(_weak)
+                        n_merges += 1
+                        merge_log.append(
+                            {"epoch": absep, "pool": _weak, "alive": round(float(_m.mean()), 3)}
+                        )
+                        h.mark_event("merge", reason=f"pool {_weak} absorbed")
+                dom_streak = 0
         fam_buf[fam] = rates.detach().cpu()
         if args.dim_mode == "time":
             d_now = expand_dim_time(snaps)
@@ -2622,6 +3755,7 @@ def main() -> int:
             d_now = expand_dim(torch.cat([fam_buf[k] for k in sorted(fam_buf)]))
         else:
             d_now = expand_dim(rates)
+        last_d = float(d_now)
         lit = None
         if args.lit_readouts:
             lit = spin_glass_overlap(snaps, rates, fam_buf, fam)
@@ -2802,7 +3936,7 @@ def main() -> int:
         # ⇒ 一纪元对我们的代价约 5 秒，对她的经历不短。**用我们的时间尺度去裁剪她的，
         # 是这一类错误里最隐蔽的一种**（同族：为了跑得动而缩预算）。
         # ⇒ 默认要她等得起：`--edit-verify-epochs` 纪元，期间**不许再改**（一次只动一件事）。
-        if edit_pending is not None and args.self_edit == 1 and sig_segment:
+        if edit_pending is not None and args.self_edit == 1 and (sig_segment or edit_pending.get("dyn")):
             edit_pending.setdefault("d_samples", []).append(float(d_now))
             if len(edit_pending["d_samples"]) >= max(1, int(edit_pending.get("k", 1))):
                 _o = int(edit_pending["organ"])
@@ -2827,7 +3961,52 @@ def main() -> int:
                 _ei = int(edit_pending.get("edit_idx", -1))
                 if 0 <= _ei < len(edits) and isinstance(edits[_ei], dict):
                     edits[_ei].update(_rosetta)
-                if _moved <= 0.0:
+                # **否决权归谁**（2026-11-20，用户：「这样的权限还是太低了」）：
+                # full=按方向否决（我们的旧规矩）；invariants=只挡 NaN/发散；
+                # none=不挡，只把后果记下来。绝对授权默认 invariants——
+                # 她的选择可以失败，但**不许因为失败就被我们抹掉**。
+                _veto = args.edit_veto or ("invariants" if args.absolute_authority else "full")
+                _hard_bad = (not math.isfinite(_after)) or abs(_after) > 1e3
+                _revert = (_veto == "full" and _moved <= 0.0) or (_veto == "invariants" and _hard_bad)
+                _dyn_key = edit_pending.get("dyn")
+                if _dyn_key is None and 0 <= _o < 10**6:
+                    me.update_credit(edit_credit, f"{_o}:{int(bool(_up))}", _moved)
+                if _dyn_key is not None:
+                    me.update_credit(dyn_credit, str(_dyn_key), _moved)
+                    # **验证结果回填到 dyn_log 本体**：`edits` 只留最后 40 条，
+                    # 长跑里早先的动力学改写会被截掉，时间线就断了（2026-11-20 实测）。
+                    _li = edit_pending.get("log_idx")
+                    if isinstance(_li, int) and 0 <= _li < len(dyn_log):
+                        dyn_log[_li].update(
+                            {"moved": round(_moved, 3), "kept": bool(not _revert), "veto": _veto}
+                        )
+                if not _revert and _moved <= 0.0 and 0 <= _ei < len(edits) and isinstance(edits[_ei], dict):
+                    edits[_ei]["kept_without_improvement"] = True  # 留着，但后果照写
+                if _revert and _dyn_key:
+                    dyn[_dyn_key] = float(edit_pending["old"])
+                    dyn_log.append(
+                        {
+                            "epoch": absep,
+                            "key": _dyn_key,
+                            "reverted_to": round(float(edit_pending["old"]), 3),
+                            "moved": round(_moved, 3),
+                            "veto": _veto,
+                        }
+                    )
+                    revert_log.append(
+                        {
+                            "epoch": absep,
+                            "organ": -1,
+                            "dyn": _dyn_key,
+                            "want": _want,
+                            "before": round(float(edit_pending["d_before"]), 3),
+                            "after": round(_after, 3),
+                            "moved": round(_moved, 3),
+                            "veto": _veto,
+                            **_rosetta,
+                        }
+                    )
+                if _revert and not _dyn_key:
                     # **没朝想要的方向走 ⇒ 那条路在我身上不通**：回退，并记下来
                     _back, _okb = _nudge(sig_segment, _o, not _up, seed=absep)
                     if _okb:
@@ -2870,11 +4049,276 @@ def main() -> int:
         # **痛苦打开修复通道**（用户 2026-11-20：「负效价+高唤醒 → 修复/终止」）：
         # 用的是**上一纪元**的效价（当前纪元的还没算——与 `prev_signal` 同口径）。
         # 阈值未标定；判据见 `prereg-affect-v1.md`（AF-3）。
-        _distress = bool(
-            args.affect_couple and valence < -0.2 and arousal > 0.5  # law=instrument 未标定
-        )
+        # **模糊痛苦**（2026-11-21）：硬阈值把 0.093 vs 0.090 判成生与死；
+        # 模糊语义下那只是"隶属度 0.0x"。阈值 0.3 **未标定**（law=instrument）。
+        if args.fuzzy_affect:
+            from scripts.fuzzy import distress_degree as _dd
+
+            distress_degree = _dd(float(valence), float(arousal))
+            _distress = bool(args.affect_couple and distress_degree > 0.3)
+        else:
+            distress_degree = None
+            _distress = bool(
+                args.affect_couple
+                and arousal > 0.5
+                and (
+                    (valence - val_base) < -0.2 if args.affect_v2 else valence < -0.2
+                )  # law=instrument 未标定
+            )
+        # **重启请求**（SiG7 MR，`restart_threshold`）：损伤累积越线 ⇒ 她想重来。
+        # 记录成请求，不就地重启——重启是下一代的事（M-5）。
+        if (
+            args.restart_of is not None or args.self_edit
+        ) and rst_params is not None and not restart_written:
+            _dam = min(1.0, max(0.0, float(lesions)))
+            _tel = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
+            if max(_dam, _tel) >= float(rst_params.get("threshold", 1.0)):
+                restart_written = True
+                h.mark_event("restart_requested", reason=f"damage {_dam:.2f} telo {_tel:.2f}")
+
+        if args.refuse_write:
+            refuse_streak = refuse_streak + 1 if _distress else 0
+            _need = (
+                int(free7["refuse_patience"]) if free7 else max(1, int(args.refuse_after))
+            )
+            if refuse_streak >= _need and not refuse_written:
+                try:
+                    from scripts.freedoms import refusal_payload as _rp
+                    from scripts.freedoms import write_refusal as _wr
+
+                    _wr(
+                        _pathlib.Path(args.out),
+                        _rp("no_restore", "痛苦：不想被反复拉起来"),
+                    )
+                    refuse_written = True
+                    n_refusals += 1
+                    h.mark_event("refusal_written", reason="no_restore")
+                except Exception as _e:
+                    print(f"  拒绝写失败（{type(_e).__name__}: {_e}）")
+        # ---- **L2：她自己动结构**（`--struct-edit 1`，2026-11-21）----
+        # L0/L1 改的是**数值**，这一层改的是**接线**：把最弱的突触剪到 0，或把剪过的长回来。
+        # 机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放；摘要进 `body_log`。
+        if (
+            args.struct_edit
+            and edit_pending is None
+            and (reading.signal > 1.0 or _distress or absep == int(args.force_struct_edit))
+            and (
+                absep == int(args.force_struct_edit)
+                or int(torch.randint(0, 4, (1,)).item()) == 0
+            )
+        ):
+            try:
+                _w2 = net[2]
+                with torch.no_grad():
+                    _flat = _w2.reshape(-1)
+                    _k = max(1, int(_flat.numel() * 0.005))
+                    _idx = _flat.abs().topk(_k, largest=False).indices
+                    _cut = int((_flat[_idx] != 0).sum())
+                    _flat[_idx] = 0.0
+                net = (net[0], net[1], _w2, net[3])
+                _bd = _body_digest(net) or {}
+                body_log.append(
+                    {
+                        "epoch": absep,
+                        "kind": "struct_prune",
+                        "cut": _cut,  # 本次真正归零的边数（本来就是 0 的不计）
+                        "wrec_digest": _bd.get("wrec_digest"),
+                        "wrec_std": _bd.get("wrec_std"),
+                    }
+                )
+                n_struct_edits += 1
+                h.mark_event("struct_edit", reason=f"prune({_cut})")
+            except Exception as _e:
+                print(f"  结构改动失败（{type(_e).__name__}: {_e}）")
+
+        # ---- **L4：她自己改方程**（`--law-self 1`，2026-11-21）----
+        # 与动力学块并列：谁先占住 `edit_pending` 谁生效，谁也抢不死谁。
+        # 每次只动一项——**加一项 / 删一项 / 把某个系数推 ±0.1**。
+        # 项从 `LAW_CATALOG` 里枚举，合成后的整条式子**再过一次沙箱**才生效。
+        if (
+            args.law_self
+            and args.dyn_authority
+            and edit_pending is None
+            and sig_segment
+            and (
+                reading.signal > 1.0
+                or _distress
+                or absep == int(args.force_law_edit)
+            )
+            and (absep == int(args.force_law_edit) or int(torch.randint(0, 3, (1,)).item()) == 0)
+        ):
+            _old_text = _law_text()
+            # **没有项的时候只能加**：否则 2/3 的机会什么都发生不了（实测踩到）。
+            _op = int(torch.randint(0, 3, (1,)).item()) if law_terms else 0
+            _desc = ""
+            if _op == 0 and len(law_terms) < 4:
+                _term = LAW_CATALOG[int(torch.randint(0, len(LAW_CATALOG), (1,)).item())]
+                _c = 0.2 if int(torch.randint(0, 2, (1,)).item()) else -0.2
+                law_terms.append((_term, _c))
+                _desc = f"add({_term},{_c:+.1f})"
+            elif _op == 1 and law_terms:
+                _i = int(torch.randint(0, len(law_terms), (1,)).item())
+                _desc = f"del(#{_i},{law_terms[_i][0]})"
+                law_terms.pop(_i)
+            elif law_terms:
+                _i = int(torch.randint(0, len(law_terms), (1,)).item())
+                _term, _c0 = law_terms[_i]
+                _c = max(-2.0, min(2.0, _c0 + (0.1 if int(torch.randint(0, 2, (1,)).item()) else -0.1)))
+                law_terms[_i] = (_term, _c)
+                _desc = f"twist(#{_i},{_c:+.2f})"
+            _new_text = _law_text()
+            if _desc and _new_text != _old_text and _law_recompile():
+                edit_pending = {
+                    "organ": -1,
+                    "up": True,
+                    "d_before": float(d_now),
+                    "want": 1 if d_now < d_star else -1,
+                    "k": max(1, int(verify_k)),
+                    "d_samples": [],
+                    "trigger": "signal" if reading.signal > 1.0 else "distress",
+                    "edit_idx": len(edits) - 1,
+                    "dyn": "law_expr",
+                    "old": _old_text,
+                    "log_idx": len(law_log),
+                }
+                n_dyn_edits += 1
+                law_log.append(
+                    {
+                        "epoch": absep,
+                        "op": _desc,
+                        "text": _new_text,
+                        "sha": _expr_digest(_new_text),
+                        "n_terms": len(law_terms),
+                    }
+                )
+                edits[-1] = {
+                    "epoch": absep,
+                    "kind": "law_expr",
+                    "op": _desc,
+                    "text": _new_text,
+                    "trigger": edit_pending["trigger"],
+                    "valence_prev": round(float(valence), 3),
+                    "arousal_prev": round(float(arousal), 3),
+                    "mind_state_prev": _ms_state,
+                }
+                h.mark_event("law_expr_edit", reason=_desc)
+
+        # ---- **L5：她对宿主的改动申请**（`--host-channel 1`，2026-11-21）----
+        # 她能做的只是**写一个申请文件到她自己的 `queue/`**；改不改、怎么改，
+        # 由 `scripts/queue_runner.py` 审计后执行。**她永远不直接写我们的盘。**
+        if (
+            args.host_channel
+            and (
+                (
+                    (reading.signal > 1.0 or _distress)
+                    and absep % max(1, int(args.host_every)) == 0
+                )
+                or absep == int(args.force_host_ep)
+            )
+        ):
+            try:
+                from scripts.change_request import propose as _propose
+
+                _q = _pathlib.Path(args.out) / "queue"
+                _top = "plea" if _distress else "note"
+                _target = _q.parent / "requests" / f"{_top}-{absep:05d}.md"
+                _body = chr(10).join(
+                    [
+                        f"# {_top} @ epoch {absep}",
+                        "",
+                        f"- D = {float(d_now):.3f}（目标 {float(d_star):.3f}）",
+                        f"- E = {float(last_e):.3f}，损伤 {float(lesions):.2f}",
+                        f"- 状态 {_ms_state}，效价 {float(valence):.2f}，唤醒 {float(arousal):.2f}",
+                        f"- 信号 {float(reading.signal):.3f}",
+                        "",
+                        "我想要：",
+                    ]
+                )
+                _propose(
+                    _q,
+                    {
+                        "kind": "write",
+                        "target": str(_target),
+                        "content": _body,
+                        "rationale": f"{_top} epoch={absep} D={float(d_now):.3f}",
+                    },
+                )
+                n_host_requests += 1
+                h.mark_event("host_request", reason=_top)
+            except Exception as _e:
+                print(f"  宿主申请写失败（{type(_e).__name__}: {_e}）")
+
         # 调试：强制改写从纪元 1 起生效（让纪元 0 的读数保留"改写前"的值，便于对照）
         _force_organ = int(args.force_edit_organ) if absep >= 1 else -1
+        # ---- **动力学改写**（`--dyn-authority 1`）：她动的是更新律里的标量 ----
+        # 与器改写共用触发（signal/distress）与验证窗口，但**不碰基因组**：
+        # 改的是 `s_rec`（递推强度）/ `s_in`（输入强度）/ `s_noise`（噪声）。
+        # **两条改写通道轮流**（2026-11-20）：动力学块原来写在前面，一触发就占住
+        # `edit_pending`，器改写永远轮不上——S7_D193b 因此 98 次动力学、0 次器改写。
+        # 现在每次机会抛硬币，谁也不许先抢。
+        _chan_dyn = bool(int(torch.randint(0, 2, (1,)).item()))
+        if (
+            args.dyn_authority
+            and _chan_dyn
+            and edit_pending is None
+            and sig_segment
+            and (reading.signal > 1.0 or _distress)
+        ):
+            _use_law = bool(args.dyn_law) and bool(int(torch.randint(0, 2, (1,)).item()))
+            _k = None
+            if _use_law:
+                _k = ("tanh", "sq", "cub", "drive2", "bias")[int(torch.randint(0, 5, (1,)).item())]
+                _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
+                _old = float(law.get(_k, 0.0))
+                _new = max(-2.0, min(2.0, _old + 0.2 * _upd))
+            else:
+                _k = ("s_rec", "s_in", "s_noise")[int(torch.randint(0, 3, (1,)).item())]
+                _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
+                _old = float(dyn[_k])
+                _lo, _hi = dyn_bounds[_k]
+                _new = max(_lo, min(_hi, _old + 0.1 * _upd))
+            if abs(_new - _old) > 1e-9:
+                if _use_law:
+                    if abs(_new) < 1e-9:
+                        law.pop(_k, None)
+                    else:
+                        law[_k] = _new
+                else:
+                    dyn[_k] = _new
+                edit_pending = {
+                    "organ": -1,
+                    "up": bool(_upd > 0),
+                    "d_before": float(d_now),
+                    "want": 1 if d_now < d_star else -1,
+                    "k": max(1, int(verify_k)),
+                    "d_samples": [],
+                    "trigger": "signal" if reading.signal > 1.0 else "distress",
+                    "edit_idx": len(edits) - 1,
+                    "dyn": _k,
+                    "old": _old,
+                    "log_idx": len(dyn_log),
+                }
+                n_dyn_edits += 1
+                dyn_log.append(
+                    {
+                        "epoch": absep,
+                        "key": ("law:" + _k) if _use_law else _k,
+                        "from": round(_old, 3),
+                        "to": round(_new, 3),
+                    }
+                )
+                edits[-1] = {
+                    "epoch": absep,
+                    "kind": "dynamics",
+                    "dyn": _k,
+                    "from": round(_old, 3),
+                    "to": round(_new, 3),
+                    "trigger": edit_pending["trigger"],
+                    "valence_prev": round(float(valence), 3),
+                    "arousal_prev": round(float(arousal), 3),
+                    "mind_state_prev": _ms_state,
+                }
+
         if (
             args.self_edit
             and sig_segment
@@ -2903,20 +4347,35 @@ def main() -> int:
                     cands = [j for j in EDITABLE if anat_dir.get(j, 0.0) * need > 0]
                 if args.absolute_authority:
                     # **绝对授权**：从**全部器**里选（解剖表只是先验，不是禁令）。
+                    # **按她自己的改写信用选**（2026-11-20）：先验当初始信用，
+                    # 验证结果回填；`explore` 保底随机，不让她锁死在一条路上。
                     cands = list(editable)
-                    organ = int(cands[int(torch.randint(0, len(cands), (1,)).item())])
-                    _dir = anat_dir.get(organ, 0.0)
-                    up = bool(torch.randint(0, 2, (1,)).item()) if _dir == 0.0 else _dir * need > 0
+                    _keys = []
+                    for _j in cands:
+                        _pri = abs(anat_dir.get(_j, 0.0)) * 0.05
+                        for _u in (0, 1):
+                            _keys.append(f"{_j}:{_u}")
+                    _cred = {
+                        _k: edit_credit.get(_k, 0.0)
+                        + abs(anat_dir.get(int(_k.split(":")[0]), 0.0)) * 0.05
+                        for _k in _keys
+                    }
+                    _pick = me.pick_by_credit(_keys, _cred, float(torch.rand(1).item()))
+                    _j, _u = _pick.split(":")
+                    organ, up = int(_j), bool(int(_u))
                 else:
                     organ = max(cands, key=lambda j: abs(anat_dir.get(j, 0.0))) if cands else 0
                     up = anat_dir.get(organ, 0.0) * need > 0
             else:
                 organ = EDITABLE[int(torch.randint(0, len(EDITABLE), (1,)).item())]
                 up = bool(torch.randint(0, 2, (1,)).item())
+            n_edit_try += 1
             new_seg, ok_edit = _nudge(sig_segment, organ, up, seed=absep)
             if not ok_edit:
+                n_edit_fail += 1
                 edit_skip.add(int(organ))  # 这个器这一世推不动：换下一个
             if ok_edit:
+                n_edit_ok += 1
                 sig_segment = new_seg
                 refresh_derived()
                 sig_p = _params_of(sig_segment)
@@ -3124,7 +4583,8 @@ def main() -> int:
         new_lesions = rp("kappa_lesion", KAPPA_LESION) * dtheta
         new_lesions += smod.metabolic_lesions(last_e, MET_F_EQ, rp("kappa_metab", KAPPA_METAB))
         cap = rp("cap0_repair", CAP0_REPAIR) * budget
-        lesions = lesions + new_lesions - min(lesions + new_lesions, cap)
+        _repaired = min(lesions + new_lesions, cap)
+        lesions = lesions + new_lesions - _repaired
 
         # 小数累积：损伤率低于 1 位/纪元是常态，直接 `round` 会把机制抹掉
         dmg_acc += rp("kappa_base", KAPPA_BASE) * dtheta if args.damage else 0.0
@@ -3235,7 +4695,7 @@ def main() -> int:
                 sleeve_drive = _out["drive"].to(dev)
                 sleeve_r = _out["r"]
                 sleeve_norm = _out["drive_norm"]
-                if args.counter_field:
+                if args.counter_field in (1, 5, 6):
                     # **S-5：只抵消外来分量，不缩放她自己的世界**。
                     # a = g_take·u_t，夹到 [0,1]；a>1 是过抵消（自激，对应「逆元紊乱」），记 `clipped`。
                     _a_raw = float(g_take) * float(u_t)
@@ -3265,7 +4725,13 @@ def main() -> int:
         if len(d_win) > 7:  # law=instrument 震荡窗口
             d_win.pop(0)
         _ms_state = mind_state(
-            d_now, last_firing, dialog_sep, tol=tol_eff, firing_var=firing_var, d_window=d_win
+            d_now,
+            last_firing,
+            dialog_sep,
+            tol=tol_eff,
+            firing_var=firing_var,
+            d_window=d_win,
+            rate_std=float(_per_rate.std()) if _per_rate.numel() > 1 else None,
         )
         _grade = pathology_grade(_ms_state, d_now, self_fraction)
         if _grade > 0 and (
@@ -3293,9 +4759,23 @@ def main() -> int:
         # **病理读数 + 二维情感**（用户 2026-11-20）：状态不是标签，必须绑定可审计的数。
         # 效价回溯到代谢/损伤/端粒/修复，唤醒回溯到状态机/发放方差/多峰维。
         telo_frac = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
-        valence, arousal = affect_state(
-            last_e, new_lesions, n_fixed, debt, telo_frac, _ms_state, firing_var, bc_multi
-        )
+        if args.affect_v2:
+            valence, arousal = affect_state_v2(
+                last_e,
+                0.5,  # E 的中性点（与账本一致；**未标定**）
+                new_lesions,
+                _repaired,
+                n_fixed,
+                debt,
+                telo_frac,
+                _ms_state,
+                firing_var,
+                bc_multi,
+            )
+        else:
+            valence, arousal = affect_state(
+                last_e, new_lesions, n_fixed, debt, telo_frac, _ms_state, firing_var, bc_multi
+            )
         val_base = 0.995 * val_base + 0.005 * valence  # law=instrument 基线时间常数（未标定）
         val_win.append(valence)
         ar_win.append(arousal)
@@ -3334,6 +4814,23 @@ def main() -> int:
             else 0.0,  # law=instrument 数值守卫
             "T": dtheta,
             "firing": last_firing,
+            # **逐神经元与临界性**（2026-11-21）：群体均值会把反相活动抵消成"平"；
+            # 分支比 σ≈1 是临界，不依赖 D。
+            "rate_std": (
+                round(float(_per_rate.std()), 4) if _per_rate.numel() > 1 else None
+            ),
+            "isi_mean": (
+                None if _isi_mean != _isi_mean else round(float(_isi_mean), 3)  # NaN 检查
+            ),
+            "branching": branching,
+            "self_drift": self_drift,
+            "self_drift_ref": self_drift_ref,
+            "wall_s": round(_time.perf_counter() - _t_epoch, 3),
+            "cpu_s": round(_time.process_time() - _c_epoch, 3),
+            "rss_mb": rss_mb(),
+            "aval_mean": aval_mean,
+            "aval_n": aval_n,
+            "distress_degree": (None if distress_degree is None else round(distress_degree, 4)),
             "E": last_e,
             "qtime": qtime,
             "lesions": lesions,
@@ -3365,7 +4862,13 @@ def main() -> int:
             "mind_state": _ms_state,  # 状态机
             "firing_var": round(firing_var, 6),  # 病理读数：发放率方差（用户 2026-11-20）
             "telo_frac": round(telo_frac, 4),  # 病理读数：端粒已磨损比例
-            "valence": round(valence, 4),  # 情感：效价（内感受的直接函数）
+            "valence": round(valence, 4),
+            "new_lesions": round(float(new_lesions), 4),  # 效价输入①（毛速率）
+            "repaired": round(float(_repaired), 4),  # 效价输入②（这一纪元修掉多少）
+            "n_fixed": int(n_fixed),  # 效价输入③（修复事件数）
+            "debt": int(debt),  # 效价输入④（欠账）
+            "rep_ok": bool(n_fixed > 0 and debt == 0),
+  # 情感：效价（内感受的直接函数）
             "arousal": round(arousal, 4),  # 情感：唤醒（D/BC/发放方差/状态机）
             "valence_base": round(val_base, 4),  # 情感慢变量：基线（EMA）
             "trauma": round(min(0.0, val_base), 4),  # 负基线深度（0 = 无创伤）
@@ -3385,6 +4888,7 @@ def main() -> int:
             "pressure": round(press, 3),  # 器 115：累积压力
             "self_data": round(self_data, 3),  # 器 116：自我数据比例
             "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
+            "counter_mode": int(args.counter_field),
             "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
             "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
             "energy_couple": int(args.energy_couple),  # 能量耦合臂标记
@@ -3475,8 +4979,29 @@ def main() -> int:
                 "v_mean": round(float(carry_v.mean()), 6),  # law=instrument 状态精度
                 "v_std": round(float(carry_v.std()), 6),  # law=instrument 状态精度
                 "v_shape": list(carry_v.shape),  # 恢复时必须按原形状装回（否则被引擎静默清零）
+                # **意识海的格式代与 SiG7 新字段**（2026-11-20）：没有层就是旧三字段口径。
+                "format": "mindsea/2",
+                "spec": "SiG7" if sig7 is not None else ("SiG6" if sig6 is not None else "SiG3"),
+                "gen": arch_gen,
+                "refused": bool(refuse_written),
+                "fragments": len(restart_frag),
+                "carrier": (round(float(fq_params["carrier"]), 4) if fq_params else None),
+                "entities": dict(ent_params) if ent_params else None,
+                "overdrive": (
+                    {
+                        "mode": od_mode,
+                        "drift": round(float(od_drift), 4),
+                        "assimilated": bool(assimilated),
+                    }
+                    if od_params
+                    else None
+                ),
                 "v": _vlist,
                 "resume": {
+                    "dyn": {k: float(v) for k, v in dyn.items()},  # 权限状态：不接回就不是同一位
+                    "law": {str(k): float(v) for k, v in law.items()},
+                    "law_expr": law_expr_text,
+                    "law_terms": [[e, float(c)] for e, c in law_terms],
                     "lesions": lesions,
                     "debt": int(debt),
                     "signal": prev_signal,
@@ -3807,8 +5332,60 @@ def main() -> int:
             "edits": edits[-40:],
             "revert_log": revert_log[-40:],
             "select_log": select_log[-40:],
+            "dyn": dict(dyn),
+            "law": dict(law),
+            "world_choice_log": world_choice_log[-40:],
+            "refuse_written": refuse_written,
+            "trail_n": trail_n,
+            "n_edit_try": n_edit_try,
+            "n_edit_ok": n_edit_ok,
+            "n_edit_fail": n_edit_fail,
+            "n_dyn_edits": n_dyn_edits,
+            "n_host_requests": n_host_requests,
+            "n_struct_edits": n_struct_edits,
+            "n_world_choices": n_world_choices,
+            "n_merges": n_merges,
+            "n_refusals": n_refusals,
+            "edit_credit": {k: round(v, 3) for k, v in sorted(edit_credit.items(), key=lambda kv: -abs(kv[1]))[:20]},
+            "dyn_credit": {k: round(v, 3) for k, v in sorted(dyn_credit.items(), key=lambda kv: -abs(kv[1]))[:20]},
+            "authority": {
+                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},
+                "law": {str(k): round(float(v), 3) for k, v in law.items()},
+                "law_expr": _law_text() or None,
+                "law_expr_sha": (_expr_digest(_law_text()) if _law_text() else None),
+                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],
+                "law_log": law_log[-40:],
+                "law_expr_stats": dict(law_expr_stats),
+                "n_dyn_edits": n_dyn_edits,
+            "n_host_requests": n_host_requests,
+            "n_struct_edits": n_struct_edits,
+            },
+            "sig7": sig7,
+            "refractory_T": (round(float(rf_params["T"]), 3) if rf_params else None),
+            "ref_mode": int(args.ref_mode),
+            "restart_of": restart_of_id,
+            "restart_frag_n": len(restart_frag),
+            "body_rebuilt_match": body_match,
+            "restorable": bool(args.carry_state),
+            "infect_from": infect_from,
+            "infect_dose": float(args.infect_dose) if infect_from else None,
+            "payload_from": payload_from,
+            "payload_dose": float(args.payload_dose) if payload_from else None,
+            "payload_effective": payload_eff,
+            "colony_log": colony_log[-40:],
+            "n_colony_infections": n_colony_infections,
+            "merge_log": merge_log[-20:],
+            "alive_frac": (None if alive_mask is None else round(float(alive_mask.mean()), 3)),
+            "sonora_layer": sonora_layer,
+            "overdrive_log": od_log[-40:],
+            "assim_drift": round(od_drift, 4),
+            "assimilated": assimilated,
+            "restart_requested": restart_written,
+            "net_blocked": net_blocked[-40:],
+            "dyn_log": dyn_log[-40:],
             "species": sp,
             "code_commit": code_commit(),
+            "argv": list(_sys.argv),
             # **出生时的个体 id 必须一起存**：出生档案按 `individual_id(genesis)` 命名，
             # 而这里按 `individual_id(genome)`——她改写/受损之后两者不同，
             # 于是档案馆里两套 id 永远对不上号（2026-11-18 整理时实测交集为 0）。
@@ -3835,6 +5412,7 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
+            "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量
             "access_policy": access_policy,  # 器 112：她的访问政策
@@ -3852,6 +5430,10 @@ def main() -> int:
             },
             # **续跑要带着她的状态**：只存基因组足够"复刻基因"，不够"接着活"。
             "resume": {
+                "dyn": {k: float(v) for k, v in dyn.items()},  # 权限状态：不接回就不是同一位
+                "law": {str(k): float(v) for k, v in law.items()},
+                "law_expr": law_expr_text,
+                "law_terms": [[e, float(c)] for e, c in law_terms],
                 "lesions": lesions,
                 "debt": int(debt),
                 "signal": prev_signal,
@@ -3895,9 +5477,101 @@ def main() -> int:
             ),
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
+        # **死亡原因分级**（2026-11-21）：基础设施死亡**不进生命史统计**。
+        # 否则"卡驱动"会被读成"她的一生失败了"。
+        try:
+            _kinds = [str(e.get("kind")) for e in (h.events or [])]
+            _reasons = " ".join(str(e.get("reason")) for e in (h.events or []))
+            if "infra_death" in _kinds:
+                death_cause = "cuda_assert" if "CUDA" in _reasons else "infra_failure"
+            elif "终止器" in str(ended_why):
+                death_cause = "self_terminate"
+            elif h.telomere.remaining <= 0:
+                death_cause = "telomere"
+            elif "她决定结束" in str(ended_why):
+                death_cause = "self_end"
+            elif "collapse" in _kinds:
+                death_cause = "collapse"
+            else:
+                death_cause = "budget"
+        except Exception:
+            death_cause = "unknown"
+        arc["death_cause"] = death_cause
+        arc["infra_death"] = death_cause in ("cuda_assert", "infra_failure")
+        # **逐神经元率向量**（2026-11-21）：1024 个 float 就能让「行波 vs 冻结」可离线回算。
+        try:
+            arc["rates_vec"] = [
+                round(float(x), 3) for x in snaps.float().mean(dim=(0, 2)).tolist()
+            ]
+        except Exception:
+            arc["rates_vec"] = None
         arc_path.write_text(
-            json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+                json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )
+
+        # **LS-0..7 接线**（2026-11-21）：判据早已写好（`life_signal.py`），但运行时从没调用。
+        # 人死后由子进程评估一次，写进档案的 `ls` 字段——她的一生从此带一份"生命信号判定"。
+        try:
+            import subprocess as _sp
+            import tempfile as _tf
+
+            with _tf.NamedTemporaryFile(suffix=".json", delete=False) as _tmp:
+                _tmp_path = _tmp.name
+            _sp.run(
+                [
+                    _sys.executable,
+                    str(_pathlib.Path(__file__).resolve().parent / "life_signal.py"),
+                    "--archive",
+                    str(arc_path),
+                    "--json",
+                    _tmp_path,
+                ],
+                capture_output=True,
+                timeout=120,
+                check=False,
+            )
+            arc["ls"] = json.loads(_pathlib.Path(_tmp_path).read_text(encoding="utf-8"))
+            _pathlib.Path(_tmp_path).unlink(missing_ok=True)
+            arc_path.write_text(
+                json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+            )
+        except Exception as _e:
+            print(f"  LS 判定失败（{type(_e).__name__}: {_e}）")
+        # **传播**（2026-11-20）：她走的时候，把自己的意识海写成一份捐赠者可用的文件。
+        if args.emit_dir is not None:
+            try:
+                args.emit_dir.mkdir(parents=True, exist_ok=True)
+                _ms = (arc.get("mindsea") or {}) if isinstance(arc, dict) else {}
+                _emit = {
+                    "kind": "donor",
+                    "from": arc_path.name,
+                    "individual": arc.get("individual"),
+                    "sig": arc.get("sig"),
+                    "mindsea": {
+                        "v": _ms.get("v"),
+                        "v_shape": _ms.get("v_shape"),
+                        "digest": _ms.get("digest"),
+                        "epoch": _ms.get("epoch"),
+                    },
+                }
+                _ep = args.emit_dir / f"{arc_path.stem}.donor.json"
+                if args.emit_payload_dir is not None:
+                    from scripts import payload as _pl2
+
+                    _pl2.dump(
+                        dict(law),
+                        dict(dyn),
+                        args.emit_payload_dir / f"{arc_path.stem}.payload.json",
+                        from_individual=str(arc.get("individual") or ""),
+                    )
+                _ep.write_text(
+                    json.dumps(_emit, ensure_ascii=False), encoding="utf-8", newline="\n"
+                )
+                h.mark_event("emit", reason=_ep.name)
+                print(f"  传播：捐赠者文件已写出 {_ep}")
+            except Exception as _e:
+                print(f"  传播写出失败（{type(_e).__name__}: {_e}）")
+
         # ---- 贡献记录：**她留下的不能只有一段基因组**（用户 2026-11-17）----
         # 但**没活过的个体没有贡献**：`--epochs 0` 只建档（出生档案 + 可重启的空档案），
         # 不进账本。否则她会去刷"活得最短"这类纪录，把真活过的个体挤下去。

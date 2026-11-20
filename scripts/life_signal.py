@@ -237,13 +237,20 @@ def main() -> int:
         res["LS-6"] = {"events": len(events), "pass": rec}
 
     # ---- LS-7 不塌 ----
+    # **2026-11-21 修正**：D 不能单独判活——S7_R193 静态（每纪元窗口逐位相同）也有 D 6.46。
+    # 所以 LS-7 加一条"非静态"约束：近窗若完全不变（D 恒定且 firing_var≈0），D 再高也不算过。
     if len(dvals) >= 5:
         med = sorted(dvals)[len(dvals) // 2]
         run = longest_run([x < 1.5 for x in dvals])
+        fv = [float(x["firing_var"]) for x in w if isinstance(x.get("firing_var"), (int, float))]
+        _uniq = len({round(d, 9) for d in dvals})
+        static = bool(_uniq == 1 and fv and max(fv) <= 1e-9)
         res["LS-7"] = {
             "D_median": round(med, 3),
             "longest_below": run,
-            "pass": bool(med >= 1.5 and run < 20),
+            "D_unique": _uniq,
+            "static": static,
+            "pass": bool(med >= 1.5 and run < 20 and not static),
         }
     else:
         res["LS-7"] = {"pass": None}

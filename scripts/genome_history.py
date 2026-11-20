@@ -498,7 +498,26 @@ class HistoryAxis:
         语义标记放在 `self.events` 里，并随档案馆一起存。
         **链长只增不减 ⇒ 接缝的位置就是"何时发生"的证明。**
         """
-        if kind not in ("collapse", "thaw", "constitution", "infra_death"):
+        if kind not in (
+            "collapse",
+            "thaw",
+            "constitution",
+            "infra_death",
+            # **SiG7 的三条新事件**（2026-11-20）：缺一个就会在运行中抛 ValueError——
+            # S7_D193 就是死在这上面（纪元 266，`restart_requested` 未登记）。
+            "restart_requested",
+            "body_rebuilt",
+            "refusal_written",
+            "merge",
+            "assimilated",
+            "infect",
+            "emit",
+            # **L4/L5 两条通道**（2026-11-21）：方程改写、宿主申请。
+            # 同一条教训——新事件不登记，运行到那一刻才炸。
+            "law_expr_edit",
+            "host_request",
+            "struct_edit",
+        ):
             # **`infra_death`**：基础设施死亡（CUDA/断电/进程被杀）——**我们的账，不是她的**。
             # 与 `collapse`（她的终止器）和 `thaw`（休眠/恢复）分开记（宪章 8.5 的修复口径）。
             # **`constitution`**：违宪扫描（宪章 §8.2/§8.3）——审计本身是链上的一条接缝，
