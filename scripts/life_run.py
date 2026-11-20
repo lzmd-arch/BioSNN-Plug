@@ -3413,6 +3413,10 @@ def main() -> int:
         arc = {
             "kind": "qiansui-archive-2",
             "checkpoint": False,
+            # **终档也要带她动过什么的日志**（2026-11-20）：只有检查点有，死后再看就丢了。
+            "edits": edits[-40:],
+            "revert_log": revert_log[-40:],
+            "select_log": select_log[-40:],
             "species": sp,
             "code_commit": code_commit(),
             # **出生时的个体 id 必须一起存**：出生档案按 `individual_id(genesis)` 命名，
