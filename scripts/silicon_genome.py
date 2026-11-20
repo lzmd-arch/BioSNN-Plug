@@ -487,6 +487,12 @@ SIG7_MAP = (
     ("refuse_patience", 0.0, 1.0),  # law=genome 多久痛苦后说不
     ("trail_cadence", 0.0, 1.0),  # law=genome 多久读一次自己的 trail
     ("refractory_eff", 0.0, 1.0),  # law=genome **有效不应期 T（0.5–3.5 步）**——她的身体时钟
+    # —— **L2/L4/L5 的倾向**（2026-11-21）：权限已经给了，这里给的是"她多想要" ——
+    # 注意：这些是**倾向**不是门槛。0 不等于不能改，只是她自己很少主动改。
+    ("struct_edit_rate", 0.0, 1.0),  # law=genome 她动结构的倾向（剪/长）
+    ("law_compose_rate", 0.0, 1.0),  # law=genome 她重写更新律的倾向
+    ("host_request_rate", 0.0, 1.0),  # law=genome 她向宿主提申请的倾向
+    ("neuron_ladder", 0.0, 1.0),  # law=genome 她能长到多大（档位偏好，仍受机器上限约束）
 )
 SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)  # law=instrument 器数上限（当前 143）
 

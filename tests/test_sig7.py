@@ -38,7 +38,7 @@ S7 = birth(SEED, n_organs=SIG7_ORGANS, telomere_repeats=60)
 
 def test_organ_counts():
     assert SIG6_ORGANS == 123
-    assert SIG7_ORGANS == 144
+    assert SIG7_ORGANS == 148  # 123 + 25（v2：加了 L2/L4/L5 的四个倾向器）
 
 
 def test_sig7_absent_on_short_genome():
@@ -55,7 +55,7 @@ def test_sig6_layer_is_byte_identical():
 
 def test_sig7_values_unit_interval():
     v = sig7_of(S7)
-    assert v is not None and len(v) == 21
+    assert v is not None and len(v) == 25
     for k, x in v.items():
         assert 0.0 <= x <= 1.0, (k, x)
 

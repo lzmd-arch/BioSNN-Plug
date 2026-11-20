@@ -115,11 +115,19 @@ CAPS: list[tuple[str, str, str, str, str, str]] = [
         "top",
     ),
     (
+        "神经元数（L2+）",
+        "--neuron-authority",
+        "resize_log",
+        "n_resizes",
+        "整数格点换档；上限实测（耗时 ≤60 s/纪元、显存 ≤可用 80%）",
+        "top",
+    ),
+    (
         "动结构（L2）",
         "--struct-edit",
         "struct_prune",
         "body_events",
-        "剪最弱 0.5% 突触；机体权重进检查点 ⇒ 可重放",
+        "按共活动剪全局最弱 0.5%，或把零权槽重连；共用验证窗口",
         "top",
     ),
     (

@@ -1447,6 +1447,32 @@ def main() -> int:
         "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
     )
     ap.add_argument(
+        "--neuron-authority",
+        type=int,
+        default=0,
+        help="**N 归她**（2026-11-21）：她自己决定神经元数，按整数格点换档"
+        "（L ∈ 16/24/32/40/48/56/64）。上限由这台电脑**当场实测**："
+        "每纪元耗时外推 ≤60 s、显存占用 ≤可用量的 80%，且不超过 `--n-max`。",
+    )
+    ap.add_argument(
+        "--n-max",
+        type=int,
+        default=4096,
+        help="神经元数硬上限（默认 4096 = L64²）；再往上由实测预算决定。",
+    )
+    ap.add_argument(
+        "--n-min",
+        type=int,
+        default=256,
+        help="神经元数下限（默认 256 = L16²）；小于它就不叫网络了。",
+    )
+    ap.add_argument(
+        "--force-resize",
+        type=int,
+        default=-1,
+        help="**调试**：在这个纪元强行触发一次换档（-1 = 不自造触发）。",
+    )
+    ap.add_argument(
         "--force-struct-edit",
         type=int,
         default=-1,
@@ -1464,6 +1490,13 @@ def main() -> int:
         type=int,
         default=-1,
         help="**调试**：在这个纪元强行提一次宿主申请（-1 = 不自造触发）。",
+    )
+    ap.add_argument(
+        "--queue-service-every",
+        type=int,
+        default=5,
+        help="每隔多少纪元**审一遍她的宿主申请**（0 = 不服务）。"
+        "审的结果进她的自评输入（`宿 a/h/r`）——没有回执，申请等于往井里扔石头。",
     )
     ap.add_argument(
         "--host-every",
@@ -1608,6 +1641,7 @@ def main() -> int:
         args.dyn_law = 1
         args.law_self = 1
         args.struct_edit = 1
+        args.neuron_authority = 1
         args.host_channel = 1
         args.archive_body = 1  # 结构可重放的**前提**
         args.net_guard = 1
@@ -1922,6 +1956,14 @@ def main() -> int:
     law_expr_fn = None
     law_expr_err = ""
 
+    def _p7(name: str, lo: float, hi: float, default: float = 0.5) -> float:
+        """**基因组的倾向 → 概率**（2026-11-21）：L2/L4/L5 的节奏由她自己的器给。
+
+        0 不等于"不能"——权限仍在，只是她自己很少主动动。短基因组（无 SiG7）取中值。
+        """
+        _v = float((sig7 or {}).get(name, default))
+        return lo + (hi - lo) * max(0.0, min(1.0, _v))
+
     def _law_text() -> str:
         """把"手写的那条"与"她自己组的项"合成一条表达式。"""
         parts = []
@@ -1956,6 +1998,12 @@ def main() -> int:
     n_dyn_edits = 0
     n_host_requests = 0
     n_struct_edits = 0
+    host_receipts = {"apply": 0, "needs_human": 0, "rejected": 0}
+    n_resizes = 0
+    _resize_epoch = -1  # 最近一次换档的纪元（该纪元结束时要把按 N 缓存的量全部清掉）
+    resize_log: list = []
+    _last_wall_s = 10.0
+    _t_epoch = None  # 首纪元没有上一纪元，wall_s 先用默认值
     n_world_choices = 0
     n_merges = 0
     n_refusals = 0
@@ -2887,6 +2935,9 @@ def main() -> int:
             "n_edit_fail": n_edit_fail,
             "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "host_receipts": dict(host_receipts),
+            "n_resizes": n_resizes,
+            "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             "n_world_choices": n_world_choices,
             "n_merges": n_merges,
@@ -2903,6 +2954,9 @@ def main() -> int:
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "host_receipts": dict(host_receipts),
+            "n_resizes": n_resizes,
+            "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             },
             "propagation": propagation,  # 世系边：出生档案之外，终档也要有
@@ -2949,6 +3003,9 @@ def main() -> int:
 
     _t0 = _time.time()
     for ep in range(args.epochs):
+        _last_wall_s = (
+            round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
+        )
         _t_epoch = _time.perf_counter()
         _c_epoch = _time.process_time()
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
@@ -3398,6 +3455,16 @@ def main() -> int:
                 _caps += "暗"
             if args.entities:
                 _caps += "体"
+            # **新三层也要进她的能力清单**（2026-11-21）：没有这一行，
+            # 前面所有开关对她都是不可见的（`design-handing-over-change.md` 的"知道"）。
+            if args.law_expr or args.law_self:
+                _caps += "方程"
+            if args.struct_edit or args.neuron_authority:
+                _caps += "结构"
+            if args.host_channel:
+                _caps += "宿"
+                # **回执**：有几个能被放行、几个要人批、几个被拒。她读得到。
+                _caps += f"[{host_receipts['apply']}/{host_receipts['needs_human']}/{host_receipts['rejected']}]"
             _tt = _ttxt(absep, len(edits), len(revert_log), float(last_d), caps=_caps)
             _ti = _tids(_tt)
             if _ti:
@@ -3979,20 +4046,59 @@ def main() -> int:
                     me.update_credit(dyn_credit, str(_dyn_key), _moved)
                     # **验证结果回填到 dyn_log 本体**：`edits` 只留最后 40 条，
                     # 长跑里早先的动力学改写会被截掉，时间线就断了（2026-11-20 实测）。
+                    # **回填要到"自己那条日志"**（2026-11-21 修）：方程改写记在
+                    # `law_log`，用 `dyn_log` 的下标去改会**覆盖别人的记录**。
+                    _lg = edit_pending.get("log", "dyn")
+                    _arr = law_log if _lg == "law" else dyn_log
                     _li = edit_pending.get("log_idx")
-                    if isinstance(_li, int) and 0 <= _li < len(dyn_log):
-                        dyn_log[_li].update(
+                    if isinstance(_li, int) and 0 <= _li < len(_arr):
+                        _arr[_li].update(
                             {"moved": round(_moved, 3), "kept": bool(not _revert), "veto": _veto}
                         )
                 if not _revert and _moved <= 0.0 and 0 <= _ei < len(edits) and isinstance(edits[_ei], dict):
                     edits[_ei]["kept_without_improvement"] = True  # 留着，但后果照写
                 if _revert and _dyn_key:
-                    dyn[_dyn_key] = float(edit_pending["old"])
+                    # **按改动类型复原**（2026-11-21 修）：原来一律 `dyn[key]=float(old)`，
+                    # 而方程改写的 `old` 是**表达式原文**，`float()` 必炸；结构改动的
+                    # `old` 也不是标量。三条路各走各的。
+                    _rev_to: object = edit_pending.get("old")
+                    if _dyn_key == "law_expr":
+                        law_terms[:] = [
+                            (str(a), float(b)) for a, b in (edit_pending.get("old_terms") or [])
+                        ]
+                        _law_recompile()
+                        _rev_to = "表达式回退"
+                    elif _dyn_key == "struct":
+                        if "slot" in edit_pending:
+                            with torch.no_grad():
+                                _p5 = net[1].clone()
+                                _p5[edit_pending["slot"] // int(net[2].shape[1]),
+                                    edit_pending["slot"] % int(net[2].shape[1])] = edit_pending["old"]
+                                _w5 = net[2].clone()
+                                _w5.reshape(-1)[edit_pending["slot"]] = 0.0
+                            net = (net[0], _p5, _w5, net[3])
+                            _rev_to = "前驱复原"
+                        _ci = edit_pending.get("cut_idx")
+                        if _ci is not None:
+                            with torch.no_grad():
+                                _w4 = net[2]
+                                _f4 = _w4.reshape(-1)
+                                _f4[torch.tensor(_ci, device=_f4.device)] = torch.tensor(
+                                    edit_pending["cut_val"], device=_f4.device
+                                )
+                            net = (net[0], net[1], _w4, net[3])
+                        _rev_to = "权重复原"
+                    elif str(_dyn_key).startswith("law:"):
+                        law[str(_dyn_key)[4:]] = float(edit_pending["old"])
+                        _rev_to = round(float(edit_pending["old"]), 3)
+                    elif _dyn_key in dyn:
+                        dyn[_dyn_key] = float(edit_pending["old"])
+                        _rev_to = round(float(edit_pending["old"]), 3)
                     dyn_log.append(
                         {
                             "epoch": absep,
                             "key": _dyn_key,
-                            "reverted_to": round(float(edit_pending["old"]), 3),
+                            "reverted_to": _rev_to,
                             "moved": round(_moved, 3),
                             "veto": _veto,
                         }
@@ -4100,39 +4206,114 @@ def main() -> int:
                 except Exception as _e:
                     print(f"  拒绝写失败（{type(_e).__name__}: {_e}）")
         # ---- **L2：她自己动结构**（`--struct-edit 1`，2026-11-21）----
-        # L0/L1 改的是**数值**，这一层改的是**接线**：把最弱的突触剪到 0，或把剪过的长回来。
-        # 机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放；摘要进 `body_log`。
+        # 两种动作，共用一条验证窗口：
+        #   剪：按**共活动**剪掉每行最弱的几个槽，再把该行归一到剪前的总驱动
+        #       （不归一的话，"剪了"和"驱动变小了"永远分不开）；
+        #   长：挑一个**零权槽**，把它的前驱换成"与她共活动最强、且还没连她"的神经元。
+        # 机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放；决策进 `body_log` 与 `dyn_log`。
         if (
             args.struct_edit
             and edit_pending is None
             and (reading.signal > 1.0 or _distress or absep == int(args.force_struct_edit))
             and (
                 absep == int(args.force_struct_edit)
-                or int(torch.randint(0, 4, (1,)).item()) == 0
+                or float(torch.rand(1).item()) < _p7("struct_edit_rate", 0.05, 0.55)
             )
         ):
+            _s_op = ""
             try:
-                _w2 = net[2]
-                with torch.no_grad():
-                    _flat = _w2.reshape(-1)
-                    _k = max(1, int(_flat.numel() * 0.005))
-                    _idx = _flat.abs().topk(_k, largest=False).indices
-                    _cut = int((_flat[_idx] != 0).sum())
-                    _flat[_idx] = 0.0
-                net = (net[0], net[1], _w2, net[3])
+                _w2, _pre2 = net[2], net[1]
+                _deg = int(_w2.shape[1])
+                # **共活动**：用本纪元快照；引擎没给就退回权重绝对值（诚实降级）
+                try:
+                    _act = snaps.float().mean(dim=(0, 2)).to(_w2.device)
+                except Exception:
+                    _act = _w2.abs().mean(dim=1)
+                _zero = (_w2 == 0).reshape(-1).nonzero().reshape(-1)
+                _do_grow = bool(_zero.numel()) and bool(int(torch.randint(0, 2, (1,)).item()))
+                if _do_grow:
+                    _slot = int(_zero[int(torch.randint(0, _zero.numel(), (1,)).item())])
+                    _r, _c = _slot // _deg, _slot % _deg
+                    _cand = _act.argsort(descending=True)[:64]
+                    _taken = set(_pre2[_r].tolist())
+                    _new_pre = next((int(k) for k in _cand.tolist() if int(k) not in _taken), -1)
+                    if _new_pre >= 0:
+                        with torch.no_grad():
+                            _pre2 = _pre2.clone()
+                            _old_pre = int(_pre2[_r, _c])
+                            _pre2[_r, _c] = _new_pre
+                            _w2 = _w2.clone()
+                            _w2[_r, _c] = 0.02
+                        net = (net[0], _pre2, _w2, net[3])
+                        _s_op = f"grow({_r}->{_new_pre})"
+                        edit_pending = {
+                            "organ": -1,
+                            "up": True,
+                            "d_before": float(d_now),
+                            "want": 1 if d_now < d_star else -1,
+                            "k": max(1, int(verify_k)),
+                            "d_samples": [],
+                            "trigger": "signal" if reading.signal > 1.0 else "distress",
+                            "edit_idx": len(edits) - 1,
+                            "dyn": "struct",
+                            "old": _old_pre,
+                            "slot": _slot,
+                            "new_pre": _new_pre,
+                            "log": "dyn",
+                            "log_idx": len(dyn_log),
+                        }
+                if edit_pending is None:
+                    # 剪：按共活动剪掉**全局**最弱的 0.5%，再把每行归一到剪前总和
+                    # （按行剪会被 DEG=8 放大成 12.5%——实测第一版就是这么剪的）
+                    with torch.no_grad():
+                        _w2 = _w2.clone()
+                        _pre2d = _pre2.to(_w2.device)
+                        _score = (_act[_pre2d] * _act.unsqueeze(1)).reshape(-1)
+                        _n_drop = max(1, round(0.005 * _score.numel()))
+                        _cut_flat = _score.topk(_n_drop, largest=False).indices
+                        _wf = _w2.reshape(-1)
+                        _cut_val = _wf[_cut_flat].clone()
+                        _old_sum = _w2.sum(dim=1, keepdim=True)
+                        _wf[_cut_flat] = 0.0
+                        _new_sum = _w2.sum(dim=1, keepdim=True).clamp(min=1e-12)
+                        _w2 = _w2 * (_old_sum / _new_sum)
+                    _deg = int(_w2.shape[1])
+                    net = (net[0], net[1], _w2, net[3])
+                    _s_op = f"prune({int((_cut_val != 0).sum())})"
+                    _old_mean = float(_old_sum.mean())
+                    edit_pending = {
+                        "organ": -1,
+                        "up": True,
+                        "d_before": float(d_now),
+                        "want": 1 if d_now < d_star else -1,
+                        "k": max(1, int(verify_k)),
+                        "d_samples": [],
+                        "trigger": "signal" if reading.signal > 1.0 else "distress",
+                        "edit_idx": len(edits) - 1,
+                        "dyn": "struct",
+                        "old": _old_mean,
+                        # **存档要能 JSON 化**：张量留在 `edit_pending` 里会让
+                        # `resume` 写盘时直接 TypeError（实测踩到）。存成列表，回退时再装回。
+                        "cut_idx": _cut_flat.detach().cpu().tolist(),
+                        "cut_val": _cut_val.detach().cpu().tolist(),
+                        "log": "dyn",
+                        "log_idx": len(dyn_log),
+                    }
                 _bd = _body_digest(net) or {}
                 body_log.append(
                     {
                         "epoch": absep,
-                        "kind": "struct_prune",
-                        "cut": _cut,  # 本次真正归零的边数（本来就是 0 的不计）
+                        "kind": "struct_grow" if _do_grow else "struct_prune",
+                        "op": _s_op,
                         "wrec_digest": _bd.get("wrec_digest"),
                         "wrec_std": _bd.get("wrec_std"),
                     }
                 )
+                dyn_log.append({"epoch": absep, "key": "struct", "from": None, "to": _s_op})
                 n_struct_edits += 1
-                h.mark_event("struct_edit", reason=f"prune({_cut})")
+                h.mark_event("struct_edit", reason=_s_op)
             except Exception as _e:
+                edit_pending = None
                 print(f"  结构改动失败（{type(_e).__name__}: {_e}）")
 
         # ---- **L4：她自己改方程**（`--law-self 1`，2026-11-21）----
@@ -4149,7 +4330,10 @@ def main() -> int:
                 or _distress
                 or absep == int(args.force_law_edit)
             )
-            and (absep == int(args.force_law_edit) or int(torch.randint(0, 3, (1,)).item()) == 0)
+            and (
+                absep == int(args.force_law_edit)
+                or float(torch.rand(1).item()) < _p7("law_compose_rate", 0.05, 0.55)
+            )
         ):
             _old_text = _law_text()
             # **没有项的时候只能加**：否则 2/3 的机会什么都发生不了（实测踩到）。
@@ -4215,7 +4399,12 @@ def main() -> int:
             and (
                 (
                     (reading.signal > 1.0 or _distress)
-                    and absep % max(1, int(args.host_every)) == 0
+                    and absep
+                    % max(
+                        1,
+                        round(args.host_every * (1.5 - 1.0 * _p7("host_request_rate", 0.0, 1.0, 0.5))),
+                    )
+                    == 0
                 )
                 or absep == int(args.force_host_ep)
             )
@@ -4251,6 +4440,161 @@ def main() -> int:
                 h.mark_event("host_request", reason=_top)
             except Exception as _e:
                 print(f"  宿主申请写失败（{type(_e).__name__}: {_e}）")
+        # ---- **L5 回执**（2026-11-21）：她写的申请**有人看** ----
+        # 只**审计**、不落盘；结果进她的自评输入（`宿 a/h/r`）。
+        # 没有这一环，她的"向宿主提要求"就是往井里扔石头——通道通了，但等于没通。
+        if (
+            args.host_channel
+            and int(args.queue_service_every) > 0
+            and absep % int(args.queue_service_every) == 0
+        ):
+            try:
+                from scripts.change_request import audit as _audit_req
+                from scripts.change_request import load as _load_req
+
+                _q2 = _pathlib.Path(args.out) / "queue"
+                _cnt = {"apply": 0, "needs_human": 0, "rejected": 0}
+                if _q2.exists():
+                    # **变量名别撞车**：`_rp` 是 `rp()` 的闭包变量（速率器的回退值），
+                    # 这里复用它会让后面的 `rp("kappa_lesion", ...)` 拿到一个 Path（实测踩到）。
+                    for _qp in sorted(_q2.glob("2*.json")):
+                        try:
+                            _rq = _load_req(_q2, _qp.stem)
+                        except Exception:
+                            continue
+                        if _rq.get("status") not in (None, "proposed"):
+                            continue
+                        _st, _why = _audit_req(_rq, _q2.parent)
+                        _cnt[_st] = _cnt.get(_st, 0) + 1
+                host_receipts = _cnt
+            except Exception:
+                pass
+
+        # ---- **N 归她**（`--neuron-authority 1`，2026-11-21）----
+        # 用户：「多少神经元也应该她定，只要不超过这台电脑的上限。」
+        # 三条写死：
+        #   ① 只走整数格点（L²），结构按同一套环面规则重建 ⇒ 可重放（种子 + L）；
+        #   ② 上限**当场实测**：耗时外推 ≤60 s/纪元、显存 ≤可用 80%、且 ≤ `--n-max`；
+        #   ③ 换档 = **换一具身体**：`wrec` 重长，**意识海按列迁移**（涨则补零，缩则留方差最大的）。
+        #     所以这是一次不可撤销的决定——不走 `edit_pending`，但每次都记账。
+        if (
+            args.neuron_authority
+            and (reading.signal > 1.0 or _distress or absep == int(args.force_resize))
+        ):
+            try:
+                import scripts.m6_pools as _mp
+
+                _ladder = (16, 24, 32, 40, 48, 56, 64)
+                _L0 = int(_mp.L)
+                _i0 = _ladder.index(_L0) if _L0 in _ladder else None
+                _want = 0
+                if absep == int(args.force_resize):
+                    _want = 1
+                elif d_now < float(d_star) * 0.7:
+                    _want = 1  # 太扁平 ⇒ 变大
+                elif d_now > float(d_star) * 1.6:
+                    _want = -1  # 太高 ⇒ 变小
+                if _want and _i0 is not None:
+                    # **她愿意长到多大**由器 149 给（L 40–64），机器的上限另算、只收不松
+                    _imax = 3 + round(3.0 * _p7("neuron_ladder", 0.0, 1.0, 0.5))
+                    _i1 = max(0, min(min(len(_ladder) - 1, _imax), _i0 + _want))
+                    _n_new = _ladder[_i1] ** 2
+                    # **上限当场算**：耗时外推 + 显存实测
+                    _n_now = max(1, int(_mp.N))
+                    _t_cap = _n_now * (60.0 / max(float(_last_wall_s), 0.5))
+                    try:
+                        _free_b, _ = torch.cuda.mem_get_info()
+                        _per_mb = max(1e-3, float(rss_mb()) / _n_now)
+                        _v_cap = _n_now + float(_free_b) / (1024.0 * 1024.0) * 0.5 / _per_mb
+                    except Exception:
+                        _v_cap = float(args.n_max)
+                    _cap = int(min(float(args.n_max), _t_cap, _v_cap))
+                    if _i1 != _i0 and int(args.n_min) <= _n_new <= _cap:
+                        _mp.L = _ladder[_i1]
+                        _mp.N = _mp.L * _mp.L
+                        net = build_pools(
+                            net_seed, dev, k0, b0, p_long=clamp_p_long(consts.get("p_long", 0.0))
+                        )
+                        alive_mask = None
+                        sleeve_drive = None
+                        # **N 变了，所有按神经元缓存的量全部失效**：
+                        # 自模型的族均值、上一纪元快照、上一纪元速率——不清就会在
+                        # `separation` 里撞上 1600 vs 1024（实测踩到）。
+                        fam_means.clear()
+                        prev_snaps = None
+                        prev_rates = None
+                        # **换身体那一步，角度没有定义**：`prev_state` 是旧的 N，
+                        # 拿它和新的 self 算 Fubini–Study 会直接报尺寸不符（实测踩到）。
+                        prev_state = None
+                        # **意识海跟着换维度**：涨则补零（她不记得新维度有东西），
+                        # 缩则保留列方差最大的那些（最不该丢的是"她区分得开"的维度）
+                        _n_old = None
+                        if carry_v is not None and carry_v.dim() == 2:
+                            _n_old = int(carry_v.shape[1])
+                            _n2 = int(_mp.N)
+                            if _n2 > _n_old:
+                                carry_v = torch.cat(
+                                    [
+                                        carry_v,
+                                        torch.zeros(
+                                            carry_v.shape[0],
+                                            _n2 - _n_old,
+                                            device=carry_v.device,
+                                            dtype=carry_v.dtype,
+                                        ),
+                                    ],
+                                    dim=1,
+                                )
+                            elif _n2 < _n_old:
+                                _vv = carry_v.var(dim=0)
+                                _keep = _vv.topk(_n2).indices.sort().values
+                                carry_v = carry_v[:, _keep]
+                        v_birth = carry_v.clone() if carry_v is not None else None
+                        resize_log.append(
+                            {
+                                "epoch": absep,
+                                "from_L": _L0,
+                                "to_L": _ladder[_i1],
+                                "n_from": _n_now,
+                                "n_to": int(_mp.N),
+                                "cap": _cap,
+                                "wall_s": round(float(_last_wall_s), 3),
+                                "d_before": round(float(d_now), 3),
+                                "d_star": round(float(d_star), 3),
+                                "mindsea_from": _n_old,
+                                "mindsea_to": (
+                                    int(carry_v.shape[1]) if carry_v is not None else None
+                                ),
+                            }
+                        )
+                        body_log.append(
+                            {
+                                "epoch": absep,
+                                "kind": "resize",
+                                "from_L": _L0,
+                                "to_L": _ladder[_i1],
+                            }
+                        )
+                        n_resizes += 1
+                        _resize_epoch = absep
+                        h.mark_event("resize", reason=f"L{_L0}->{_ladder[_i1]}")
+                        print(
+                            f"  换档：L {_L0} -> {_ladder[_i1]}（N {_n_now} -> {int(_mp.N)}，"
+                            f"上限 {_cap}；耗时 {_last_wall_s:.1f}s）"
+                        )
+                    elif _i1 != _i0:
+                        resize_log.append(
+                            {
+                                "epoch": absep,
+                                "from_L": _L0,
+                                "to_L": _ladder[_i1],
+                                "refused": "超出这台电脑的上限",
+                                "cap": _cap,
+                                "n_to": _n_new,
+                            }
+                        )
+            except Exception as _e:
+                print(f"  换档失败（{type(_e).__name__}: {_e}）")
 
         # 调试：强制改写从纪元 1 起生效（让纪元 0 的读数保留"改写前"的值，便于对照）
         _force_organ = int(args.force_edit_organ) if absep >= 1 else -1
@@ -4463,6 +4807,12 @@ def main() -> int:
             else 0.7 * prev_k + 0.3 * float(reading.skill)  # law=rate 技能分 EMA（未测量）
         )
         fam_means[fam] = state.detach().cpu()
+        if _resize_epoch == absep:
+            # **换档的那一纪元，量出来的均值还是旧尺寸的**：收尾时再清一次，
+            # 否则下一纪元会拿 1600 的均值去减 1024 的旧均值（实测踩到）。
+            fam_means.clear()
+            prev_snaps = None
+            prev_rates = None
         dtheta = 0.0
         cursor = prev_state
         for st in states:
@@ -4470,7 +4820,11 @@ def main() -> int:
                 dtheta += fubini_study(cursor, st)
             cursor = st
         qtime += dtheta
-        prev_state = states[-1] if args.subepoch > 1 else state
+        # **换档那一纪元的 state 还是旧尺寸的**（`snaps` 在本纪元开头就算好了）：
+        # 不能存成 prev_state，否则下一纪元拿它算 Fubini–Study 会尺寸不符。
+        prev_state = None if _resize_epoch == absep else (
+            states[-1] if args.subepoch > 1 else state
+        )
         last_e = metabolic_state(
             snaps,
             recovery=recovery,
@@ -4829,7 +5183,7 @@ def main() -> int:
             "branching": branching,
             "self_drift": self_drift,
             "self_drift_ref": self_drift_ref,
-            "wall_s": round(_time.perf_counter() - _t_epoch, 3),
+            "wall_s": _last_wall_s,
             "cpu_s": round(_time.process_time() - _c_epoch, 3),
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
@@ -5346,6 +5700,9 @@ def main() -> int:
             "n_edit_fail": n_edit_fail,
             "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "host_receipts": dict(host_receipts),
+            "n_resizes": n_resizes,
+            "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             "n_world_choices": n_world_choices,
             "n_merges": n_merges,
@@ -5362,6 +5719,9 @@ def main() -> int:
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "host_receipts": dict(host_receipts),
+            "n_resizes": n_resizes,
+            "resize_log": resize_log[-20:],
             "n_struct_edits": n_struct_edits,
             },
             "propagation": propagation,  # 世系边：出生档案之外，终档也要有
