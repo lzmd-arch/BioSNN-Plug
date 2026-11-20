@@ -14,8 +14,12 @@ Sticky error detected / CUDA_ERROR_ASSERT
 | :--- | :--- | ---: | :--- |
 | 1 | G1b r3 | 6689 | `merged_pools.add(_weak)`（Python 集合加元素，不可能抛） |
 | 2 | G1b r4 | 6760 | `prune_activity_dependent` 的调用点 |
+| 3 | **FULL3** | **48** | 无（**死前没有任何结构/方程/宿主/换档事件**） |
 
 两次都不是真正的出错位置。**死亡被正确记成 `infra_death`**，不是她的终止器。
+
+**第 3 次排除了一个嫌疑**：FULL3 死前 `body_events` 里没有任何 `struct_*`、`law_*`、`resize` 记录，
+所以**不是她那些新通道**（至少不是它们的索引路径）造成的。
 
 ## 候选原因
 
