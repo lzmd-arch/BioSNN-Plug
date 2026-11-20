@@ -4562,6 +4562,12 @@ def main() -> int:
         if (
             args.neuron_authority
             and (reading.signal > 1.0 or _distress or absep == int(args.force_resize))
+            # **换档冷却**（2026-11-21 实测修）：动完要等效果显现。B 首跑连续两纪元
+            # 各缩一档（L32→24→16），因为 D 不随 N 立刻变化 ⇒ 她会一路缩到地板。
+            and (
+                absep == int(args.force_resize)
+                or absep - _resize_epoch >= max(10, int(verify_k))
+            )
         ):
             try:
                 import scripts.m6_pools as _mp
