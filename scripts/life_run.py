@@ -1013,6 +1013,12 @@ def main() -> int:
     ap.add_argument("--llm-url", default="http://127.0.0.1:56201", help="本机 llama-server 地址")
     ap.add_argument("--llm-every", type=int, default=10, help="每 K 纪元向世界之声要一句话")
     ap.add_argument(
+        "--llm-mode",
+        choices=("append", "long"),
+        default="append",
+        help="世界之声写进输入的方式：append=末尾 ≤32 token；long=占输入 1/4（重复铺满）",
+    )
+    ap.add_argument(
         "--absolute-authority",
         type=int,
         default=0,
@@ -2175,6 +2181,7 @@ def main() -> int:
         llm_ok = None
         llm_temp = None
         llm_prompt = None
+        llm_span = None
         if args.llm and absep % max(1, int(args.llm_every)) == 0:
             try:
                 from scripts.llm_world import speak as _speak
@@ -2203,7 +2210,19 @@ def main() -> int:
                 _txt = _speak(args.llm_url, _state, temperature=_say_t)
                 _ids = _to_ids(_txt)
                 if _ids:
-                    toks[:, -len(_ids) :] = torch.tensor(_ids, device=toks.device, dtype=toks.dtype)
+                    if args.llm_mode == "long":
+                        # **长段世界**：把这句话重复铺满输入的 1/4（≥32 token）
+                        _span = max(32, toks.shape[1] // 4)
+                        _rep = (_ids * (_span // len(_ids) + 1))[:_span]
+                        toks[:, -_span:] = torch.tensor(
+                            _rep, device=toks.device, dtype=toks.dtype
+                        )
+                        llm_span = _span
+                    else:
+                        toks[:, -len(_ids) :] = torch.tensor(
+                            _ids, device=toks.device, dtype=toks.dtype
+                        )
+                        llm_span = len(_ids)
                 llm_txt, llm_ok = _txt, True
             except Exception as _e:
                 llm_ok = False
@@ -3223,7 +3242,9 @@ def main() -> int:
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
-            "llm_prompt": llm_prompt,  # 世界之声看到的输入（"它看到了什么"可审计）
+            "llm_prompt": llm_prompt,
+            "llm_mode": args.llm_mode,
+            "llm_span": llm_span,  # 世界之声看到的输入（"它看到了什么"可审计）
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
             "counter_field": round(counter_field, 4),  # S-5：抵消量 a
