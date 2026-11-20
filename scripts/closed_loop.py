@@ -78,7 +78,7 @@ def speak(emb, pinv, state, temp: float, n_cand: int, gen) -> tuple[int, float]:
         return int(cos.argmax()), float(cos.max())
     logits = cos / temp
     probs = torch.softmax(logits, dim=0)
-    tok = int(torch.multinomial(probs, 1, generator=gen))
+    tok = int(torch.multinomial(probs.cpu(), 1, generator=gen))
     return tok, float(cos[tok])
 
 
@@ -125,7 +125,8 @@ def main() -> int:
     t = blob["tensors"]
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     emb, proj = t["emb"].to(dev), t["proj"].to(dev)
-    pinv = torch.linalg.pinv(proj)  # (7812, 256)
+    # proj 把嵌入 (256) 映到电流 (7812)；我们要反过来：状态 (7812) → 嵌入 (256)
+    pinv = torch.linalg.pinv(proj.T)  # (256, 7812)
     g = json.loads(GENOME.read_text(encoding="utf-8"))
     lang = (language_of(g["sig"]) if language_of else None) or {
         "say_temperature": 0.5,
