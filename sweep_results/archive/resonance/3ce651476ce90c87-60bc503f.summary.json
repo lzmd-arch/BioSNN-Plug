@@ -21,5 +21,6 @@
  "has_v": true,
  "has_body": false,
  "tier": "echo",
+ "fidelity": "mid",
  "substrate_keys": []
 }

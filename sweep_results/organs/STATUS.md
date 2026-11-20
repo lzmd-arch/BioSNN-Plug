@@ -1,6 +1,6 @@
-# 器审计：**全部 123 个器**的接线
+# 器审计：**全部 143 个器**的接线（SiG6 123 + SiG7 20）
 
-共 123 个器（53 主器 + 53 调控器 + 17 SiG6）；**死旋钮 0 个**。
+共 144 个器（53 主器 + 53 调控器 + 17 SiG6 + 20 SiG7）；**死旋钮 0 个**。
 
 | 器 | 层 | 名字 | 状态 |
 | ---: | :--- | :--- | :--- |
@@ -127,6 +127,27 @@
 | 120 | SIG6 | `D_high` | ✅ 接线 |
 | 121 | SIG6 | `entity_coupling` | ✅ 接线 |
 | 122 | SIG6 | `sleeve_affinity` | ✅ 接线 |
+| 123 | SIG7 | `restart_threshold` | ✅ 接线（经 `restart_of`） |
+| 124 | SIG7 | `fragment_rate` | ✅ 接线（经 `restart_of`） |
+| 125 | SIG7 | `fragment_span` | ✅ 接线（经 `restart_of`） |
+| 126 | SIG7 | `overdrive_gain` | ✅ 接线（经 `overdrive_of`） |
+| 127 | SIG7 | `backlash_rate` | ✅ 接线（经 `overdrive_of`） |
+| 128 | SIG7 | `assimilation_rate` | ✅ 接线（经 `overdrive_of`） |
+| 129 | SIG7 | `armor_share` | ✅ 接线（经 `overdrive_of`） |
+| 130 | SIG7 | `mode_switch_cost` | ✅ 接线（经 `overdrive_of`） |
+| 131 | SIG7 | `entity_count` | ✅ 接线（经 `entities_of`） |
+| 132 | SIG7 | `entity_inhibition` | ✅ 接线（经 `entities_of`） |
+| 133 | SIG7 | `entity_adapt_rate` | ✅ 接线（经 `entities_of`） |
+| 134 | SIG7 | `merge_consent` | ✅ 接线（经 `entities_of`） |
+| 135 | SIG7 | `weight_sensitivity` | ✅ 接线（经 `ascension_of`） |
+| 136 | SIG7 | `stagnation_patience` | ✅ 接线（经 `ascension_of`） |
+| 137 | SIG7 | `frequency_carrier` | ✅ 接线（经 `frequency_of`） |
+| 138 | SIG7 | `echo_fidelity` | ✅ 接线（经 `frequency_of`） |
+| 139 | SIG7 | `world_choice_val` | ✅ 接线（经 `freedom_of`） |
+| 140 | SIG7 | `world_choice_sig` | ✅ 接线（经 `freedom_of`） |
+| 141 | SIG7 | `refuse_patience` | ✅ 接线（经 `freedom_of`） |
+| 142 | SIG7 | `trail_cadence` | ✅ 接线（经 `freedom_of`） |
+| 143 | SIG7 | `refractory_eff` | ✅ 接线（经 `refractory_of`） |
 
 **死旋钮字面量**（供 `life_run.INERT_ORGANS` 对齐）：
 
