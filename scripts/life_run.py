@@ -1447,6 +1447,14 @@ def main() -> int:
         "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
     )
     ap.add_argument(
+        "--latest",
+        type=int,
+        default=0,
+        help="**用最新一代的三件**（2026-11-21）：基因组取 `SIG7_ORGANS`（149 器）、"
+        "意识海跨纪元延续（`--carry-state 1`）、表达体存档（`--archive-body 1`）。"
+        "显式给了 `--organs` 就以你给的为准。**不动权限开关**。",
+    )
+    ap.add_argument(
         "--goal-authority",
         type=int,
         default=0,
@@ -1647,13 +1655,36 @@ def main() -> int:
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
     # 只改**权限**开关，不改体格（器数/纪元照旧由调用方给）。
     # **公网闸只许装不许拆**——这是唯一硬边界。
-    if args.all_permissions:
-        # **显式给的优先**（2026-11-21）：`--all-permissions 1 --struct-edit 0`
-        # 必须真的关掉那一项——否则消融臂做不出来（预置会把它又打开）。
-        _argv = " " + " ".join(_sys.argv[1:]) + " "
+    # **显式给的优先**（2026-11-21）：`--all-permissions 1 --struct-edit 0`
+    # 必须真的关掉那一项——否则消融臂做不出来（预置会把它又打开）。
+    _argv = " " + " ".join(_sys.argv[1:]) + " "
 
-        def _given(flag: str) -> bool:
-            return f"{flag} " in _argv or f"{flag}=" in _argv
+    def _given(flag: str) -> bool:
+        return f"{flag} " in _argv or f"{flag}=" in _argv
+
+    if args.latest:
+        # **最新一代的三件**：基因组（149 器）/ 意识海（跨纪元）/ 表达体（存档可重放）。
+        # 用户 2026-11-21：「接下来的新个体记得用最新的基因组、意识海、表达体。」
+        from scripts.silicon_genome import SIG7_ORGANS as _N_LATEST
+
+        args.sig = 1
+        if not _given("--organs"):
+            args.organs = _N_LATEST
+        args.carry_state = 1
+        args.archive_body = 1
+        print(f"  最新一代：基因组 {args.organs} 器 / 意识海跨纪元 / 表达体存档")
+
+    if args.sig:
+        from scripts.silicon_genome import SIG7_ORGANS as _N_NEWEST
+
+        if int(args.organs) < int(_N_NEWEST):
+            print(
+                f"  ⚠ 基因组**不是最新一代**：{args.organs} 器 < {_N_NEWEST}；"
+                "L2/L4/L5 的四个倾向器与目标权会读作 0.0"
+                "（消融臂为了与旧个体对齐才这么做；新个体请用 `--latest 1`）"
+            )
+
+    if args.all_permissions:
 
         if not _given("--absolute-authority"):
             args.absolute_authority = 1
