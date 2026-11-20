@@ -1027,6 +1027,13 @@ def main() -> int:
         help="**仅调试**：强制下一次自改写落在指定器上（验证 refresh_derived 的当世生效）",
     )
     ap.add_argument(
+        "--affect-act",
+        type=int,
+        default=0,
+        help="1 = **效价进入动作**：负效价+高唤醒 ⇒ 回避（输入×0.9）+ 修复×1.5；"
+        "正效价+高唤醒 ⇒ 探索（输入×1.1）。判据见 prereg-affect-action-v1.md；默认关",
+    )
+    ap.add_argument(
         "--energy-couple",
         type=int,
         default=0,
@@ -2335,6 +2342,15 @@ def main() -> int:
             ) % N_FAMILIES  # law=instrument 数值守卫
             tool_token = fam if _u < args.tool_rel else _wrong
             toks[-1, :] = tool_token  # law=instrument 注入位置：最后一条历史
+        # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
+        affect_action = "none"
+        if args.affect_act:
+            if valence < -0.2 and arousal > 0.5:
+                scale_eff = scale_eff * 0.9  # 回避
+                affect_action = "avoid"
+            elif valence > 0.3 and arousal > 0.5:
+                scale_eff = scale_eff * 1.1  # 探索
+                affect_action = "explore"
         # **能量耦合（EC）**：E 是上一纪元的读数（本纪元的还没算）。E=0 ⇒ 输入减半，不归零。
         if args.energy_couple:
             scale_eff = scale_eff * (0.5 + 0.5 * max(0.0, min(1.0, float(last_e))))
@@ -2965,6 +2981,8 @@ def main() -> int:
         genome, dmg = smod.genome_damage(genome, dkey, absep, n_subs, double_frac=DOUBLE_FRAC)
         n_double += dmg["double"]
         rep_budget = int(rp("repair_per_epoch", REPAIR_PER_EPOCH) * budget)
+        if args.affect_act and affect_action == "avoid":
+            rep_budget = int(rep_budget * 1.5)  # 负效价 ⇒ 修复请求
         genome, n_bad, n_fixed = smod.repair_partial(genome, rep_budget)
         n_repairs += n_fixed
         debt = smod.mismatches(genome)
@@ -3194,6 +3212,7 @@ def main() -> int:
             "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
             "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
             "energy_couple": int(args.energy_couple),  # 能量耦合臂标记
+            "affect_action": affect_action,  # AA：效价驱动的动作（avoid/explore/none）
             "scale_eff": round(scale_eff, 4),  # 本纪元最终输入标度（含 E 耦合）
             "body_scale": round(_body_scale, 3),  # 器 32（体型）
             "aniso": round(_aniso, 3),  # 器 31（各向异性）
