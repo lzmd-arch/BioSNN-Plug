@@ -61,8 +61,8 @@ def main() -> int:
         by_genome.setdefault(gid, []).append((name, com, fp))
     same, indep = [], []
     for _gid, items in by_genome.items():
-        for (n1, c1, f1), (n2, c2, f2) in itertools.combinations(items, 2):
-            d = sum(abs(a - b) for a, b in zip(f1, f2))
+        for (_n1, c1, f1), (_n2, c2, f2) in itertools.combinations(items, 2):
+            d = sum(abs(a - b) for a, b in zip(f1, f2, strict=False))
             same.append(d)
             if c1 != c2:
                 indep.append(d)
@@ -70,7 +70,7 @@ def main() -> int:
     for _ in range(3000):
         a, b = random.sample(lives, 2)
         if a[1] != b[1]:
-            cross.append(sum(abs(x - y) for x, y in zip(a[3], b[3])))
+            cross.append(sum(abs(x - y) for x, y in zip(a[3], b[3], strict=False)))
     print(f"生命 {len(lives)} · 基因组 {len(by_genome)}")
     print(f"同基因组（全部）: n={len(same)} 中位 {st.median(same):.4f}")
     print(f"同基因组（不同生）: n={len(indep)} 中位 {st.median(indep):.4f}")
