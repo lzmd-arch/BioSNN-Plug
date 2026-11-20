@@ -65,8 +65,8 @@
 | 58 | REGULATE | `reg:D_center` | ✅ 接线（乘在主器上） |
 | 59 | REGULATE | `reg:D_half` | ✅ 接线（乘在主器上） |
 | 60 | REGULATE | `reg:top_max` | ✅ 接线（乘在主器上） |
-| 61 | REGULATE | `reg:reading` | ✅ 接线（乘在主器上） |
-| 62 | REGULATE | `reg:basis` | ✅ 接线（乘在主器上） |
+| 61 | REGULATE | `reg:reading` | ✅ 接线（设计上不乘：离散/终止器） |
+| 62 | REGULATE | `reg:basis` | ✅ 接线（设计上不乘：离散/终止器） |
 | 63 | REGULATE | `reg:wear_met` | ✅ 接线（乘在主器上） |
 | 64 | REGULATE | `reg:hetero_base` | ✅ 接线（乘在主器上） |
 | 65 | REGULATE | `reg:hetero_aging` | ✅ 接线（乘在主器上） |
@@ -79,8 +79,8 @@
 | 72 | REGULATE | `reg:repair_per_epoch` | ✅ 接线（乘在主器上） |
 | 73 | REGULATE | `reg:persist_k` | ✅ 接线（乘在主器上） |
 | 74 | REGULATE | `reg:cal_epochs` | ✅ 接线（乘在主器上） |
-| 75 | REGULATE | `reg:valence_channel` | ✅ 接线（乘在主器上） |
-| 76 | REGULATE | `reg:temperature` | ✅ 接线（乘在主器上） |
+| 75 | REGULATE | `reg:valence_channel` | ✅ 接线（设计上不乘：离散/终止器） |
+| 76 | REGULATE | `reg:temperature` | ✅ 接线（设计上不乘：离散/终止器） |
 | 77 | REGULATE | `reg:speak_threshold` | ✅ 接线（乘在主器上） |
 | 78 | REGULATE | `reg:self_weight` | ✅ 接线（乘在主器上） |
 | 79 | REGULATE | `reg:voice_pace` | ✅ 接线（乘在主器上） |
@@ -90,8 +90,8 @@
 | 83 | REGULATE | `reg:basin_depth` | ✅ 接线（乘在主器上） |
 | 84 | REGULATE | `reg:anisotropy` | ✅ 接线（乘在主器上） |
 | 85 | REGULATE | `reg:body_scale` | ✅ 接线（乘在主器上） |
-| 86 | REGULATE | `reg:seizure_threshold` | ✅ 接线（乘在主器上） |
-| 87 | REGULATE | `reg:break_strength` | ✅ 接线（乘在主器上） |
+| 86 | REGULATE | `reg:seizure_threshold` | ✅ 接线（设计上不乘：离散/终止器） |
+| 87 | REGULATE | `reg:break_strength` | ✅ 接线（设计上不乘：离散/终止器） |
 | 88 | REGULATE | `reg:enhancer_gain` | ✅ 接线（乘在主器上） |
 | 89 | REGULATE | `reg:repressor_gain` | ✅ 接线（乘在主器上） |
 | 90 | REGULATE | `reg:mark_rate` | ✅ 接线（乘在主器上） |

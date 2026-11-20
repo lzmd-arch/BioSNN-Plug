@@ -580,7 +580,7 @@ def bound_of(segment: str) -> dict[str, float]:
     for i, (name, lo, hi) in enumerate(BOUND_MAP):
         j = len(ORGAN_MAP) + i
         v = vals[j] if j < len(vals) else 0.0
-        g = gains[j] if j < len(gains) else 1.0
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
         out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
@@ -795,7 +795,7 @@ def language_of(segment: str) -> dict[str, float] | None:
     for i, (name, lo, hi) in enumerate(LANGUAGE_MAP):
         j = LANGUAGE_BASE + i
         v = vals[j] if j < len(vals) else 0.0
-        g = gains[j] if j < len(gains) else 1.0
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
         out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 
@@ -817,6 +817,9 @@ SHAPE_MAP = (
 )
 CAL_BASE = SHAPE_BASE + len(SHAPE_MAP)  # 器 32
 CAL_MAP = (("body_scale", 0.5, 20.0),)
+#: **终止器不受调控层调制**（2026-11-20）：器 33/34 是**权利参数**，不是性能旋钮。
+#: 调控增益乘上去会**追改旧基因组**的终止门槛（G2/G1b 恢复后一纪元即死，实测）。
+NO_REG_ORGANS = frozenset({33, 34})
 TERM_BASE = CAL_BASE + len(CAL_MAP)  # 器 33
 TERM_MAP = (
     ("seizure_threshold", 0.15, 0.60),
@@ -860,7 +863,7 @@ def _layer(segment: str, base: int, table) -> dict[str, float] | None:
     for i, (name, lo, hi) in enumerate(table):
         j = base + i
         v = vals[j] if j < len(vals) else 0.0
-        g = gains[j] if j < len(gains) else 1.0
+        g = 1.0 if j in NO_REG_ORGANS else (gains[j] if j < len(gains) else 1.0)
         out[name] = (lo + (hi - lo) * max(0.0, min(1.0, v))) * g
     return out
 

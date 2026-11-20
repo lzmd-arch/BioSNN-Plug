@@ -28,7 +28,10 @@ ROOT = _pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "sweep_results" / "organs"
 SRC_FILES = ("scripts/life_run.py", "scripts/m6_pools.py", "scripts/sleeve.py")
 #: 离散通道：读法/基/效价/温标——它们的"调控增益"没有乘法入口。
-DISCRETE: set[int] = set()  # 2026-11-20：四个离散通道的增益也接上了
+#: **设计上不受调控的主器**：33/34 是终止器（权利参数，2026-11-20 起不乘增益）；
+#: 8/9/22/23 是离散通道（读法/基/效价/温标）——它们的增益也不乘。
+#: 它们的调控器不算"死"：**不乘是设计**。
+NO_GAIN_BASE = {8, 9, 22, 23, 33, 34}
 
 
 def full_organ_table() -> list[tuple[int, str, str]]:
@@ -75,8 +78,8 @@ def main() -> int:
     for idx, mname, name in full_organ_table():
         if mname == "REGULATE":
             base_idx = idx - sg.REG_ORGANS
-            wired = base_idx not in DISCRETE
-            note = "（离散通道，增益未乘）" if not wired else "（乘在主器上）"
+            wired = True
+            note = "（设计上不乘：离散/终止器）" if base_idx in NO_GAIN_BASE else "（乘在主器上）"
         elif mname == "SIG6":
             wired = name in src
             note = ""
