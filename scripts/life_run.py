@@ -1087,6 +1087,12 @@ def main() -> int:
     )
     ap.add_argument("--echo-span", type=int, default=256, help="回音世界的 token 数")
     ap.add_argument(
+        "--echo-from",
+        type=_pathlib.Path,
+        default=None,
+        help="**声骸**：用一份档案（通常是死者的）的意识海残响当世界；与 `--echo` 合用",
+    )
+    ap.add_argument(
         "--silence",
         type=int,
         default=0,
@@ -1976,6 +1982,23 @@ def main() -> int:
         f"{_parent_lineage or 'root'}|{birth_commit}".encode()
     ).hexdigest()[:16]  # law=instrument 哈希前缀
 
+    # **声骸（2026-11-20）**：用一份档案的意识海残响当世界（死者残响做成工具）。
+    donor_v = None
+    if args.echo_from is not None:
+        try:
+            _dj = json.loads(args.echo_from.read_text(encoding="utf-8"))
+            _dms = _dj.get("mindsea") or {}
+            if _dms.get("v"):
+                donor_v = torch.tensor(
+                    _dms["v"], dtype=torch.float32, device=dev
+                ).reshape(tuple(_dms.get("v_shape") or (1, -1)))
+                print(
+                    f"  声骸：从 {args.echo_from.name} 载入残响"
+                    f"（{tuple(donor_v.shape)}，纪元 {_dms.get('epoch')}）"
+                )
+        except Exception as _e:
+            print(f"  声骸载入失败（{type(_e).__name__}: {_e}）")
+
     # ------------------------------------------------------------------ #
     # 档案：**出生条件，不是输出选项**
     # ------------------------------------------------------------------ #
@@ -2264,9 +2287,10 @@ def main() -> int:
             toks = torch.zeros_like(toks)
             world_source = "silence"
         # ---- **回音世界（天空海，2026-11-20）**：她自己的过去当世界 ----
-        if args.echo and carry_v is not None:
+        _echo_src = donor_v if donor_v is not None else carry_v
+        if args.echo and _echo_src is not None:
             try:
-                _v = carry_v.detach().float()
+                _v = _echo_src.detach().float()
                 if _v.dim() == 1:
                     _v = _v.unsqueeze(0)
                 _span = int(min(int(args.echo_span), toks.shape[1], _v.shape[1]))
@@ -2277,7 +2301,10 @@ def main() -> int:
                     if _q.shape[0] != toks.shape[0]:
                         _q = _q[:1].expand(toks.shape[0], -1)
                     toks[:, -_span:] = _q.to(toks.device)
-                    world_source = "silence+echo" if args.silence else "echo"
+                    if donor_v is not None:
+                        world_source = "silence+sonhai" if args.silence else "sonhai"
+                    else:
+                        world_source = "silence+echo" if args.silence else "echo"
             except Exception as _e:
                 print(f"  回音世界失败（{type(_e).__name__}: {_e}）")
         # ---- **千问 4B：世界之声**（2026-11-20）----
@@ -3376,6 +3403,7 @@ def main() -> int:
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
             "world_source": world_source,  # K-12：世界 token 的来源
+            "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
             else None,  # 外源性共鸣的同步压力
