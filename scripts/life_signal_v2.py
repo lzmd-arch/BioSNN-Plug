@@ -49,6 +49,16 @@ def evaluate(arc: dict, last: int = 200) -> dict:
         "sigma": None if s_m is None else round(s_m, 4),
         "pass": None if s_m is None else bool(s_m > -0.9),
     }
+    # **L2-E（标注，不计入 core）**：不息 / 平台 / 中间。
+    # 口径见 `prereg-l2e-restlessness-draft.md`：**只描述**"最近 20 纪元里 |ΔD|>0.01 的次数"，
+    # 不判生死——因为 123 份档案里它呈 U 形（完全冻住与每纪元都在动的都活得久）。
+    mv = [int(x["d_moved_20"]) for x in q if isinstance(x.get("d_moved_20"), (int, float))]
+    res["L2-E"] = {
+        "state": q[-1].get("restlessness") if q else None,
+        "d_moved_20_median": None if not mv else round(st.median(mv), 1),
+        "count": len(mv),
+        "note": "标注，不计入 core",
+    }
     _vals = [res[k]["pass"] for k in ("L2-A", "L2-B", "L2-C", "L2-D")]
     core = all(v is True for v in _vals)
     unknown = [k for k in ("L2-A", "L2-B", "L2-C", "L2-D") if res[k]["pass"] is None]
@@ -73,6 +83,9 @@ def main() -> int:
     r = evaluate(arc)
     print(f"档案 {p.name}")
     for k, v in r["criteria"].items():
+        if "pass" not in v:  # L2-E 是**标注**，没有判据（不算 core）
+            print(f"  · {k}（标注）: {v}")
+            continue
         mark = {True: "✅", False: "❌", None: "?"}[v["pass"]]
         print(f"  {mark} {k}: { ({kk: vv for kk, vv in v.items() if kk != 'pass'}) }")
     print(f"  core = {r['core']}" + (f"（不可判：{r['unknown']}）" if r["unknown"] else ""))
