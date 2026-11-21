@@ -405,7 +405,37 @@ N=1024、ε 取 1e-2，则 `N·log(1/ε) ≈ 4.7×10³ nats ≈ 6.8×10³ bit`�
 不是**整体缩放**——这一条实测正好对上：
 **该做的是让每个坐标各自归位，不是让所有人朝一个中心靠。**
 
-### 12.4 落地要改什么
+### 12.4 落地（已实现，在 worktree `kernel-readout`）
+
+**接线**（`life_run` → `run_spont`）：
+- `eta_gain` 传 **≥2.0 的正值**（她历史期原本就是 2.0）⇒ **自发期也更新增益**；
+  历史期逐位不变（`eta_hist = 2.0 if eta_gain < 0 else eta_gain`）。
+- `gain_start` / `gain_out`：增益向量作为**状态**进出引擎。
+
+**档案**（第四件与老三件同级）：每份检查点与终档都带 `"inverse"` 块：
+
+```json
+"inverse": {
+  "format": "inverse/1",
+  "mode": "gain-homeostasis",
+  "eta_gain": 2.0,
+  "gain": [1024 个浮点],
+  "n": 1024, "gain_mean": 3.36, "gain_std": 2.28,
+  "digest": "9a060023f6bbbc65"
+}
+```
+
+- `--restore` 时按 `inverse.gain` **接回**（形状不符则从全 1 重建并打印）；
+- **出生档案里也有这个块**（`state: "unborn"`，只有配置没有状态）——
+  否则"同级"只在死后才看得见。
+
+**烟雾**（1–2 纪元、CPU、`--archive-out` 到仓外）：写档 → 接回 → 打印
+"逆元装置：接回增益向量（1024 维，均值 3.3641）"；守卫测试覆盖"可复现"与"None ≡ 全 1"。
+
+**尚未合并到 main**：FULL11 还在跑，`supervise.py` 会从磁盘重启——
+此刻合进去会**在寿命中途换掉她的动力学**。等这一批跑完再合。
+
+### 12.4b 原来写的（保留）
 
 `life_run` 现在把 `eta_gain_eff` 从实体参数拿，且 `eta_gain < 0` 时**自发期不更新增益**
 （`m6_pools` 里 `eta_hist = 2.0 if eta_gain < 0`，自发期 `if eta_gain >= 0.0`）。

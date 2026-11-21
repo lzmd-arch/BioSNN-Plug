@@ -179,6 +179,8 @@ def run_spont(
     slow_tau: float = 500.0,  # 慢层的膜时间常数
     slow_isolated: int = 0,  # 1 = 慢层**不参与递推**（纯积分器）
     slow_bias: float = 0.0,  # 慢层的常数偏置（mode 2：把积分器推到阈值附近）
+    gain_start: torch.Tensor | None = None,  # **逆元装置**的状态：逐神经元增益（None = 全 1）
+    gain_out: list | None = None,  # 逆元装置的**新状态**：调用方给 list 就收
     field_mode_seed: int = 4242,
     early_len: int = 0,
     # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
@@ -332,7 +334,12 @@ def run_spont(
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
     fat = torch.zeros((B, K), device=dev)
-    gain = torch.ones(N, device=dev)
+    # **逆元装置**的四件之一：逐神经元增益。它是**状态**，不是参数 ⇒ 必须能存档、能接回。
+    gain = (
+        torch.ones(N, device=dev) if gain_start is None else gain_start.to(dev).clone()
+    )
+    if gain.shape != (N,):
+        gain = torch.ones(N, device=dev)  # 换档后形状不符 ⇒ 按新档重建
     # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
     # 后果发生在自发期时，按"最近谁一起放电"结算，而不是按"此刻"。
     tr = torch.zeros_like(wrec) if stdp_trace_tau > 0.0 else None
@@ -840,6 +847,8 @@ def run_spont(
         early / max(record_len, 1),
     )  # (B,N,T_LATE)，dim=1 会变 (B,T,N)
     # **子纪元要接着跑**：把末态带出去，下一段从它开始（用户 2026-11-18 的尺度问题）。
+    if gain_out is not None:
+        gain_out.append(gain.detach().clone())  # 逆元装置的末态（写档案用）
     return (*out, v.clone()) if return_state else out
 
 

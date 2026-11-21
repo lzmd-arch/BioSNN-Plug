@@ -2895,6 +2895,23 @@ def main() -> int:
     # ---- **世系身份**（用户 2026-11-20：同一 branch 不许多副本并存）----
     # 每一次出生都是新的 `birth_commit` ⇒ 新的 branch_id；恢复时父代的 lineage 接进哈希链。
     _ms0 = (arc.get("mindsea") or {}) if args.restore is not None else {}
+    # **逆元装置**（第四件，2026-11-22）：与基因组/表达体/意识海同级。
+    # 「逆元」= 逆转归一化平静。当前实现 = **逐神经元增益自适应（白化）**；
+    # 它的**状态**是 N 维增益向量，必须能存档、能接回（和老三件一样）。
+    _eta_run = 2.0  # 增益自适应率；2.0 = 她历史期原本的值，现在**自发期也跑**
+    _inv_gain = None
+    _inv0 = (arc.get("inverse") or {}) if args.restore is not None else {}
+    if _inv0.get("gain"):
+        try:
+            _g0 = torch.tensor(_inv0["gain"], dtype=torch.float32, device=dev)
+            if _g0.dim() == 1 and _g0.numel() > 0:
+                _inv_gain = _g0
+                print(
+                    f"  逆元装置：接回增益向量（{_g0.numel()} 维，"
+                    f"均值 {float(_g0.mean()):.4f}）"
+                )
+        except Exception as _e:
+            print(f"  逆元装置接回失败（{type(_e).__name__}），从全 1 重建")
     _parent_digest = (_ms0.get("digest") if _ms0 else None) or mindsea_box.get("digest")
     _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
     _parent_branch = _ms0.get("branch_id") if _ms0 else None
@@ -2966,6 +2983,30 @@ def main() -> int:
             return [round(float(v), 4) for v in _ex(seg)]  # law=instrument 器值向量精度
         except Exception:
             return None
+
+    def _inverse_box() -> dict | None:
+        """**逆元装置**（第四件）：状态 + 配置。老三件有的，它也必须有。"""
+        _cfg = {
+            "format": "inverse/1",
+            "mode": "gain-homeostasis",  # 白化：每个神经元各自归位
+            "eta_gain": round(float(_eta_run), 4),
+        }
+        if _inv_gain is None:
+            # **出生时只有配置**：状态（增益向量）要跑过第一个纪元才有。
+            # 但第四件必须在出生档案里就出现，否则"同级"是假的。
+            _cfg["state"] = "unborn"
+            return _cfg
+        _g = _inv_gain.detach().to("cpu").float()
+        return {
+            "format": "inverse/1",
+            "mode": "gain-homeostasis",  # 白化：每个神经元各自归位
+            "eta_gain": round(float(_eta_run), 4),
+            "gain": [round(float(x), 5) for x in _g.tolist()],
+            "n": int(_g.numel()),
+            "gain_mean": round(float(_g.mean()), 5),
+            "gain_std": round(float(_g.std()), 5),
+            "digest": hashlib.sha256(_g.numpy().tobytes()).hexdigest()[:16],
+        }
 
     def _body_digest(net_tuple) -> dict | None:
         """表达体摘要（B-1）：接线 `pre` 与权重 `wrec` 的哈希 + 形状。
@@ -3043,6 +3084,7 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
+            "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
@@ -3551,6 +3593,10 @@ def main() -> int:
             k_pools = _ep["k"]
             g_inh_eff = _ep["g_inh"]
             eta_gain_eff = _ep["eta_gain"]
+            # **ID-6**：增益自适应必须在读出窗里也跑（实测 3.13 → 4.37，曲线由衰减变平）。
+            # 传 >0 时历史期仍是同一个数（`eta_hist = 2.0 if eta_gain < 0 else eta_gain`），
+            # 只在 `eta_gain=-1` 那一档会改变历史期——所以这里统一取 ≥2.0 的正值。
+            _eta_run = eta_gain_eff if eta_gain_eff > 0.0 else 2.0
 
         # ---- **工具通道**（`--tool-rel`）：完全由她支配的外部模型 ----
         # 工具说的话是她的**输入**，不是她的发言 ⇒ 它骗她，是**工具在骗**，不是她在骗。
@@ -3716,6 +3762,7 @@ def main() -> int:
             except Exception:
                 pass
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
+            _gain_box: list = []  # 逆元装置的末态（写档案用）
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -3726,7 +3773,7 @@ def main() -> int:
                 k_pools,
                 beta_eff,
                 g_inh_eff,
-                eta_gain_eff,
+                _eta_run,  # 逆元装置：自发期也更新增益
                 hist_in=toks,
                 noise_sigma=_noise * dyn["s_noise"],
                 law=law or None,
@@ -3792,6 +3839,8 @@ def main() -> int:
                 # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
                 # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
                 early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
+                gain_start=_inv_gain,
+                gain_out=_gain_box,
                 early_len=int(args.latency_readout),
                 field_radius=radius_eff,
                 g_field=g_field_eff,
@@ -3836,6 +3885,8 @@ def main() -> int:
                     _v_ref = None
             else:
                 rates, snaps, _e = _out
+            if _gain_box:
+                _inv_gain = _gain_box[-1]
             _step_s = _time.perf_counter() - _t_step0
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
             print(f"  纪元 {absep}：动力学失败（{exc}），沿用上一纪元的窗口")
@@ -6171,6 +6222,7 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
+            "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量

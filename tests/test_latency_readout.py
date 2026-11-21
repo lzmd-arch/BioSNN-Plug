@@ -80,3 +80,39 @@ def test_field_modes_two_actually_changes_the_run():
     r1, _ = _run_modes(1)
     r2, _ = _run_modes(2)
     assert not torch.equal(r1, r2)
+
+
+def _run_gain(gain_start=None, want_out=True):
+    dev = "cpu"
+    net = build_pools(7, dev, 1, 0.0)
+    hist = make_family_hist(0, 11, 32, 4, dev, conc=1.0)
+    box = [] if want_out else None
+    rates, snaps, _e = run_spont(
+        7, 0.5, 0, 1.0, 0.02, dev, 1,
+        t_hist=32, t_spont=16, record_len=4, hist_in=hist, net=net,
+        eta_gain=1.0, gain_start=gain_start, gain_out=box,
+    )
+    return rates, snaps, box
+
+
+def test_gain_state_is_round_trippable():
+    """逆元装置的状态：能取出、能原样接回，且接回后逐位相同。"""
+    _r0, _s0, box = _run_gain()
+    assert box and box[0].shape == (1024,)
+    g = box[0]
+    assert float(g.mean()) > 1.05, "自适应打开后增益必须离开 1"
+    r1, s1, _ = _run_gain(gain_start=g)
+    r2, s2, _ = _run_gain(gain_start=g.clone())
+    assert torch.equal(r1, r2) and torch.equal(s1, s2), "同一个增益状态必须可复现"
+
+
+def test_gain_default_means_ones():
+    """`gain_start=None` 必须等价于显式传全 1（旧行为逐位不变）。
+
+    注意：不能断言"末态恒为 1"——历史期的增益自适应（`eta_hist=2.0`）本来就会改它，
+    那是 M6 的旧行为，不是新加的。
+    """
+    r0, s0, _ = _run_gain(gain_start=None)
+    r1, s1, _ = _run_gain(gain_start=torch.ones(1024))
+    assert torch.equal(r0, r1)
+    assert torch.equal(s0, s1)
