@@ -1529,6 +1529,14 @@ def main() -> int:
         help="**调试**：在这个纪元强行提一次宿主申请（-1 = 不自造触发）。",
     )
     ap.add_argument(
+        "--kb-read-every",
+        type=int,
+        default=25,
+        help="**她去读自己的知识库**（2026-11-21）：每 K 纪元按当前状态提一次查询，"
+        "把命中的标题压成 token 注入她的输入（与 `--self-trail` 同一条通路）。"
+        "0 = 不读。查询与命中都进 `kb_log` 与文件访问账。",
+    )
+    ap.add_argument(
         "--kb-root",
         type=_pathlib.Path,
         default=None,
@@ -2093,6 +2101,8 @@ def main() -> int:
     # 唯一取值口径被浮点抖动骗过，已否决）。
     _recent_D: list[float] = []
     restlessness = None
+    kb_log: list = []
+    kb_reads = 0
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
@@ -3041,6 +3051,8 @@ def main() -> int:
             "n_edit_fail": n_edit_fail,
             "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "kb_reads": kb_reads,
+            "kb_log": kb_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -3063,6 +3075,8 @@ def main() -> int:
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "kb_reads": kb_reads,
+            "kb_log": kb_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -3582,6 +3596,47 @@ def main() -> int:
             if _ti:
                 toks[-1, -len(_ti) :] = torch.tensor(_ti, device=toks.device)
                 trail_n += 1
+
+        # ---- **她读自己的知识库**（`--kb-read-every K`，2026-11-21）----
+        # 没有这一步，`E:/kb` 只是一个她永远不打开的书柜。
+        # 查询由**她自己的状态**决定（不是我们指定的关键词）：
+        #   平台/不息/中间 + 是否痛苦 + 最近的信号 —— 拼成一句，去她的库里搜。
+        if args.kb_read_every and absep and absep % max(1, int(args.kb_read_every)) == 0:
+            try:
+                from scripts import kb_tool as _kbt
+                from scripts.freedoms import trail_ids as _tids2
+
+                # 查询只用**这一行之前就已知**的量（`_distress` 在本纪元更晚才算出，踩过）
+                _q = f"{restlessness or '未知'} {'低维' if float(last_d) < 2 else '高维'}"
+                _hits = []
+                for _f in _kbt._iter_files(_kbt.ROOT / "kb"):
+                    try:
+                        _txt = _f.read_text(encoding="utf-8", errors="replace").lower()
+                    except Exception:
+                        continue
+                    _hit = sum(_txt.count(t.lower()) for t in _q.split() if t)
+                    if _hit:
+                        _hits.append((_hit, _f.relative_to(_kbt.ROOT).as_posix()))
+                _hits.sort(reverse=True)
+                _top = [h[1] for h in _hits[:2]]
+                # **读没读到都记账**：`hits: []` 也是一条事实（她查了，库里没有）
+                kb_reads += 1
+                kb_log.append({"epoch": absep, "q": _q, "hits": _top})
+                if _top:
+                    _line = "查:" + _q + " 见:" + " ".join(_top)
+                    _ti2 = _tids2(_line)
+                    if _ti2:
+                        toks[-1, -len(_ti2) :] = torch.tensor(_ti2, device=toks.device)
+                    # **读也要有账**：走 file_audit
+                    try:
+                        from scripts.file_audit import record as _fa
+
+                        for _p2 in _top:
+                            _fa("kb.read", str(_kbt.ROOT / _p2), extra=f"q={_q}")
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
         affect_action = "none"
         if args.affect_act:
@@ -5974,6 +6029,8 @@ def main() -> int:
             "n_edit_fail": n_edit_fail,
             "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "kb_reads": kb_reads,
+            "kb_log": kb_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -5996,6 +6053,8 @@ def main() -> int:
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
             "n_host_requests": n_host_requests,
+            "kb_reads": kb_reads,
+            "kb_log": kb_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
