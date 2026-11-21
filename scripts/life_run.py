@@ -974,6 +974,20 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--edit-veto-func",
+        type=int,
+        default=0,
+        help="**双边裁决**（2026-11-22 实测）：1 = 撤回时同时要求功能读数不退化。"
+        "FULL11 纪元 953–1002 三次改动把 D 从 1.006 抬到 1.05、却把对话可分辨从 1.048 压到 1.008。"
+        "0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
+        "--func-margin",
+        type=float,
+        default=0.005,
+        help="功能读数的容差（低于 sep_before − 这个量才判退化）",
+    )
+    ap.add_argument(
         "--g-field-boost",
         type=float,
         default=0.0,
@@ -4332,6 +4346,8 @@ def main() -> int:
         # ⇒ 默认要她等得起：`--edit-verify-epochs` 纪元，期间**不许再改**（一次只动一件事）。
         if edit_pending is not None and args.self_edit == 1 and (sig_segment or edit_pending.get("dyn")):
             edit_pending.setdefault("d_samples", []).append(float(d_now))
+            # **功能读数的"改前"快照**：只在第一次采样时记（此时 dialog_sep 是最近一次算出来的值）
+            edit_pending.setdefault("sep_before", dialog_sep)
             if len(edit_pending["d_samples"]) >= max(1, int(edit_pending.get("k", 1))):
                 _o = int(edit_pending["organ"])
                 _up = bool(edit_pending["up"])
@@ -4366,9 +4382,24 @@ def main() -> int:
                 # ⇒ 目标改动的验证窗口**从未生效**（FULL11 的 dyn_log：三次 goal 改动全是 kept=true、moved=0）。
                 # 目标改的是"她想成为什么"，没让 D 动就撤回——这条与器改写用哪种 veto 无关。
                 _goal_judge = edit_pending.get("dyn") == "goal"
+                # **双边裁决**（`--edit-veto-func 1`）：D 动了还不够，功能读数不许退化。
+                # 只有出现**新证据**（sep_before 与当前值都非空）时才判；没有新对话探针 ⇒ 不判。
+                _sep_b = edit_pending.get("sep_before")
+                _func_bad = bool(
+                    int(args.edit_veto_func) > 0
+                    and dialog_sep is not None
+                    and _sep_b is not None
+                    and float(dialog_sep) < float(_sep_b) - float(args.func_margin)
+                )
                 _revert = (
-                    ((_veto == "full") or _goal_judge) and _moved <= 0.0
+                    (((_veto == "full") or _goal_judge) and _moved <= 0.0)
+                    or (_func_bad and _moved <= float(args.func_margin))
                 ) or (_veto == "invariants" and _hard_bad)
+                if _func_bad:
+                    print(
+                        f"    [双边] 功能退化：对话可分辨 {float(_sep_b):.3f} → "
+                        f"{float(dialog_sep):.3f}（D 动了 {_moved:+.3f}）"
+                    )
                 _dyn_key = edit_pending.get("dyn")
                 if _dyn_key is None and 0 <= _o < 10**6:
                     me.update_credit(edit_credit, f"{_o}:{int(bool(_up))}", _moved)
