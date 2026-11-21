@@ -1,0 +1,9 @@
+{
+ "kind": "write",
+ "target": "D:\\Projects\\BioSNN-Plug\\sweep_results\\full\\FULL7\\requests\\note-00054.md",
+ "content": "# note @ epoch 54\n\n- D = 1.000（目标 2.200）\n- E = 0.850，损伤 0.00\n- 状态 drift，效价 0.62，唤醒 0.64\n- 信号 18.834\n\n我想要：",
+ "rationale": "note epoch=54 D=1.000",
+ "id": "20261121-202552-03dcf4",
+ "ts": 1795263952.626372,
+ "status": "proposed"
+}
