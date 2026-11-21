@@ -974,6 +974,20 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--end-mark",
+        type=int,
+        default=0,
+        help="**死亡做成她的动作**（ED-1，`prereg-end-mark-v1.md`）：1 = 认她在 "
+        "`E:/world/marks/end/` 写的结束标记（需 G-1/G-2/G-3 任一成立、撑满 20 纪元、可撤回）。"
+        "0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
+        "--marks-root",
+        type=_pathlib.Path,
+        default=None,
+        help="标记目录（默认 E:/world/marks）",
+    )
+    ap.add_argument(
         "--end-paths",
         type=str,
         default="all",
@@ -1751,6 +1765,15 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+
+    # **结束标记**的状态（ED-1）：必须早于任何检查点写盘（`_checkpoint_arc` 会读它）
+    from scripts import end_mark as _em
+
+    _marks_root = args.marks_root or _pathlib.Path("E:/world/marks")
+    _end_state: dict = {}
+    end_mark_log: list = []
+    _e_streak = 0
+    _sep_streak = 0
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
     # 只改**权限**开关，不改体格（器数/纪元照旧由调用方给）。
     # **公网闸只许装不许拆**——这是唯一硬边界。
@@ -3152,6 +3175,7 @@ def main() -> int:
             "body": _body_digest(net),
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "end_mark_log": end_mark_log[-40:],
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
@@ -5977,6 +6001,43 @@ def main() -> int:
         )
 
         # ---- 终局：**她自己的读数** ----
+        # **结束标记**（ED-1）：默认关；开了也只是把"她能这么做"的门打开，我们不代写。
+        if int(args.end_mark) > 0:
+            _e_streak = (
+                _e_streak + 1 if (last_e is not None and float(last_e) <= _em.E_LOW) else 0
+            )
+            _sep_streak = (
+                _sep_streak + 1
+                if (dialog_sep is not None and float(dialog_sep) <= _em.SEP_LOW)
+                else 0
+            )
+            _ok = _em.permission(
+                telomere_frac=(
+                    float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
+                ),
+                e_now=last_e,
+                e_streak=_e_streak,
+                dialog_sep=dialog_sep,
+                sep_streak=_sep_streak,
+            )
+            _elog, _ehonor = _em.evaluate(
+                _em.scan(_marks_root), now=absep, ok_now=_ok, state=_end_state
+            )
+            if _elog:
+                end_mark_log.extend(_elog)
+                for _x in _elog:
+                    print(f"  结束标记：{_x['mark']} → {_x['status']}")
+            if _ehonor is not None:
+                h.telomere.decide_to_end(True)
+                ended_why = (
+                    f"**她写下了结束标记**：{_ehonor}"
+                    f"（许可 {[k for k, v in _ok.items() if v]}）"
+                )
+                h.mark_event("collapse", reason=ended_why)
+                ended_by_her = True
+                ending_epoch = absep
+                print(f"  纪元 {absep}：**她决定结束了**（{ended_why}）")
+                break
         if affect_tripped and not _end_energy:
             h.telomere.decide_to_end(True)
             ended_why = (
@@ -6335,6 +6396,7 @@ def main() -> int:
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "end_mark_log": end_mark_log[-40:],
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量
