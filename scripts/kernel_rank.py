@@ -40,6 +40,46 @@ def main() -> int:
     ap.add_argument("--arc", type=pathlib.Path, required=True)
     ap.add_argument("--families", type=int, default=8)
     ap.add_argument("--t", type=int, default=512)
+    ap.add_argument(
+        "--same-world",
+        action="store_true",
+        help="噪声地板控制：所有族都用同一个主导符号（只换抽样种子）⇒ 量到的秩全是噪声",
+    )
+    ap.add_argument(
+        "--multiscale",
+        type=str,
+        default="",
+        help="逗号分隔的多个自发窗长度（例：4,16,64,512）⇒ 特征按窗口拼接后再算核；空 = 单窗",
+    )
+    ap.add_argument(
+        "--t-hist",
+        type=int,
+        default=0,
+        help="历史期长度（0 = 与 --t 相同）；把它固定、只改 --t 才能分辨\"输入看得少\"与\"动力学忘得快\"",
+    )
+    ap.add_argument("--conc", type=float, default=0.7, help="族内主导符号的集中度（1.0 = 纯 one-hot）")
+    ap.add_argument(
+        "--concs",
+        type=str,
+        default="",
+        help="逗号分隔的集中度列表，每 8 个族换一个（例：1.0,0.3,0.6,0.15）；给了它 --conc/--conc2 就不起作用",
+    )
+    ap.add_argument(
+        "--conc2",
+        type=float,
+        default=None,
+        help="族数 >8 时后半批用的集中度（None = 与 --conc 相同；0.3 ⇒ 一半均匀一半尖峰）",
+    )
+    ap.add_argument("--g-field", type=float, default=None, help="覆盖全局场耦合（None = 引擎默认）")
+    ap.add_argument("--inh-frac", type=float, default=0.0, help="抑制性神经元比例（E/I 平衡）")
+    ap.add_argument("--hetero-tau", type=float, default=0.0, help="膜时间常数异质性")
+    ap.add_argument("--stdp", type=float, default=0.0, help="STDP 强度（学习）")
+    ap.add_argument(
+        "--ortho",
+        type=int,
+        default=0,
+        help="1 = 把**用到的那些符号**的输入权重做 QR 正交化（解析构造，不是抽签）",
+    )
     a = ap.parse_args()
     d = json.loads(a.arc.read_text(encoding="utf-8"))
     body = d.get("body") or {}
@@ -53,17 +93,59 @@ def main() -> int:
     w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
     pre = torch.tensor(body["pre"], dtype=torch.long).reshape(base[1].shape)
     wrec = torch.tensor(body["wrec"], dtype=torch.float32).reshape(base[2].shape)
+    if a.ortho:
+        # **QR 正交化输入行**（2026-11-22，抄 Semprea V2 的"解析构造"）：
+        # 随机抽的 V×N 行彼此高度相关 ⇒ 不同 token 的驱动几乎同向 ⇒ 核退化。
+        # 把前 n_sym 行正交化，等于让每个符号占一个独立方向。
+        n_sym = 8
+        q, _ = torch.linalg.qr(w_in[:n_sym].T)  # (N, n_sym)
+        w_in = w_in.clone()
+        w_in[:n_sym] = q.T * (w_in[:n_sym].norm(dim=1, keepdim=True).mean())
     net = (w_in, pre, wrec, base[3])
+
+    _scales = [int(x) for x in a.multiscale.split(",") if x.strip()] or [a.t]
+
+    def _measure(fam: int, t_spont: int) -> torch.Tensor:
+        """跑一族、一个自发窗，返回它们在该窗上的均值发放率 (N,)。"""
+        if a.concs:
+            _cl = [float(x) for x in a.concs.split(",") if x.strip()]
+            _c = _cl[(fam // 8) % len(_cl)]
+        else:
+            _c = a.conc if (a.conc2 is None or fam < 8) else a.conc2
+        _th = a.t_hist or max(_scales)  # 历史长度不随窗变，否则比较的是两件事
+        _dom = 0 if a.same_world else fam % 8
+        hist = make_family_hist(_dom, 1000 + fam, _th, 4, dev, conc=_c)
+        _kw = {} if a.g_field is None else {"g_field": float(a.g_field)}
+        _kw.update(
+            inh_frac=float(a.inh_frac),
+            hetero_tau=float(a.hetero_tau),
+            stdp=float(a.stdp),
+        )
+        rates, _snaps, _ = run_spont(
+            net_seed, 0.5, 0, 1.0, 0.02, dev, k0,
+            t_hist=_th, t_spont=t_spont,
+            record_len=128, hist_in=hist, net=net, **_kw,
+        )
+        return rates.mean(dim=0)
 
     feats = []
     for fam in range(a.families):
-        hist = make_family_hist(fam, 1000 + fam, a.t, 4, dev)
-        rates, _snaps, _ = run_spont(
-            net_seed, 0.5, 0, 1.0, 0.02, dev, k0, t_hist=a.t, t_spont=a.t,
-            record_len=128, hist_in=hist, net=net,
+        # **多时间尺度读出**（2026-11-22）：秩随自发窗增长而衰减（4→512 时 4.42→3.09），
+        # 说明"世界"的信息在早期最全、之后被动力学收拢。只用末窗等于把早期信息扔掉。
+        # 这里把多个窗口的率特征**拼接**成一个更高维的 φ —— 核是相对 φ 定义的。
+        # 每个尺度先各自归一化：否则末窗的绝对值（~0.15）会把早期（~0.007）压成噪声
+        _blocks = [_measure(fam, ts) for ts in _scales]
+        feats.append(
+            torch.cat([b / b.norm().clamp(min=1e-24) for b in _blocks])
         )
-        feats.append(rates.mean(dim=0))  # (N,)
-    r_feats = torch.stack(feats)  # (K, N)
+    r_feats = torch.stack(feats)
+    # **诊断**（2026-11-22）：秩低有两种成因——特征确实同向，或特征全是零/常数被归一化糊成同一个。
+    # 把每一族的均值发放率打出来，才能把这两种分开。
+    for i, row in enumerate(r_feats.tolist()):
+        mu = sum(row) / max(len(row), 1)
+        print(f"  族 {i}: 均值发放 {mu:.6f}｜范数 {float(torch.tensor(row).norm()):.4f}")
+    print(f"  各族均值发放率范围 {min(float(r.mean()) for r in r_feats):.6f}"
+          f" – {max(float(r.mean()) for r in r_feats):.6f}")  # (K, N)
     rn = r_feats / r_feats.norm(dim=1, keepdim=True).clamp(min=1e-24)
     gram = rn @ rn.T
     off = gram - torch.eye(len(feats)) * gram.diagonal()
