@@ -51,6 +51,18 @@ def _iter_files(base: _pathlib.Path):
             yield p
 
 
+def _audit(kind: str, path: str, mode: str = "") -> None:
+    """记账。**两种导入都试**：作为脚本跑时 `scripts.` 前缀不存在（踩过，静默失败）。"""
+    try:
+        try:
+            from scripts.file_audit import record as _seen
+        except ImportError:
+            from file_audit import record as _seen
+        _seen(kind, str(path), mode=mode)
+    except Exception:
+        pass
+
+
 def cmd_search(q: str, k: int) -> int:
     terms = [t for t in re.split(r"\s+", q.strip()) if t]
     if not terms:
@@ -67,6 +79,7 @@ def cmd_search(q: str, k: int) -> int:
         if hits:
             scored.append((hits, p.relative_to(ROOT).as_posix(), len(text)))
     scored.sort(reverse=True)
+    _audit("kb.search", f"{ROOT / 'kb'}?q={q}&hits={len(scored)}")
     for hits, rel, size in scored[:k]:
         print(f"{hits:4d}  {rel}  ({size} 字节)")
     if not scored:
@@ -82,6 +95,7 @@ def cmd_read(rel: str) -> int:
     if p.stat().st_size > MAX_BYTES:
         print("文件太大")
         return 2
+    _audit("kb.read", str(p))
     sys.stdout.write(p.read_text(encoding="utf-8", errors="replace"))
     return 0
 
@@ -98,6 +112,7 @@ def cmd_write(rel: str, content: str) -> int:
     tmp = p.with_suffix(p.suffix + ".tmp")
     tmp.write_text(content, encoding="utf-8", newline="\n")
     tmp.replace(p)
+    _audit("kb.write", str(p), mode="w")
     print(f"已写：{p.relative_to(ROOT).as_posix()}（{len(content)} 字）")
     return 0
 

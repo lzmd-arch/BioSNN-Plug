@@ -4245,6 +4245,9 @@ def main() -> int:
                     elif str(_dyn_key).startswith("law:"):
                         law[str(_dyn_key)[4:]] = float(edit_pending["old"])
                         _rev_to = round(float(edit_pending["old"]), 3)
+                    elif _dyn_key == "goal":
+                        goal_d_star = float(edit_pending["old"])
+                        _rev_to = round(float(edit_pending["old"]), 3)
                     elif _dyn_key in dyn:
                         dyn[_dyn_key] = float(edit_pending["old"])
                         _rev_to = round(float(edit_pending["old"]), 3)
@@ -4384,6 +4387,26 @@ def main() -> int:
                 goal_d_star = _g_new
                 _goal_epoch = absep
                 n_goal_edits += 1
+                # **目标改动要进验证窗口**（2026-11-21 修棘轮）：原来只按效价正负抬/降，
+                # 她的效价长期为正 ⇒ 一路抬到上限 8.0，而她的 D 同时塌到 1.0（FULL6 实测）。
+                # 现在和器改写一样：k 个纪元后看 D 有没有朝新目标动，没动就**撤回目标**。
+                edit_pending = {
+                    "organ": -1,
+                    "up": bool(_g_new > _g_old),
+                    "d_before": float(d_now),
+                    "want": 1 if _g_new > _g_old else -1,
+                    "k": max(1, int(verify_k)),
+                    "d_samples": [],
+                    "trigger": "signal" if reading.signal > 1.0 else "distress",
+                    "edit_idx": len(edits) - 1,
+                    "dyn": "goal",
+                    "old": float(_g_old),
+                    "log": "dyn",
+                    "log_idx": len(dyn_log),
+                }
+                dyn_log.append(
+                    {"epoch": absep, "key": "goal", "from": round(_g_old, 3), "to": round(_g_new, 3)}
+                )
                 goal_log.append(
                     {
                         "epoch": absep,

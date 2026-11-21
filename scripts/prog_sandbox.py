@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -143,6 +144,10 @@ def run(
     ——那一次只受超时约束，调用方应当据此拒绝执行危险命令。
     """
     env = {k: os.environ[k] for k in _MIN_ENV if k in os.environ}
+    # **给她跑的 Python 挂上文件访问记账**（2026-11-21）：`sitecustomize.py` 放在
+    # 她自己的 programs 目录，靠 PYTHONPATH 自动加载，记 open/os.open/Path.open。
+    # 只覆盖 Python 层；C 扩展绕过系统调用记不到——这条写在 `file_audit.py` 里。
+    env["PYTHONPATH"] = str(pathlib.Path(os.environ.get("QIANSUI_KB", "E:/")) / "programs")
     t0 = time.perf_counter()
     handle = _make_job(mem_mb, max_procs)
     # 命令来自审计通道（人批之后），不是用户输入直通
