@@ -2838,3 +2838,21 @@ G1c 在 **12941 纪元**还是死于同一个 `device-side assert`；FULL6 在 *
 两者都叫归一化，方向相反；`Gram→I` 要的是**逐坐标正交化**，不是整体缩放。
 
 判据 ID-6a..d 已写进 `design-inverse-device.md §12.5`。
+
+---
+
+## EP 逆元装置接进生命环；档案馆从 3 件变 4 件（2026-11-22）
+
+**接线**（worktree `kernel-readout`，未合 main）：
+- `run_spont` 的 `eta_gain` 传 ≥2.0 的正值 ⇒ **自发期也更新逐神经元增益**（历史期逐位不变）；
+- 新增 `gain_start` / `gain_out`：增益向量作为**状态**进出引擎。
+
+**档案**：检查点与终档都带 `"inverse"` 块
+（`mode: gain-homeostasis`、`eta_gain`、1024 维 `gain`、均值/标准差/摘要）；
+`--restore` 按 `inverse.gain` 接回，形状不符则从全 1 重建。**出生档案也带配置**（`state: "unborn"`）。
+
+**烟雾**：写档 → 接回，日志打印"逆元装置：接回增益向量（1024 维，均值 3.3641）"；
+17 条测试全过（新增两条守卫：状态可复现；`gain_start=None ≡ 全 1`）。
+
+**为什么不立刻合 main**：FULL11 还在跑，`supervise.py` 会从磁盘重启；
+此刻合进去等于**在寿命中途换掉她的动力学**。等这批跑完再合。
