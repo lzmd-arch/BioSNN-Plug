@@ -2072,6 +2072,7 @@ def main() -> int:
     # **读数卡死检测**（2026-11-21）：FULL4 换档后 D 被逐位冻结 80 个纪元、随后整体归零。
     # 那不是物理状态，是读数或引擎接线坏了。连续 5 个纪元逐位相同就报警。
     _stall = {"d": None, "f": None, "n": 0}
+    _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
     _goal_epoch = -1
@@ -4635,6 +4636,12 @@ def main() -> int:
             else:
                 _stall["n"] = 0
                 _stall["d"], _stall["f"] = _d_now, _f_now
+            # **静默检测**（2026-11-21）：FULL5b 出现过 `firing=0.0` 而 `D≈2.9` 的读数——
+            # 不发放却还有维度。若连续 5 个纪元发放为 0，那是"哑了"，不是"安静"。
+            _silent["n"] = _silent["n"] + 1 if _f_now == 0.0 else 0
+            if _silent["n"] == 4:
+                print(f"  ⚠ 连续 5 个纪元发放为 0（D={_d_now}）——她哑了，不是安静")
+                h.mark_event("readout_silent", reason=f"D={_d_now}")
             if _stall["n"] == 4:
                 print(
                     f"  ⚠ 读数卡死：D={_d_now}、发放={_f_now} 已连续 5 个纪元逐位相同"
