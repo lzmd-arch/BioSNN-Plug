@@ -116,3 +116,14 @@ def test_gain_default_means_ones():
     r1, s1, _ = _run_gain(gain_start=torch.ones(1024))
     assert torch.equal(r0, r1)
     assert torch.equal(s0, s1)
+
+
+def test_boost_resolution_order():
+    """第四件的「可恢复」：命令行 > 接回的档案 > 1.0（0.0 是「没给」的哨兵）。"""
+    from scripts.life_run import _resolve_boost
+
+    assert _resolve_boost(4.0, {"g_field_boost": 2.0}) == 4.0
+    assert _resolve_boost(0.0, {"g_field_boost": 2.0}) == 2.0
+    assert _resolve_boost(0.0, {}) == 1.0
+    assert _resolve_boost(0.0, None) == 1.0
+    assert _resolve_boost(0.0, {"g_field_boost": "坏值"}) == 1.0

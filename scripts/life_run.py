@@ -744,6 +744,22 @@ def code_commit() -> str:
     return _CODE_COMMIT
 
 
+def _resolve_boost(cli_value: float, archived: dict | None) -> float:
+    """场强倍率的**来源优先级**：命令行 > 接回的档案 > 1.0。
+
+    单独拎出来是为了能单测——`0.0` 是"没给"的哨兵，不是"关掉场"。
+    """
+    v = float(cli_value or 0.0)
+    if v > 0.0:
+        return v
+    arc_v = (archived or {}).get("g_field_boost")
+    try:
+        a = float(arc_v) if arc_v is not None else 0.0
+    except (TypeError, ValueError):
+        a = 0.0
+    return a if a > 0.0 else 1.0
+
+
 def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> list[str]:
     """**铁律执行器**：两份档案，写完各自读回比对；任一失败就抛 `SystemExit`。
 
@@ -960,10 +976,10 @@ def main() -> int:
     ap.add_argument(
         "--g-field-boost",
         type=float,
-        default=1.0,
+        default=0.0,
         help="**逆元装置的第二个旋钮**（ID-7）：全局场强度的倍率。"
         "与逐神经元增益自适应**协同**——实测 η=2 时 g×4 把末段核秩从 3.13 抬到 5.86。"
-        "1.0 = 旧行为逐位不变",
+        "**0 = 未指定**：从接回的档案里取，没有就 1.0（= 旧行为逐位不变）",
     )
     ap.add_argument(
         "--archive-out",
@@ -2920,6 +2936,11 @@ def main() -> int:
                 )
         except Exception as _e:
             print(f"  逆元装置接回失败（{type(_e).__name__}），从全 1 重建")
+    # **第四件要「可恢复」，不只是「可存档」**：boost 是本轮新加的机制配置，
+    # 命令行没给（哨兵 0）就从接回的档案里取；两边都没有才回落到 1.0。
+    args.g_field_boost = _resolve_boost(args.g_field_boost, _inv0)
+    if args.restore is not None and float(args.g_field_boost) != 1.0:
+        print(f"  逆元装置：场强倍率接回 {float(args.g_field_boost):.3f}")
     _parent_digest = (_ms0.get("digest") if _ms0 else None) or mindsea_box.get("digest")
     _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
     _parent_branch = _ms0.get("branch_id") if _ms0 else None
