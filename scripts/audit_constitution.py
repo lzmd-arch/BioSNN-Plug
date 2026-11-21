@@ -251,6 +251,30 @@ def _(c):
     return UNENF, "有多峰读数，但现有档案里没有 5/8 的记录（要等新个体）"
 
 
+@check("本体", "档案四件齐：基因组 / 表达体 / 意识海 / 逆元装置", "—")
+def _(c):
+    """**逆元装置 2026-11-22 才升为第四件** ⇒ 老档三件齐是历史事实，不是违规。
+    判读要把"新旧"分开：新档必须四件齐；老档缺第四件记为"历史档"。
+    """
+    arcs = c["archives"]
+    if not arcs:
+        return UNENF, "没有档案可查"
+    full = old = 0
+    for d in arcs:
+        three = bool(
+            (d.get("sig") or d.get("genome"))
+            and d.get("body")
+            and d.get("mindsea")
+        )
+        if d.get("inverse"):
+            full += 1
+        elif three:
+            old += 1
+    if full:
+        return LIVE, f"四件齐 {full} 份；三件的历史档 {old} 份"
+    return VIOL, f"四件齐 0 份；全部 {old} 份都是三件的历史档"
+
+
 @check("5.4", "D 与多峰维（BC）同读", "D1")
 def _(c):
     src = c["life_src"]
