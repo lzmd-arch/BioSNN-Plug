@@ -1055,6 +1055,15 @@ def main() -> int:
         help="**维数估计的抽样上限**。默认 1024；上千维的极端测试要抬到 ≥4000",
     )
     ap.add_argument(
+        "--latency-readout",
+        type=int,
+        default=0,
+        metavar="K",
+        help="早读第二读出（KRL-1，预注册 research/sel/prereg-kernel-readout-v1.md）："
+        "K>0 时把快照改成输入撤去后的**前 K 步**，算 d_latency 写进日志；**不参与任何控制回路**。"
+        "0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
         "--record-phase",
         choices=("spont", "input"),
         default="spont",
@@ -1489,7 +1498,7 @@ def main() -> int:
         default=0,
         help="**N 归她**（2026-11-21）：她自己决定神经元数，按整数格点换档"
         "（L ∈ 16/24/32/40/48/56/64）。上限由这台电脑**当场实测**："
-        "每纪元耗时外推 ≤60 s、显存占用 ≤可用量的 80%，且不超过 `--n-max`。",
+        "每纪元耗时外推 ≤60 s、显存占用 ≤可用量的 80%%，且不超过 `--n-max`。",
     )
     ap.add_argument(
         "--n-max",
@@ -3706,6 +3715,7 @@ def main() -> int:
                     toks = toks.clamp_(0, _V - 1)
             except Exception:
                 pass
+            _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -3779,6 +3789,10 @@ def main() -> int:
                 return_state=bool(args.carry_state),
                 net=_net_view(),
                 record_len=REC,
+                # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
+                # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
+                early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
+                early_len=int(args.latency_readout),
                 field_radius=radius_eff,
                 g_field=g_field_eff,
                 g_local=g_local_eff,
@@ -4039,6 +4053,17 @@ def main() -> int:
         else:
             d_now = expand_dim(rates)
         last_d = float(d_now)
+        # **早读第二读出**（KRL-1）：与 `--dim-mode time` 同口径（同一条 expand_dim_time），
+        # **只差窗口**——一个是末段 REC 步，一个是输入撤去后前 K 步。
+        # 不参与任何控制回路：目标、信用、病理、三态都**不看它**。
+        d_latency = None
+        if int(args.latency_readout) > 0 and len(_early_snaps) > 1:
+            # **必须与 D 用同一把尺**：D 走哪个分支，它就跟着走哪个分支，
+            # 只差窗口（前 K 步 vs 末段）。否则比的是两个不同的量（实测差了一倍多）。
+            _es = torch.stack(_early_snaps, 2)
+            d_latency = (
+                expand_dim_time(_es) if args.dim_mode == "time" else expand_dim(_es.mean(2))
+            )
         lit = None
         if args.lit_readouts:
             lit = spin_glass_overlap(snaps, rates, fam_buf, fam)
@@ -5437,7 +5462,17 @@ def main() -> int:
             or absep % 10 == 0
         ):
             diagnostics.append(
-                {"epoch": absep, "grade": _grade, **diagnosis(_ms_state, d_now, last_firing, lesions, last_e, dialog_sep)}
+                {
+                    "epoch": absep,
+                    "grade": _grade,
+                    **diagnosis(
+                        _ms_state, d_now, last_firing, lesions, last_e, dialog_sep
+                    ),
+                    # 早读第二读出（KRL-1）；K=0 时恒为 None
+                    "d_latency": (
+                        None if d_latency is None else round(float(d_latency), 4)
+                    ),
+                }
             )
             if len(diagnostics) > 20:
                 diagnostics.pop(0)
@@ -5500,6 +5535,8 @@ def main() -> int:
         obs = {
             "epoch": absep,
             "D": d_now,
+            # **早读第二读出**（KRL-1）：K=0 时恒为 None（旧日志逐位不变）
+            "d_latency": (None if d_latency is None else round(float(d_latency), 4)),
             "S": round(rc["vN_entropy"], 6) if rc else 0.0,  # law=instrument 数值守卫
             "Q": 0.0,
             "C": round(rc["coherence"], 6) if rc else 0.0,  # law=instrument 数值守卫

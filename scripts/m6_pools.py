@@ -172,6 +172,8 @@ def run_spont(
     v_init: str = "zeros",
     v_start: torch.Tensor | None = None,
     record_phase: str = "spont",
+    early_out: list | None = None,  # 早读旁路：调用方给的 list，收前 early_len 步的快照
+    early_len: int = 0,
     # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
     # 默认 0 ⇒ 旧行为**逐位不变**。
     pool_cross: float = 0.0,  # 来自其他池的抑制（winner-take-all 强度）
@@ -738,6 +740,10 @@ def run_spont(
                 gain = torch.clamp(gain * torch.exp(eta_gain * (f_target - f_i)), 0.2, 5.0)
         if step < record_len:
             early += z
+            # **早读旁路**（KRL-1）：调用方自带一个 list 时，把前 `early_len` 步的快照塞进去。
+            # **不碰 `snaps` / `rates`** —— 旧路径逐位不变，D 也不会被它改。
+            if early_out is not None and step < early_len:
+                early_out.append(z)
         if step >= t_spont - T_LATE:
             rates += z
         if record_phase == "spont" and step >= t_spont - record_len:
