@@ -131,6 +131,13 @@ def main() -> int:
         print("这份档案没有机体（终档在崩溃后写的话就没有）")
         return 2
     dev = "cpu"
+    # **档案是会被覆盖的活文件**（她每 40 纪元写一次检查点）⇒ 必须把"测的是哪一版"打出来，
+    # 否则跨批次比较会把"她长大了"当成"参数变了"。踩过一次：同一配置两小时前 5.87、两小时后 5.38。
+    print(
+        f"  档案版本：epochs_lived={d.get('epochs_lived')} "
+        f"｜wrec_mean={(d.get('body') or {}).get('wrec_mean')} "
+        f"｜w_in_norm={(d.get('body') or {}).get('w_in_norm')}"
+    )
     net_seed = int(d.get("net_seed") or 0)
     k0, b0 = 4, 0.0
     base = build_pools(net_seed, dev, k0, b0)
