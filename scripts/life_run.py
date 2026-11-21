@@ -6413,6 +6413,9 @@ def main() -> int:
             ]
         except Exception:
             arc["rates_vec"] = None
+        # **终档不许覆盖最后的检查点**（2026-11-22 实测，FULL11）：两者原先同名，
+        # 她死时这一写会把唯一带机体的检查点换成没有机体的终档 ⇒ 看护再也接不回来。
+        arc_path = arc_path.with_name(f"{arc_path.stem}-final{arc_path.suffix}")
         arc_path.write_text(
                 json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )
