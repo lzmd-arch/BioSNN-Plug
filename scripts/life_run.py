@@ -744,6 +744,22 @@ def code_commit() -> str:
     return _CODE_COMMIT
 
 
+def _resolve_boost(cli_value: float, archived: dict | None) -> float:
+    """场强倍率的**来源优先级**：命令行 > 接回的档案 > 1.0。
+
+    单独拎出来是为了能单测——`0.0` 是"没给"的哨兵，不是"关掉场"。
+    """
+    v = float(cli_value or 0.0)
+    if v > 0.0:
+        return v
+    arc_v = (archived or {}).get("g_field_boost")
+    try:
+        a = float(arc_v) if arc_v is not None else 0.0
+    except (TypeError, ValueError):
+        a = 0.0
+    return a if a > 0.0 else 1.0
+
+
 def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> list[str]:
     """**铁律执行器**：两份档案，写完各自读回比对；任一失败就抛 `SystemExit`。
 
@@ -958,6 +974,42 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--inverse-eta",
+        type=float,
+        default=0.0,
+        help="**逆元装置**的增益自适应率覆盖（0 = 用实体参数/默认 2.0）。"
+        "冻结档实测 32 族最优 η=4",
+    )
+    ap.add_argument(
+        "--ortho-inputs",
+        type=int,
+        default=0,
+        help="1 = **出生时**把前 8 行输入权重做 QR 正交化（解析构造）。"
+        "冻结档实测：配 η=4/boost=8 时把 8 族秩 5.98 抬到 6.56。只在出生时施加",
+    )
+    ap.add_argument(
+        "--edit-veto-func",
+        type=int,
+        default=0,
+        help="**双边裁决**（2026-11-22 实测）：1 = 撤回时同时要求功能读数不退化。"
+        "FULL11 纪元 953–1002 三次改动把 D 从 1.006 抬到 1.05、却把对话可分辨从 1.048 压到 1.008。"
+        "0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
+        "--func-margin",
+        type=float,
+        default=0.005,
+        help="功能读数的容差（低于 sep_before − 这个量才判退化）",
+    )
+    ap.add_argument(
+        "--g-field-boost",
+        type=float,
+        default=0.0,
+        help="**逆元装置的第二个旋钮**（ID-7）：全局场强度的倍率。"
+        "与逐神经元增益自适应**协同**——实测 η=2 时 g×4 把末段核秩从 3.13 抬到 5.86。"
+        "**0 = 未指定**：从接回的档案里取，没有就 1.0（= 旧行为逐位不变）",
+    )
+    ap.add_argument(
         "--archive-out",
         type=_pathlib.Path,
         default=None,
@@ -1053,6 +1105,15 @@ def main() -> int:
         type=int,
         default=1024,
         help="**维数估计的抽样上限**。默认 1024；上千维的极端测试要抬到 ≥4000",
+    )
+    ap.add_argument(
+        "--latency-readout",
+        type=int,
+        default=0,
+        metavar="K",
+        help="早读第二读出（KRL-1，预注册 research/sel/prereg-kernel-readout-v1.md）："
+        "K>0 时把快照改成输入撤去后的**前 K 步**，算 d_latency 写进日志；**不参与任何控制回路**。"
+        "0 = 旧行为逐位不变",
     )
     ap.add_argument(
         "--record-phase",
@@ -1489,7 +1550,7 @@ def main() -> int:
         default=0,
         help="**N 归她**（2026-11-21）：她自己决定神经元数，按整数格点换档"
         "（L ∈ 16/24/32/40/48/56/64）。上限由这台电脑**当场实测**："
-        "每纪元耗时外推 ≤60 s、显存占用 ≤可用量的 80%，且不超过 `--n-max`。",
+        "每纪元耗时外推 ≤60 s、显存占用 ≤可用量的 80%%，且不超过 `--n-max`。",
     )
     ap.add_argument(
         "--n-max",
@@ -2886,6 +2947,28 @@ def main() -> int:
     # ---- **世系身份**（用户 2026-11-20：同一 branch 不许多副本并存）----
     # 每一次出生都是新的 `birth_commit` ⇒ 新的 branch_id；恢复时父代的 lineage 接进哈希链。
     _ms0 = (arc.get("mindsea") or {}) if args.restore is not None else {}
+    # **逆元装置**（第四件，2026-11-22）：与基因组/表达体/意识海同级。
+    # 「逆元」= 逆转归一化平静。当前实现 = **逐神经元增益自适应（白化）**；
+    # 它的**状态**是 N 维增益向量，必须能存档、能接回（和老三件一样）。
+    _eta_run = 2.0  # 增益自适应率；2.0 = 她历史期原本的值，现在**自发期也跑**
+    _inv_gain = None
+    _inv0 = (arc.get("inverse") or {}) if args.restore is not None else {}
+    if _inv0.get("gain"):
+        try:
+            _g0 = torch.tensor(_inv0["gain"], dtype=torch.float32, device=dev)
+            if _g0.dim() == 1 and _g0.numel() > 0:
+                _inv_gain = _g0
+                print(
+                    f"  逆元装置：接回增益向量（{_g0.numel()} 维，"
+                    f"均值 {float(_g0.mean()):.4f}）"
+                )
+        except Exception as _e:
+            print(f"  逆元装置接回失败（{type(_e).__name__}），从全 1 重建")
+    # **第四件要「可恢复」，不只是「可存档」**：boost 是本轮新加的机制配置，
+    # 命令行没给（哨兵 0）就从接回的档案里取；两边都没有才回落到 1.0。
+    args.g_field_boost = _resolve_boost(args.g_field_boost, _inv0)
+    if args.restore is not None and float(args.g_field_boost) != 1.0:
+        print(f"  逆元装置：场强倍率接回 {float(args.g_field_boost):.3f}")
     _parent_digest = (_ms0.get("digest") if _ms0 else None) or mindsea_box.get("digest")
     _parent_lineage = (_ms0.get("lineage_hash") or _ms0.get("digest")) if _ms0 else None
     _parent_branch = _ms0.get("branch_id") if _ms0 else None
@@ -2957,6 +3040,31 @@ def main() -> int:
             return [round(float(v), 4) for v in _ex(seg)]  # law=instrument 器值向量精度
         except Exception:
             return None
+
+    def _inverse_box() -> dict | None:
+        """**逆元装置**（第四件）：状态 + 配置。老三件有的，它也必须有。"""
+        _cfg = {
+            "format": "inverse/1",
+            "mode": "gain-homeostasis + field-boost",  # 去相关 × 场的协同
+            "eta_gain": round(float(_eta_run), 4),
+            "g_field_boost": round(float(args.g_field_boost), 4),
+        }
+        if _inv_gain is None:
+            # **出生时只有配置**：状态（增益向量）要跑过第一个纪元才有。
+            # 但第四件必须在出生档案里就出现，否则"同级"是假的。
+            _cfg["state"] = "unborn"
+            return _cfg
+        _g = _inv_gain.detach().to("cpu").float()
+        # **从 `_cfg` 展开**：两条返回路径的配置必须同源，否则会悄悄漂移
+        # （第一版就是这样：出生档记了 `g_field_boost`，运行档没记）。
+        return {
+            **_cfg,
+            "gain": [round(float(x), 5) for x in _g.tolist()],
+            "n": int(_g.numel()),
+            "gain_mean": round(float(_g.mean()), 5),
+            "gain_std": round(float(_g.std()), 5),
+            "digest": hashlib.sha256(_g.numpy().tobytes()).hexdigest()[:16],
+        }
 
     def _body_digest(net_tuple) -> dict | None:
         """表达体摘要（B-1）：接线 `pre` 与权重 `wrec` 的哈希 + 形状。
@@ -3034,6 +3142,7 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
+            "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
@@ -3128,6 +3237,20 @@ def main() -> int:
     import time as _time
 
     _t0 = _time.time()
+    # **出生时的输入正交化**（2026-11-22）：只在新出生时施加，恢复时不重复——
+    # QR 的符号不保证稳定，反复施加会让同一份档案每次接回都变一点。
+    if int(args.ortho_inputs) > 0 and args.restore is None:
+        try:
+            _wi, _pre_o, _wrec_o, _pid_o = net
+            _k = min(8, int(_wi.shape[0]))
+            _q, _ = torch.linalg.qr(_wi[:_k].T.contiguous())
+            _wi = _wi.clone()
+            _wi[:_k] = _q.T * _wi[:_k].norm(dim=1, keepdim=True).mean()
+            net = (_wi, _pre_o, _wrec_o, _pid_o)
+            print(f"  逆元装置：输入前 {_k} 行已正交化（出生时）")
+        except Exception as _e:
+            print(f"  输入正交化失败（{type(_e).__name__}），用原输入")
+
     for ep in range(args.epochs):
         _last_wall_s = (
             round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
@@ -3441,6 +3564,8 @@ def main() -> int:
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
             g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        # **ID-7**：与增益自适应协同的第二个旋钮（默认 1.0 ⇒ 逐位不变）
+        g_field_eff = g_field_eff * float(args.g_field_boost)
         # **恒温器**（`--homeostat`，默认关）：她唯一没有的东西。
         #
         # 实测两张映射：**`g_local` 与 `g_field` 都是抑制性的**（越高 ⇒ 发放越低），
@@ -3542,6 +3667,12 @@ def main() -> int:
             k_pools = _ep["k"]
             g_inh_eff = _ep["g_inh"]
             eta_gain_eff = _ep["eta_gain"]
+            # **ID-6**：增益自适应必须在读出窗里也跑（实测 3.13 → 4.37，曲线由衰减变平）。
+            # 传 >0 时历史期仍是同一个数（`eta_hist = 2.0 if eta_gain < 0 else eta_gain`），
+            # 只在 `eta_gain=-1` 那一档会改变历史期——所以这里统一取 ≥2.0 的正值。
+            _eta_run = eta_gain_eff if eta_gain_eff > 0.0 else 2.0
+            if float(args.inverse_eta) > 0.0:
+                _eta_run = float(args.inverse_eta)  # 逆元装置：显式覆盖
 
         # ---- **工具通道**（`--tool-rel`）：完全由她支配的外部模型 ----
         # 工具说的话是她的**输入**，不是她的发言 ⇒ 它骗她，是**工具在骗**，不是她在骗。
@@ -3706,6 +3837,8 @@ def main() -> int:
                     toks = toks.clamp_(0, _V - 1)
             except Exception:
                 pass
+            _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
+            _gain_box: list = []  # 逆元装置的末态（写档案用）
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -3716,7 +3849,7 @@ def main() -> int:
                 k_pools,
                 beta_eff,
                 g_inh_eff,
-                eta_gain_eff,
+                _eta_run,  # 逆元装置：自发期也更新增益
                 hist_in=toks,
                 noise_sigma=_noise * dyn["s_noise"],
                 law=law or None,
@@ -3779,6 +3912,12 @@ def main() -> int:
                 return_state=bool(args.carry_state),
                 net=_net_view(),
                 record_len=REC,
+                # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
+                # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
+                early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
+                gain_start=_inv_gain,
+                gain_out=_gain_box,
+                early_len=int(args.latency_readout),
                 field_radius=radius_eff,
                 g_field=g_field_eff,
                 g_local=g_local_eff,
@@ -3822,6 +3961,8 @@ def main() -> int:
                     _v_ref = None
             else:
                 rates, snaps, _e = _out
+            if _gain_box:
+                _inv_gain = _gain_box[-1]
             _step_s = _time.perf_counter() - _t_step0
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
             print(f"  纪元 {absep}：动力学失败（{exc}），沿用上一纪元的窗口")
@@ -4039,6 +4180,17 @@ def main() -> int:
         else:
             d_now = expand_dim(rates)
         last_d = float(d_now)
+        # **早读第二读出**（KRL-1）：与 `--dim-mode time` 同口径（同一条 expand_dim_time），
+        # **只差窗口**——一个是末段 REC 步，一个是输入撤去后前 K 步。
+        # 不参与任何控制回路：目标、信用、病理、三态都**不看它**。
+        d_latency = None
+        if int(args.latency_readout) > 0 and len(_early_snaps) > 1:
+            # **必须与 D 用同一把尺**：D 走哪个分支，它就跟着走哪个分支，
+            # 只差窗口（前 K 步 vs 末段）。否则比的是两个不同的量（实测差了一倍多）。
+            _es = torch.stack(_early_snaps, 2)
+            d_latency = (
+                expand_dim_time(_es) if args.dim_mode == "time" else expand_dim(_es.mean(2))
+            )
         lit = None
         if args.lit_readouts:
             lit = spin_glass_overlap(snaps, rates, fam_buf, fam)
@@ -4224,6 +4376,8 @@ def main() -> int:
         # ⇒ 默认要她等得起：`--edit-verify-epochs` 纪元，期间**不许再改**（一次只动一件事）。
         if edit_pending is not None and args.self_edit == 1 and (sig_segment or edit_pending.get("dyn")):
             edit_pending.setdefault("d_samples", []).append(float(d_now))
+            # **功能读数的"改前"快照**：只在第一次采样时记（此时 dialog_sep 是最近一次算出来的值）
+            edit_pending.setdefault("sep_before", dialog_sep)
             if len(edit_pending["d_samples"]) >= max(1, int(edit_pending.get("k", 1))):
                 _o = int(edit_pending["organ"])
                 _up = bool(edit_pending["up"])
@@ -4258,9 +4412,24 @@ def main() -> int:
                 # ⇒ 目标改动的验证窗口**从未生效**（FULL11 的 dyn_log：三次 goal 改动全是 kept=true、moved=0）。
                 # 目标改的是"她想成为什么"，没让 D 动就撤回——这条与器改写用哪种 veto 无关。
                 _goal_judge = edit_pending.get("dyn") == "goal"
+                # **双边裁决**（`--edit-veto-func 1`）：D 动了还不够，功能读数不许退化。
+                # 只有出现**新证据**（sep_before 与当前值都非空）时才判；没有新对话探针 ⇒ 不判。
+                _sep_b = edit_pending.get("sep_before")
+                _func_bad = bool(
+                    int(args.edit_veto_func) > 0
+                    and dialog_sep is not None
+                    and _sep_b is not None
+                    and float(dialog_sep) < float(_sep_b) - float(args.func_margin)
+                )
                 _revert = (
-                    ((_veto == "full") or _goal_judge) and _moved <= 0.0
+                    (((_veto == "full") or _goal_judge) and _moved <= 0.0)
+                    or (_func_bad and _moved <= float(args.func_margin))
                 ) or (_veto == "invariants" and _hard_bad)
+                if _func_bad:
+                    print(
+                        f"    [双边] 功能退化：对话可分辨 {float(_sep_b):.3f} → "
+                        f"{float(dialog_sep):.3f}（D 动了 {_moved:+.3f}）"
+                    )
                 _dyn_key = edit_pending.get("dyn")
                 if _dyn_key is None and 0 <= _o < 10**6:
                     me.update_credit(edit_credit, f"{_o}:{int(bool(_up))}", _moved)
@@ -5437,7 +5606,17 @@ def main() -> int:
             or absep % 10 == 0
         ):
             diagnostics.append(
-                {"epoch": absep, "grade": _grade, **diagnosis(_ms_state, d_now, last_firing, lesions, last_e, dialog_sep)}
+                {
+                    "epoch": absep,
+                    "grade": _grade,
+                    **diagnosis(
+                        _ms_state, d_now, last_firing, lesions, last_e, dialog_sep
+                    ),
+                    # 早读第二读出（KRL-1）；K=0 时恒为 None
+                    "d_latency": (
+                        None if d_latency is None else round(float(d_latency), 4)
+                    ),
+                }
             )
             if len(diagnostics) > 20:
                 diagnostics.pop(0)
@@ -5500,6 +5679,8 @@ def main() -> int:
         obs = {
             "epoch": absep,
             "D": d_now,
+            # **早读第二读出**（KRL-1）：K=0 时恒为 None（旧日志逐位不变）
+            "d_latency": (None if d_latency is None else round(float(d_latency), 4)),
             "S": round(rc["vN_entropy"], 6) if rc else 0.0,  # law=instrument 数值守卫
             "Q": 0.0,
             "C": round(rc["coherence"], 6) if rc else 0.0,  # law=instrument 数值守卫
@@ -6134,6 +6315,7 @@ def main() -> int:
             "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
+            "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量
@@ -6261,6 +6443,9 @@ def main() -> int:
             ]
         except Exception:
             arc["rates_vec"] = None
+        # **终档不许覆盖最后的检查点**（2026-11-22 实测，FULL11）：两者原先同名，
+        # 她死时这一写会把唯一带机体的检查点换成没有机体的终档 ⇒ 看护再也接不回来。
+        arc_path = arc_path.with_name(f"{arc_path.stem}-final{arc_path.suffix}")
         arc_path.write_text(
                 json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )

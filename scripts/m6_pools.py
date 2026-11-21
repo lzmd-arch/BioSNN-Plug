@@ -172,6 +172,17 @@ def run_spont(
     v_init: str = "zeros",
     v_start: torch.Tensor | None = None,
     record_phase: str = "spont",
+    early_out: list | None = None,  # 早读旁路：调用方给的 list，收前 early_len 步的快照
+    field_modes: int = 1,  # 1 = 旧的**标量**场（逐位不变）；k>1 = 沿 k 个**正交方向**回投（逆元 I-4）
+    field_mode_gain: float = 1.0,  # 多模场的幅度（1 = 与标量场逐神经元 RMS 相同）
+    slow_frac: float = 0.0,  # **慢层**（I-5）：这一比例的神经元用慢时间常数，且**不进共模场**
+    slow_tau: float = 500.0,  # 慢层的膜时间常数
+    slow_isolated: int = 0,  # 1 = 慢层**不参与递推**（纯积分器）
+    slow_bias: float = 0.0,  # 慢层的常数偏置（mode 2：把积分器推到阈值附近）
+    gain_start: torch.Tensor | None = None,  # **逆元装置**的状态：逐神经元增益（None = 全 1）
+    gain_out: list | None = None,  # 逆元装置的**新状态**：调用方给 list 就收
+    field_mode_seed: int = 4242,
+    early_len: int = 0,
     # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
     # 默认 0 ⇒ 旧行为**逐位不变**。
     pool_cross: float = 0.0,  # 来自其他池的抑制（winner-take-all 强度）
@@ -203,6 +214,40 @@ def run_spont(
     tg = torch.Generator().manual_seed(seed + 9091)
     tau = (20.0 * torch.exp(hetero_tau * torch.randn(N, generator=tg))).clamp(5.0, 200.0)
     leak = (1.0 - 1.0 / tau).to(dev)
+    # **慢层**（I-5，2026-11-22）：前 n_slow 个神经元用慢时间常数。
+    # 关键不是"慢"（`hetero_tau` 早就能到 200 步且无效），是**把它们排除在共模阈值之外**：
+    # 慢积累在被读出之前会被那个公共阈值削平，所以慢必须发生在阈值体系之外。
+    _n_slow = round(float(slow_frac) * N) if slow_frac > 0.0 else 0
+    _tgt_keep = None
+    if _n_slow > 0:
+        tau = tau.clone()
+        tau[:_n_slow] = float(slow_tau)
+        leak = (1.0 - 1.0 / tau).to(dev)
+        if int(slow_isolated) == 2:
+            # **带偏置的积分器**（I-5b）：只收 `w_in`（带符号、零均值），加偏置推到阈值附近。
+            # 积分量 ≈ sqrt(T)·w_in·(历史占比)，不同世界的**长期比例**把它推到不同位置。
+            _src = pre.clone()
+            _bad = _src < _n_slow
+            _src[_bad] = _src[_bad] + _n_slow
+            pre = _src
+            wrec = wrec * (pre >= _n_slow).to(wrec.dtype)
+            _tgt_keep = (torch.arange(N, device=dev) >= _n_slow).to(wrec.dtype)
+        if int(slow_isolated) == 1:
+            # **纯积分器**：慢层只收**快层的发放**（非负汇聚），不往快层发。
+            # 第一版让慢层只收 `w_in`（零均值、带符号）⇒ 慢层几乎不发（0.0098），秩 1.58。
+            # 生理上该积分的是**群体活动**（整流后的、非负的），不是原始输入。
+            _src = pre.clone()
+            _bad = _src < _n_slow
+            _src[_bad] = _src[_bad] + _n_slow  # 来自慢层的旧边改指快层，其余不动
+            _gm2 = torch.Generator(device=dev).manual_seed(field_mode_seed + 31)
+            _n_fast = N - _n_slow
+            _src[:_n_slow] = torch.randint(
+                0, _n_fast, (int(_n_slow), _src.shape[1]), generator=_gm2, device=dev
+            )
+            _w = wrec.clone()
+            _w[:_n_slow] = 1.2 / max(1, _src.shape[1])
+            pre, wrec = _src, _w
+            _tgt_keep = None
     lam = 0.0  # 门控的慢变量（gate_tau>0 时才有记忆）
     # **随机门控**（用户 2026-11-17）：regime 从分布里采样，不设阈值 ⇒ 锁不死。
     lam_s = 0.0
@@ -215,6 +260,19 @@ def run_spont(
     horm = 0.0
     onehot = torch.zeros(N, K, device=dev)
     onehot[torch.arange(N, device=dev), pid] = 1.0 / counts[pid]
+    # **多模场**（2026-11-22，逆元 I-4）：旧场是 `mean(z)` 广播到全体 —— **秩 1**，
+    # 相当于给所有人一个公共阈值；任何增益都只是把这个秩 1 项放大。
+    # k>1 时沿 k 个两两正交的方向各自取投影、各自回投 ⇒ 反馈不再是秩 1。
+    # `field_modes=1` 走原路径，逐位不变。
+    _P = None
+    if field_modes > 1:
+        # **保留共模**：第一行就是 `ones/√N`（旧的标量场），其余 k−1 行与它正交。
+        # 只把方向全换成随机会把共模也拿掉 ⇒ 直接掉进 g=0 的饱和区（实测秩 1.00）。
+        _gp = torch.Generator(device=dev).manual_seed(field_mode_seed)
+        _ones = torch.ones((N, 1), device=dev)
+        _rnd = torch.randn((N, field_modes - 1), generator=_gp, device=dev)
+        _q, _ = torch.linalg.qr(torch.cat([_ones, _rnd], dim=1))
+        _P = _q.T.contiguous()[1:]  # (k−1, N)，与共模正交
     # **局部场**：`field_radius < L` 时，每个神经元被自己邻域的平均活动压住，
     # 而不是被全网络的标量压住。全局标量只允许一个活动水平 ⇒ 状态必然低维。
     fmat = None
@@ -276,7 +334,12 @@ def run_spont(
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
     fat = torch.zeros((B, K), device=dev)
-    gain = torch.ones(N, device=dev)
+    # **逆元装置**的四件之一：逐神经元增益。它是**状态**，不是参数 ⇒ 必须能存档、能接回。
+    gain = (
+        torch.ones(N, device=dev) if gain_start is None else gain_start.to(dev).clone()
+    )
+    if gain.shape != (N,):
+        gain = torch.ones(N, device=dev)  # 换档后形状不符 ⇒ 按新档重建
     # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
     # 后果发生在自发期时，按"最近谁一起放电"结算，而不是按"此刻"。
     tr = torch.zeros_like(wrec) if stdp_trace_tau > 0.0 else None
@@ -302,10 +365,13 @@ def run_spont(
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+        if _tgt_keep is not None:
+            rec = rec * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
-        phi_g = phk.mean()  # 全局场（与 run_seg 的 float(z.mean()) 一致）
+        # **共模只由快层决定**：慢层不进阈值体系（I-5）。`_n_slow=0` 时逐位等于 `phk.mean()`
+        phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
@@ -349,11 +415,24 @@ def run_spont(
             if stoch_hold > 0:
                 lam = lam_s
             w_g, w_l = 1.0 - lam, lam
+        # k 个正交方向各自取投影再回投；`_P=None` 时退回标量场。
+        # **幅度对齐**：随机方向的逐神经元 RMS 比"全体同加一个标量"小 √N 倍；
+        # 不归到同一幅度就测成了"没有场"（实测直接掉到秩 1）。这里把 RMS 钉到 |phi_g|，
+        # 于是 k 之间只差**秩**，不差**大小**。
+        # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
+        _fld = (
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
+            if _P is not None
+            else phi_g
+        )
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * phi_g
+            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target) * loc
         )
+        if _n_slow > 0 and float(slow_bias) != 0.0:
+            cur = cur.clone()
+            cur[:, :_n_slow] = cur[:, :_n_slow] + float(slow_bias)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if pool_fat > 0.0:
@@ -533,10 +612,12 @@ def run_spont(
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+        if _tgt_keep is not None:
+            rec = rec * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
-        phi_g = phk.mean()
+        phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         loc = (
             phi_g
             if fmat is None
@@ -574,11 +655,20 @@ def run_spont(
             if stoch_hold > 0:
                 lam = lam_s
             w_g, w_l = 1.0 - lam, lam
+        # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
+        _fld = (
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
+            if _P is not None
+            else phi_g
+        )
         cur = (
             pace.unsqueeze(0)
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * phi_g
+            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * loc
         )
+        if _n_slow > 0 and float(slow_bias) != 0.0:
+            cur = cur.clone()
+            cur[:, :_n_slow] = cur[:, :_n_slow] + float(slow_bias)
         if eta_gain >= 0.0:
             cur = cur * gain.unsqueeze(0)
             if gain_route == "all":
@@ -738,6 +828,10 @@ def run_spont(
                 gain = torch.clamp(gain * torch.exp(eta_gain * (f_target - f_i)), 0.2, 5.0)
         if step < record_len:
             early += z
+            # **早读旁路**（KRL-1）：调用方自带一个 list 时，把前 `early_len` 步的快照塞进去。
+            # **不碰 `snaps` / `rates`** —— 旧路径逐位不变，D 也不会被它改。
+            if early_out is not None and step < early_len:
+                early_out.append(z)
         if step >= t_spont - T_LATE:
             rates += z
         if record_phase == "spont" and step >= t_spont - record_len:
@@ -753,6 +847,8 @@ def run_spont(
         early / max(record_len, 1),
     )  # (B,N,T_LATE)，dim=1 会变 (B,T,N)
     # **子纪元要接着跑**：把末态带出去，下一段从它开始（用户 2026-11-18 的尺度问题）。
+    if gain_out is not None:
+        gain_out.append(gain.detach().clone())  # 逆元装置的末态（写档案用）
     return (*out, v.clone()) if return_state else out
 
 
