@@ -4253,7 +4253,14 @@ def main() -> int:
                 # 她的选择可以失败，但**不许因为失败就被我们抹掉**。
                 _veto = args.edit_veto or ("invariants" if args.absolute_authority else "full")
                 _hard_bad = (not math.isfinite(_after)) or abs(_after) > 1e3
-                _revert = (_veto == "full" and _moved <= 0.0) or (_veto == "invariants" and _hard_bad)
+                # **目标的验证独立于 `--edit-veto`**（2026-11-22 实测）：
+                # `--all-permissions` 会把 veto 设成 `invariants`，而 invariants 只在 NaN/发散时否决
+                # ⇒ 目标改动的验证窗口**从未生效**（FULL11 的 dyn_log：三次 goal 改动全是 kept=true、moved=0）。
+                # 目标改的是"她想成为什么"，没让 D 动就撤回——这条与器改写用哪种 veto 无关。
+                _goal_judge = edit_pending.get("dyn") == "goal"
+                _revert = (
+                    ((_veto == "full") or _goal_judge) and _moved <= 0.0
+                ) or (_veto == "invariants" and _hard_bad)
                 _dyn_key = edit_pending.get("dyn")
                 if _dyn_key is None and 0 <= _o < 10**6:
                     me.update_credit(edit_credit, f"{_o}:{int(bool(_up))}", _moved)
