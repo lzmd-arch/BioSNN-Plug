@@ -3606,10 +3606,15 @@ def main() -> int:
                 from scripts import kb_tool as _kbt
                 from scripts.freedoms import trail_ids as _tids2
 
-                # 查询只用**这一行之前就已知**的量（`_distress` 在本纪元更晚才算出，踩过）
-                _q = f"{restlessness or '未知'} {'低维' if float(last_d) < 2 else '高维'}"
+                # **查询词必须是她库里真有的词**（2026-11-21 实测）：
+                # "低维"/"高维"/"未知" 在文档里一个都没有 ⇒ 5 次查询 4 次空手。
+                # 库里真正反复出现的是三态标签（平台/不息/中间）——就查这个；
+                # 三态还没攒够（<20 纪元）就**先不查**，别浪费一次。
+                _q = restlessness or ""
                 _hits = []
-                for _f in _kbt._iter_files(_kbt.ROOT / "kb"):
+                if not _q:
+                    _hits = []
+                for _f in (_kbt._iter_files(_kbt.ROOT / "kb") if _q else []):
                     try:
                         _txt = _f.read_text(encoding="utf-8", errors="replace").lower()
                     except Exception:
@@ -3619,9 +3624,10 @@ def main() -> int:
                         _hits.append((_hit, _f.relative_to(_kbt.ROOT).as_posix()))
                 _hits.sort(reverse=True)
                 _top = [h[1] for h in _hits[:2]]
-                # **读没读到都记账**：`hits: []` 也是一条事实（她查了，库里没有）
-                kb_reads += 1
-                kb_log.append({"epoch": absep, "q": _q, "hits": _top})
+                if _q:
+                    # **查了但没命中也要记**（`hits: []` 是事实）；没有查询词则不算一次读
+                    kb_reads += 1
+                    kb_log.append({"epoch": absep, "q": _q, "hits": _top})
                 if _top:
                     _line = "查:" + _q + " 见:" + " ".join(_top)
                     _ti2 = _tids2(_line)
