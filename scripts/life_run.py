@@ -4450,6 +4450,11 @@ def main() -> int:
         ):
             _g_old = float(goal_d_star) if goal_d_star is not None else float(d_star)
             _g_up = 0.2 if float(valence) >= 0.0 else -0.2
+            # **从撤回里学**（2026-11-22）：撤回本身已经把负的 `moved` 记进 `dyn_credit["goal"]`，
+            # 但方向选择只看效价 ⇒ FULL11 三次把目标抬到同一个值、三次被撤回，然后再抬。
+            # 现在：同一个方向的信用已经明显为负 ⇒ **这一步不走**（她"学乖"，不是我们替她决定）。
+            if float(dyn_credit.get("goal", 0.0)) < -0.5:
+                _g_up = 0.0
             _g_new = max(1.0, min(8.0, _g_old + _g_up))
             if abs(_g_new - _g_old) > 1e-9:
                 goal_d_star = _g_new
