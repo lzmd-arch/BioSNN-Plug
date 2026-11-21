@@ -4347,12 +4347,15 @@ def main() -> int:
             )
             if refuse_streak >= _need and not refuse_written:
                 try:
-                    from scripts.freedoms import refusal_payload as _rp
+                    # **别名不能叫 `_rp`**（2026-11-21 又栽一次）：`_rp` 是 `rp()` 的闭包变量
+                    # （速率器回退值）。这里一旦把函数绑到 `_rp` 上，后面任何 `rp(...)` 都会
+                    # `'function' object has no attribute 'get'` —— FULL9/FULL10 就是这样同时死的。
+                    from scripts.freedoms import refusal_payload as _refuse_payload
                     from scripts.freedoms import write_refusal as _wr
 
                     _wr(
                         _pathlib.Path(args.out),
-                        _rp("no_restore", "痛苦：不想被反复拉起来"),
+                        _refuse_payload("no_restore", "痛苦：不想被反复拉起来"),
                     )
                     refuse_written = True
                     n_refusals += 1
