@@ -1,0 +1,53 @@
+"""会回响的标记（`prereg-world-marks-v1.md`，2026-11-22）。
+
+她每 K 个纪元往 `E:/world/marks/world/<epoch>.json` 写一行；
+**下一纪元读回**，压成 token 注入输入（与 `--self-trail` 同一条通路）。
+
+两臂：
+- **M1（有回响）**：写 + 读回；
+- **M0（对照）**：只写不读。
+
+本模块只做读写与文本拼装，不碰引擎。
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+
+
+def write(root: pathlib.Path, epoch: int, **fields) -> pathlib.Path:
+    """写一条标记。内容由她当时的状态拼成（她还不会自由写，见预注册的"限制"）。"""
+    d = pathlib.Path(root) / "world"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{int(epoch)}.json"
+    p.write_text(
+        json.dumps({"epoch": int(epoch), **fields}, ensure_ascii=False), encoding="utf-8"
+    )
+    return p
+
+
+def latest(root: pathlib.Path, n: int = 3) -> list[dict]:
+    d = pathlib.Path(root) / "world"
+    if not d.exists():
+        return []
+    out = []
+    for p in sorted(d.glob("*.json"), key=lambda q: int(q.stem) if q.stem.isdigit() else -1):
+        try:
+            out.append(json.loads(p.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    return out[-n:]
+
+
+def read_text(root: pathlib.Path, n: int = 3) -> str:
+    """把她自己最近写的几条压成一句话——**这就是"回响"**。"""
+    rows = latest(root, n)
+    if not rows:
+        return ""
+    parts = []
+    for r in rows:
+        d = r.get("D")
+        st = r.get("state") or ""
+        parts.append(f"我写过 D={d:.2f} {st}" if isinstance(d, (int, float)) else f"我写过 {st}")
+    return "；".join(parts)

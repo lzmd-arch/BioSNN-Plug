@@ -974,6 +974,22 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--world-marks",
+        type=int,
+        default=0,
+        help="**会回响的标记**（`prereg-world-marks-v1.md`）：1 = 每 K 纪元往 "
+        "E:/world/marks/world/ 写一行；配 `--marks-read 1` 就是 M1（有回响），"
+        "只写不读是 M0（对照）。0 = 旧行为逐位不变",
+    )
+    ap.add_argument("--marks-read", type=int, default=1, help="1 = 读回标记（M1）；0 = 只写（M0）")
+    ap.add_argument("--marks-every", type=int, default=10, help="每 K 纪元写一条标记")
+    ap.add_argument(
+        "--self-history",
+        type=int,
+        default=0,
+        help="**她读自己的链**（C2）：1 = 把链的尾部压成 token 进输入（不是我们替她总结）",
+    )
+    ap.add_argument(
         "--end-mark",
         type=int,
         default=0,
@@ -3386,6 +3402,20 @@ def main() -> int:
                         _ids = [ord(ch) % 64 for ch in _sn[0][:_cap]]  # law=instrument 词表 64
                         toks[:, -len(_ids) :] = torch.tensor(_ids, device=dev)
                         tool_kind, tool_ok = "memory", True
+                if tool_kind is None and int(getattr(args, "self_history", 0)) > 0:
+                    # **C2：她读自己的链**——把链的**原文尾部**压成 token，不是我们替她总结。
+                    from scripts.freedoms import trail_ids as _tids_h
+
+                    _rows = (h.records or [])[-6:]
+                    _txt = "；".join(
+                        f"{r.get('kind', '?')}@第{r.get('epoch', '?')}纪元"
+                        for r in _rows
+                        if isinstance(r, dict)
+                    )
+                    _ids = _tids_h(_txt) if _txt else []
+                    if _ids:
+                        toks[-1, -len(_ids) :] = torch.tensor(_ids, device=toks.device)
+                        tool_kind, tool_ok = "self-history", True
                 if tool_kind is None:
                     # 公式工具：上一纪元的发放摘要映射成一个词（纯局部、无外部依赖）
                     _m = float(prev_rates.mean()) if prev_rates is not None else 0.0
@@ -3740,7 +3770,6 @@ def main() -> int:
             int(free7["trail_cadence"]) if (args.self_trail and free7) else int(args.trail_every)
         )
         if args.self_trail and absep and absep % max(1, _cad) == 0:
-            from scripts.freedoms import trail_ids as _tids
             from scripts.freedoms import trail_text as _ttxt
 
             _caps = ""
@@ -3764,8 +3793,36 @@ def main() -> int:
                 _caps += "宿"
                 # **回执**：有几个能被放行、几个要人批、几个被拒。她读得到。
                 _caps += f"[{host_receipts['apply']}/{host_receipts['needs_human']}/{host_receipts['rejected']}]"
-            _tt = _ttxt(absep, len(edits), len(revert_log), float(last_d), caps=_caps)
-            _ti = _tids(_tt)
+            _trail_txt = _ttxt(absep, len(edits), len(revert_log), float(last_d), caps=_caps)
+        else:
+            _trail_txt = ""
+
+        # ---- **会回响的标记**（`--world-marks`）：写下去，下一纪元读回 ----
+        _mark_txt = ""
+        if (
+            int(getattr(args, "world_marks", 0)) > 0
+            and absep
+            and absep % max(1, int(getattr(args, "marks_every", 10))) == 0
+        ):
+            try:
+                from scripts import world_marks as _wm
+
+                _wm.write(
+                    _marks_root,
+                    absep,
+                    D=float(last_d) if isinstance(last_d, (int, float)) else None,
+                    state=(restlessness or ""),
+                    firing=float(last_firing) if isinstance(last_firing, (int, float)) else None,
+                )
+                if int(getattr(args, "marks_read", 1)) > 0:
+                    _mark_txt = _wm.read_text(_marks_root, n=3)
+            except Exception as _e:
+                print(f"  标记失败（{type(_e).__name__}: {_e}）")
+
+        if _trail_txt or _mark_txt:
+            from scripts.freedoms import trail_ids as _tids_any
+
+            _ti = _tids_any("；".join(x for x in (_trail_txt, _mark_txt) if x))
             if _ti:
                 toks[-1, -len(_ti) :] = torch.tensor(_ti, device=toks.device)
                 trail_n += 1
