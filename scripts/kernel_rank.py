@@ -249,7 +249,6 @@ def main() -> int:
             print("   " + f"{i:>2} " + " ".join(f"{v:+.2f}" for v in row))
         # **按块**（每 8 个族一档集中度）分解：块内 vs 跨块
         if len(feats) > 8:
-            nb = len(feats) // 8
             wi = wo = 0.0
             ni = no = 0
             for i in range(len(feats)):
