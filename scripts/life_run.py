@@ -1703,7 +1703,9 @@ def main() -> int:
             ("--dyn-law", "dyn_law"),
             ("--law-self", "law_self"),
             ("--struct-edit", "struct_edit"),
-            ("--neuron-authority", "neuron_authority"),
+            # **`--neuron-authority` 故意不在预置里**（2026-11-21 实测）：
+            # 重建式换档会让她**哑掉**（发放 0.08→0.0004→0）或**平板**（D=1.01）。
+            # 它仍是显式可用的实验开关，但"全开"不该顺手把个体弄死。
             ("--goal-authority", "goal_authority"),
             ("--host-channel", "host_channel"),
             ("--archive-body", "archive_body"),
