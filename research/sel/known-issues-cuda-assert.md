@@ -170,3 +170,29 @@ FULL4 是**全开 + 长跑（122 纪元后才冻）**，所以二分要么加长
 下一轮：GPU 上全开（`--all-permissions 1` + 实体/合并/LLM/记忆）跑 80 纪元，
 看能否在本地复现；能复现再逐开关回退。
 
+### 根因找到：换档后 `sleeve_drive` 还是旧尺寸（2026-11-21 10:05）
+
+FULL5 在纪元 185 换档（L32→40）后，纪元 211 直接崩：
+
+```
+RuntimeError: The size of tensor a (1600) must match the size of tensor b (1024)
+  at non-singleton dimension 1
+  m6_pools.py:369  cur = cur + cur_add
+```
+
+`cur_add` 就是外置机体的驱动 `sleeve_drive`——**N 维向量，换档后没跟着变**。
+
+**这也解释了 FULL4 的"读数冻结"。** 那条路径抛出的异常被
+"动力学失败 ⇒ 沿用上一纪元的窗口"吞掉了，于是 D 与发放**卡在换档前最后一帧**
+（4.220191478729248，正是 `d_before`），看起来像"稳定"。FULL5 由于 `--cuda-check`
+每纪元同步，异常没有被吞成静默，直接把栈打了出来。
+
+### 修法
+
+在 `run_spont` 的调用点加形状守卫：`sleeve_drive` 的末维与当前 N 不符 ⇒ 传 `None`。
+CPU 复现（换档 + `--sleeve --sleeve-every 1`，6 纪元）已通过，不再报尺寸错。
+
+**教训**：换档要作废的**不止** `fam_means/prev_state/snaps/rates`，
+还有**所有按 N 构造的外来向量**（机体驱动、可能的注入、延迟缓冲）。
+以后每加一个"N 维外来量"，都要在换档处登记一次。
+

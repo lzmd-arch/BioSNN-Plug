@@ -3664,7 +3664,16 @@ def main() -> int:
                 drive_phase=float(args.drive_phase),
                 drive_noise=int(args.drive_noise),
                 alive=alive_mask,
-                cur_add=sleeve_drive,
+                # **换档后外置机体的驱动必须失效**（2026-11-21 实测）：
+                # `sleeve_drive` 是 N 维向量；换档后 N 变了它还是旧的，
+                # `cur + cur_add` 直接尺寸不符 ⇒ 每纪元抛异常 ⇒ 读数被"沿用上一窗口"冻住。
+                # 这正是 FULL4 那个"换档后 D 恒为 4.22"的根因；FULL5 同位置直接崩了。
+                cur_add=(
+                    sleeve_drive
+                    if sleeve_drive is None
+                    or int(sleeve_drive.shape[-1]) == int(net[2].shape[0])
+                    else None
+                ),
                 basins=basins_n,
                 basin_depth=basin_depth,
                 t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
