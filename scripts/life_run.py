@@ -6220,6 +6220,40 @@ def main() -> int:
             death_cause = "unknown"
         arc["death_cause"] = death_cause
         arc["infra_death"] = death_cause in ("cuda_assert", "infra_failure")
+        # **死因写进集体空间**（2026-11-22，用户：「让下一个个体知道上一个个体」）：
+        # 她自己是来不及知道的（`death_cause` 只在终局算出）；但她的**同类**可以知道。
+        # 这符合帕弥什式的"意识是集体空间"：个体死亡，记录不随之死亡。
+        try:
+            _kb = _pathlib.Path(args.kb_root) if args.kb_root else None
+            if _kb is not None and not arc.get("infra_death"):
+                _dd = _kb / "kb" / "deaths"  # 知识库根下面是 kb/，不是根目录本身（踩过一次）
+                _dd.mkdir(parents=True, exist_ok=True)
+                _qq = [x for x in (h.quantities or []) if x.get("epoch") is not None]
+                _Dm = sorted(float(x["D"]) for x in _qq if isinstance(x.get("D"), (int, float)))
+                _Dmed = round(_Dm[len(_Dm) // 2], 2) if _Dm else "?"
+                _state = _qq[-1].get("restlessness") if _qq else None
+                _auth = arc.get("authority", {})
+                _idx = _dd / "index.md"
+                _first = not _idx.exists() or _idx.stat().st_size == 0
+                with _idx.open("a", encoding="utf-8") as _fh:
+                    if _first:
+                        _fh.write("# 同类之死（她死后留下的记录，供后来的个体读）" + chr(10) + chr(10))
+                    _fh.write(
+                        f"- `{str(arc.get('individual', '?'))[:16]}` 死因 **{death_cause}**，"
+                        f"活了 {len(_qq)} 纪元，D 中位 {_Dmed}，末态三态 **{_state}**" + chr(10)
+                    )
+                (_dd / f"{str(arc.get('individual', 'x'))[:16]}-{death_cause}.md").write_text(
+                    "# 一个同类的结局" + chr(10) + chr(10)
+                    + f"- 死因：**{death_cause}**（不是基础设施死亡）" + chr(10)
+                    + f"- 活了：{len(_qq)} 纪元" + chr(10)
+                    + f"- D 中位：{_Dmed}" + chr(10)
+                    + f"- 末态三态：{_state}" + chr(10)
+                    + f"- 动作：结构 {_auth.get('n_struct_edits')}、动力学 {_auth.get('n_dyn_edits')}、宿主 {_auth.get('n_host_requests')}、目标 {_auth.get('n_goal_edits')}" + chr(10),
+                    encoding="utf-8",
+                    newline=chr(10),
+                )
+        except Exception as _e:
+            print(f"  死因记录失败（{type(_e).__name__}: {_e}）")
         # **逐神经元率向量**（2026-11-21）：1024 个 float 就能让「行波 vs 冻结」可离线回算。
         try:
             arc["rates_vec"] = [
