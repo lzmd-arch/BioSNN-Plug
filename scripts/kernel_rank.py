@@ -71,6 +71,8 @@ def main() -> int:
         help="族数 >8 时后半批用的集中度（None = 与 --conc 相同；0.3 ⇒ 一半均匀一半尖峰）",
     )
     ap.add_argument("--g-field", type=float, default=None, help="覆盖全局场耦合（None = 引擎默认）")
+    ap.add_argument("--g-local", type=float, default=0.0, help="局部场耦合（引擎默认 0；她的工作点 gl≈0.96）")
+    ap.add_argument("--field-radius", type=float, default=8.0, help="局部场半径（≥L=32 时退化为全局）")
     ap.add_argument("--inh-frac", type=float, default=0.0, help="抑制性神经元比例（E/I 平衡）")
     ap.add_argument("--hetero-tau", type=float, default=0.0, help="膜时间常数异质性")
     ap.add_argument("--stdp", type=float, default=0.0, help="STDP 强度（学习）")
@@ -175,6 +177,8 @@ def main() -> int:
         _dom = 0 if a.same_world else fam % 8
         hist = make_family_hist(_dom, 1000 + fam, _th, 4, dev, conc=_c)
         _kw = {} if a.g_field is None else {"g_field": float(a.g_field)}
+        _kw["g_local"] = float(a.g_local)
+        _kw["field_radius"] = float(a.field_radius)
         if a.f_target is not None:
             _kw["f_target"] = float(a.f_target)
         _kw.update(
