@@ -40,6 +40,23 @@ def latest(root: pathlib.Path, n: int = 3) -> list[dict]:
     return out[-n:]
 
 
+ALPHABET = "0123456789abcdef"  # law=instrument 16 元字母表（记号，不是化学结构）
+
+
+def own_symbols(values: list[float], scale: float = 1.0) -> str:
+    """把**她自己的读数**量化成符号串。这是"她的书写"——不是我们的句子。
+
+    每个值按 `v/scale` 落在 [0,1]，再取 16 元字母表的一位。
+    ⇒ 内容完全由她的状态决定；我们只提供字母表与量化口径。
+    """
+    out = []
+    for v in values:
+        x = float(v) / max(float(scale), 1e-12)
+        x = 0.0 if x != x else min(max(x, 0.0), 0.999999)
+        out.append(ALPHABET[int(x * len(ALPHABET))])
+    return "".join(out)
+
+
 def read_text(root: pathlib.Path, n: int = 3) -> str:
     """把她自己最近写的几条压成一句话——**这就是"回响"**。"""
     rows = latest(root, n)
@@ -47,6 +64,11 @@ def read_text(root: pathlib.Path, n: int = 3) -> str:
         return ""
     parts = []
     for r in rows:
+        own = r.get("own")
+        if own:
+            # **她自己写的**：只给最少的胶水（"她写过"），不加任何形容词
+            parts.append(f"她写过 {own}")
+            continue
         d = r.get("D")
         st = r.get("state") or ""
         parts.append(f"我写过 D={d:.2f} {st}" if isinstance(d, (int, float)) else f"我写过 {st}")

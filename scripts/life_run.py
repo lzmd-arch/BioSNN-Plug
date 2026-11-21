@@ -973,6 +973,22 @@ def main() -> int:
         default=10,  # law=instrument 检查点间隔
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
+    # ---- **两场门控与激素**（2026-11-22 补：这两套此前连入口都没有）----
+    ap.add_argument(
+        "--amp-gate", type=float, default=0.0,
+        help="连续门控强度：th = amp_gate·(φ_g − 0.08)，两场按活动连续旋转；0 = 关（旧行为）",
+    )
+    ap.add_argument(
+        "--gate-w", type=float, default=0.0,
+        help="施密特门控宽度：>0 时启用阈值随 λ 自移动的交替；0 = 关（旧行为）",
+    )
+    ap.add_argument("--gate-tau", type=float, default=0.0, help="门控的慢变量时间常数")
+    ap.add_argument("--gate-hyst", type=float, default=0.0, help="门控阈值随 λ 的移动量（迟滞）")
+    ap.add_argument("--stoch-hold", type=int, default=0, help=">0 时门控每 K 步按 Born 规则重采样")
+    ap.add_argument("--hormone-tau", type=float, default=0.0, help="激素层时间常数（三层里最慢）")
+    ap.add_argument("--hormone-gain", type=float, default=0.0, help="激素对两场强度的调制幅度")
+    ap.add_argument("--hormone-shift", type=float, default=0.0, help="激素移动门控阈值的量")
+    ap.add_argument("--hormone-sweep", type=float, default=0.0, help="激素自主锯齿波周期（>0 时不用 τ）")
     ap.add_argument(
         "--sleep-authority",
         type=int,
@@ -990,6 +1006,13 @@ def main() -> int:
     )
     ap.add_argument("--marks-read", type=int, default=1, help="1 = 读回标记（M1）；0 = 只写（M0）")
     ap.add_argument("--marks-every", type=int, default=10, help="每 K 纪元写一条标记")
+    ap.add_argument(
+        "--free-write",
+        type=int,
+        default=0,
+        help="**她自己写**（2026-11-22）：1 = 标记内容用她自己的读数量化成 16 元符号串，"
+        "不再由我们拼句子。0 = 旧的模板句",
+    )
     ap.add_argument(
         "--self-history",
         type=int,
@@ -3214,6 +3237,12 @@ def main() -> int:
             "body": _body_digest(net),
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "modulators": {
+                "amp_gate": float(args.amp_gate),
+                "gate_w": float(args.gate_w),
+                "hormone_tau": float(args.hormone_tau),
+                "hormone_gain": float(args.hormone_gain),
+            },
             "end_mark_log": end_mark_log[-40:],  # law=instrument 滚动窗口
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
@@ -3830,12 +3859,28 @@ def main() -> int:
             try:
                 from scripts import world_marks as _wm
 
+                _extra = {}
+                if int(getattr(args, "free_write", 0)) > 0:
+                    from scripts.world_marks import own_symbols as _own
+
+                    # 用**她自己的四个读数**（D、发放、E、端粒占比）量化成 4 个符号
+                    _tf = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
+                    _extra["own"] = _own(
+                        [
+                            float(last_d) if isinstance(last_d, (int, float)) else 0.0,
+                            float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
+                            float(last_e) if isinstance(last_e, (int, float)) else 0.0,
+                            _tf,
+                        ],
+                        scale=3.0,
+                    )
                 _wm.write(
                     _marks_root,
                     absep,
                     D=float(last_d) if isinstance(last_d, (int, float)) else None,
                     state=(restlessness or ""),
                     firing=float(last_firing) if isinstance(last_firing, (int, float)) else None,
+                    **_extra,
                 )
                 if int(getattr(args, "marks_read", 1)) > 0:
                     _mark_txt = _wm.read_text(_marks_root, n=3)
@@ -4057,6 +4102,15 @@ def main() -> int:
                 field_radius=radius_eff,
                 g_field=g_field_eff,
                 g_local=g_local_eff,
+                amp_gate=float(args.amp_gate),
+                gate_w=float(args.gate_w),
+                gate_tau=float(args.gate_tau),
+                gate_hyst=float(args.gate_hyst),
+                stoch_hold=int(args.stoch_hold),
+                hormone_tau=float(args.hormone_tau),
+                hormone_gain=float(args.hormone_gain),
+                hormone_shift=float(args.hormone_shift),
+                hormone_sweep=float(args.hormone_sweep),
                 hetero_tau=hetero_eff,
                 stdp=stdp_eff,
                 i_pace=float(consts.get("i_pace", 0.5)),
@@ -6493,6 +6547,12 @@ def main() -> int:
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "modulators": {
+                "amp_gate": float(args.amp_gate),
+                "gate_w": float(args.gate_w),
+                "hormone_tau": float(args.hormone_tau),
+                "hormone_gain": float(args.hormone_gain),
+            },
             "end_mark_log": end_mark_log[-40:],  # law=instrument 滚动窗口
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
