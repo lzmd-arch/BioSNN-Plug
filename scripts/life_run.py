@@ -3214,7 +3214,7 @@ def main() -> int:
             "body": _body_digest(net),
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
-            "end_mark_log": end_mark_log[-40:],
+            "end_mark_log": end_mark_log[-40:],  # law=instrument 滚动窗口
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
@@ -6493,7 +6493,7 @@ def main() -> int:
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
-            "end_mark_log": end_mark_log[-40:],
+            "end_mark_log": end_mark_log[-40:],  # law=instrument 滚动窗口
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量

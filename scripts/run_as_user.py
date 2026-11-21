@@ -30,6 +30,41 @@ CREATE_NO_WINDOW = 0x08000000
 _advapi = ctypes.WinDLL("advapi32", use_last_error=True)
 _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 
+
+class STARTUPINFOW(ctypes.Structure):
+    """`wintypes` 里没有 STARTUPINFOW，这里自己声明（字段顺序按 Win32 文档）。"""
+
+    _fields_ = [
+        ("cb", wt.DWORD),
+        ("lpReserved", wt.LPWSTR),
+        ("lpDesktop", wt.LPWSTR),
+        ("lpTitle", wt.LPWSTR),
+        ("dwX", wt.DWORD),
+        ("dwY", wt.DWORD),
+        ("dwXSize", wt.DWORD),
+        ("dwYSize", wt.DWORD),
+        ("dwXCountChars", wt.DWORD),
+        ("dwYCountChars", wt.DWORD),
+        ("dwFillAttribute", wt.DWORD),
+        ("dwFlags", wt.DWORD),
+        ("wShowWindow", wt.WORD),
+        ("cbReserved2", wt.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wt.HANDLE),
+        ("hStdOutput", wt.HANDLE),
+        ("hStdError", wt.HANDLE),
+    ]
+
+
+class PROCESSINFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wt.HANDLE),
+        ("hThread", wt.HANDLE),
+        ("dwProcessId", wt.DWORD),
+        ("dwThreadId", wt.DWORD),
+    ]
+
+
 _advapi.CreateProcessWithLogonW.restype = wt.BOOL
 _advapi.CreateProcessWithLogonW.argtypes = [
     wt.LPCWSTR,
@@ -41,13 +76,9 @@ _advapi.CreateProcessWithLogonW.argtypes = [
     wt.DWORD,
     wt.LPVOID,
     wt.LPCWSTR,
-    ctypes.POINTER(wt.STARTUPINFOW),
-    ctypes.POINTER(wt.PROCESS_INFORMATION),
+    ctypes.POINTER(STARTUPINFOW),
+    ctypes.POINTER(PROCESSINFORMATION),
 ]
-
-
-class _SI(wt.STARTUPINFOW):
-    pass
 
 
 def _password() -> str:
@@ -68,9 +99,9 @@ def run(command: str, *, timeout_s: float = 60.0, cwd: pathlib.Path | None = Non
     out_file = run_dir / "out.txt"
     out_file.unlink(missing_ok=True)
     cmdline = f'cmd.exe /c {command} > "{out_file}" 2>&1'
-    si = _SI()
-    si.cb = ctypes.sizeof(_SI)
-    pi = wt.PROCESS_INFORMATION()
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(STARTUPINFOW)
+    pi = PROCESSINFORMATION()
     t0 = time.perf_counter()
     ok = _advapi.CreateProcessWithLogonW(
         USER,
