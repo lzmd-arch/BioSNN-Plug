@@ -29,9 +29,9 @@ def _binds(node: ast.AST) -> set[str]:
             for t in n.targets:
                 if isinstance(t, ast.Name):
                     out.add(t.id)
-        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
-            out.add(n.target.id)
-        elif isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.target, ast.Name):
+        elif (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)) or (
+            isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.target, ast.Name)
+        ):
             out.add(n.target.id)
         elif isinstance(n, (ast.Import, ast.ImportFrom)):
             for a in n.names:

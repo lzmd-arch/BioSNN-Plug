@@ -34,7 +34,12 @@ MAX_BYTES = 2 * 1024 * 1024
 
 def _safe(rel: str) -> _pathlib.Path:
     """相对路径 → 根内的绝对路径；越界抛 ValueError。"""
-    p = (ROOT / str(rel).strip().lstrip("/\\")).resolve()
+    raw = str(rel).strip()
+    # **UNC 直接拒**（`\server\share`）：虽然 lstrip 之后会落进根内，
+    # 但那等于把"网络路径"悄悄变成"本地文件名"，语义是骗人的。
+    if raw.startswith("//") or raw.startswith(chr(92) * 2):
+        raise ValueError(f"不接受 UNC 路径：{rel}")
+    p = (ROOT / raw.lstrip("/" + chr(92))).resolve()
     if p != ROOT and ROOT not in p.parents:
         raise ValueError(f"越界：{rel}")
     return p
