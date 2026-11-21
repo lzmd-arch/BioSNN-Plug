@@ -1447,6 +1447,13 @@ def main() -> int:
         "机体权重默认进检查点（`--archive-body 1`）⇒ 改动可重放。",
     )
     ap.add_argument(
+        "--seg-timing",
+        type=int,
+        default=0,
+        help="**诊断**：逐纪元记录 `run_spont` 的耗时（`step_s`）与整纪元耗时之比。"
+        "用来定位 CUDA 竞争发生在哪一段；默认关，不影响动力学。",
+    )
+    ap.add_argument(
         "--cuda-check",
         type=int,
         default=0,
@@ -3613,6 +3620,8 @@ def main() -> int:
                 assimilated = True
                 h.mark_event("assimilated", reason=f"epoch {absep}")
         try:
+            _t_step0 = _time.perf_counter()
+            _step_s = 0.0  # 异常路径也要有值
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -3729,6 +3738,7 @@ def main() -> int:
                     _v_ref = None
             else:
                 rates, snaps, _e = _out
+            _step_s = _time.perf_counter() - _t_step0
         except Exception as exc:  # 损伤可能把常数推到引擎不认的地方
             print(f"  纪元 {absep}：动力学失败（{exc}），沿用上一纪元的窗口")
             if prev_rates is None:
@@ -5377,6 +5387,7 @@ def main() -> int:
             "self_drift": self_drift,
             "self_drift_ref": self_drift_ref,
             "wall_s": _last_wall_s,
+            "step_s": (round(_step_s, 3) if args.seg_timing else None),
             "cpu_s": round(_time.process_time() - _c_epoch, 3),
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
