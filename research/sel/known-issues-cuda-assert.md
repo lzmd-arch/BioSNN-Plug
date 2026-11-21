@@ -292,3 +292,27 @@ G1c 最终**还是死了**：纪元 **12941**，`device-side assert`，与不带
 同一天 FULL6 也在 **1839 纪元**死于同一个断言（它此前已 90% 时间静止）。
 两个个体都是**基础设施死亡，不是她自己的终止器**——这一点记账没变。
 
+---
+
+## compute-sanitizer 已就位，短跑 memcheck **0 错误**（2026-11-21 21:45）
+
+工具装上了：`C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.5/compute-sanitizer/compute-sanitizer.exe`（2026.4.0）。
+
+对一份 1 纪元的 `life_run` 跑 `--tool memcheck`：
+
+```
+========= COMPUTE-SANITIZER
+========= ERROR SUMMARY: 0 errors
+```
+
+⇒ **被跑到的这条路径是干净的**。但代价很直白：**1 个纪元约 8 分钟**（正常约 6 秒）——
+**约 80 倍减速**。断言出现的纪元量级（48 / 157 / 1839 / 12941 都见过），
+under-sanitizer 要跑几十到上千小时，**不现实**。
+
+**结论**：sanitizer 能证明"平常没坏"，但抓不到那个罕见事件。剩下两条路：
+
+1. 继续在**高风险索引点**加断言（token 那条已加；下一处是 `carry_v[..., mask]` 与池表）；
+2. 接受它以千纪元为单位的存活期，靠**周期检查点**续跑（已有规矩）。
+
+另：GameViewer 服务已停用、两个虚拟显示适配器已禁用——环境层面那个可疑项也排掉了。
+
