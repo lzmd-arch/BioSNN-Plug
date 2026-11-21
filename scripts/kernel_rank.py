@@ -75,6 +75,12 @@ def main() -> int:
     ap.add_argument("--hetero-tau", type=float, default=0.0, help="膜时间常数异质性")
     ap.add_argument("--stdp", type=float, default=0.0, help="STDP 强度（学习）")
     ap.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="输入驱动强度（临界性旋钮；lyapunov 实测 4.0 处 λ≈0）",
+    )
+    ap.add_argument(
         "--ortho",
         type=int,
         default=0,
@@ -122,7 +128,7 @@ def main() -> int:
             stdp=float(a.stdp),
         )
         rates, _snaps, _ = run_spont(
-            net_seed, 0.5, 0, 1.0, 0.02, dev, k0,
+            net_seed, 0.5, 0, float(a.scale), 0.02, dev, k0,
             t_hist=_th, t_spont=t_spont,
             record_len=128, hist_in=hist, net=net, **_kw,
         )
