@@ -173,6 +173,9 @@ def run_spont(
     v_start: torch.Tensor | None = None,
     record_phase: str = "spont",
     early_out: list | None = None,  # 早读旁路：调用方给的 list，收前 early_len 步的快照
+    field_modes: int = 1,  # 1 = 旧的**标量**场（逐位不变）；k>1 = 沿 k 个**正交方向**回投（逆元 I-4）
+    field_mode_gain: float = 1.0,  # 多模场的幅度（1 = 与标量场逐神经元 RMS 相同）
+    field_mode_seed: int = 4242,
     early_len: int = 0,
     # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
     # 默认 0 ⇒ 旧行为**逐位不变**。
@@ -217,6 +220,19 @@ def run_spont(
     horm = 0.0
     onehot = torch.zeros(N, K, device=dev)
     onehot[torch.arange(N, device=dev), pid] = 1.0 / counts[pid]
+    # **多模场**（2026-11-22，逆元 I-4）：旧场是 `mean(z)` 广播到全体 —— **秩 1**，
+    # 相当于给所有人一个公共阈值；任何增益都只是把这个秩 1 项放大。
+    # k>1 时沿 k 个两两正交的方向各自取投影、各自回投 ⇒ 反馈不再是秩 1。
+    # `field_modes=1` 走原路径，逐位不变。
+    _P = None
+    if field_modes > 1:
+        # **保留共模**：第一行就是 `ones/√N`（旧的标量场），其余 k−1 行与它正交。
+        # 只把方向全换成随机会把共模也拿掉 ⇒ 直接掉进 g=0 的饱和区（实测秩 1.00）。
+        _gp = torch.Generator(device=dev).manual_seed(field_mode_seed)
+        _ones = torch.ones((N, 1), device=dev)
+        _rnd = torch.randn((N, field_modes - 1), generator=_gp, device=dev)
+        _q, _ = torch.linalg.qr(torch.cat([_ones, _rnd], dim=1))
+        _P = _q.T.contiguous()[1:]  # (k−1, N)，与共模正交
     # **局部场**：`field_radius < L` 时，每个神经元被自己邻域的平均活动压住，
     # 而不是被全网络的标量压住。全局标量只允许一个活动水平 ⇒ 状态必然低维。
     fmat = None
@@ -351,9 +367,19 @@ def run_spont(
             if stoch_hold > 0:
                 lam = lam_s
             w_g, w_l = 1.0 - lam, lam
+        # k 个正交方向各自取投影再回投；`_P=None` 时退回标量场。
+        # **幅度对齐**：随机方向的逐神经元 RMS 比"全体同加一个标量"小 √N 倍；
+        # 不归到同一幅度就测成了"没有场"（实测直接掉到秩 1）。这里把 RMS 钉到 |phi_g|，
+        # 于是 k 之间只差**秩**，不差**大小**。
+        # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
+        _fld = (
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
+            if _P is not None
+            else phi_g
+        )
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * phi_g
+            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target) * loc
         )
         if g_inh != 0.0:
@@ -576,9 +602,15 @@ def run_spont(
             if stoch_hold > 0:
                 lam = lam_s
             w_g, w_l = 1.0 - lam, lam
+        # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
+        _fld = (
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
+            if _P is not None
+            else phi_g
+        )
         cur = (
             pace.unsqueeze(0)
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * phi_g
+            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * loc
         )
         if eta_gain >= 0.0:
