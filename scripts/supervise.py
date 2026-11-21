@@ -59,19 +59,30 @@ def _resume_point(individual: str) -> pathlib.Path | None:
 
 
 def _run(args: list[str], log: pathlib.Path) -> tuple[int, str]:
+    """跑一次，**边跑边写日志**——`capture_output=True` 会憋到退出才落地，
+    那样看护下的个体在整个寿命里都看不到进度（实测踩到）。"""
+    tail: list[str] = []
     with log.open("a", encoding="utf-8") as fh:
-        fh.write(f"\n=== {time.strftime('%H:%M:%S')} 启动 ===\n")
+        fh.write(f"{chr(10)}=== {time.strftime('%H:%M:%S')} 启动 ==={chr(10)}")
         fh.flush()
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [str(PY), "-u", str(pathlib.Path(__file__).parent / "life_run.py"), *args],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
             errors="replace",
+            bufsize=1,
         )
-        fh.write(proc.stdout[-4000:])
-        fh.write(proc.stderr[-2000:])
-    return proc.returncode, proc.stdout + proc.stderr
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            fh.write(line)
+            fh.flush()
+            tail.append(line)
+            if len(tail) > 400:
+                tail.pop(0)
+        proc.wait()
+    return proc.returncode, "".join(tail)
 
 
 def main() -> int:
