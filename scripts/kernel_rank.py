@@ -78,6 +78,22 @@ def main() -> int:
     ap.add_argument("--slow-tau", type=float, default=500.0, help="慢层膜时间常数")
     ap.add_argument("--slow-isolated", type=int, default=0, help="1 = 收快层发放；2 = 只收 w_in + 偏置")
     ap.add_argument("--slow-bias", type=float, default=0.0, help="慢层常数偏置（mode 2 用）")
+    ap.add_argument("--ref-mode", type=int, default=0, help="1 = 阈值动力学（发放后抬高阈值）")
+    ap.add_argument("--thr-gain", type=float, default=0.3, help="阈值抬高幅度（ref-mode=1）")
+    ap.add_argument("--thr-decay", type=float, default=0.9, help="阈值回落速率（ref-mode=1）")
+    ap.add_argument(
+        "--f-target",
+        type=float,
+        default=None,
+        help="增益自适应的工作点（None = 引擎默认；她自己的 consts 是 0.08）",
+    )
+    ap.add_argument(
+        "--read",
+        type=str,
+        default="rate",
+        choices=("rate", "gain", "both", "ratevar"),
+        help="rate = 末段发放；gain = 逆元装置状态；both = 拼接；ratevar = 发放的均值 + 时间方差",
+    )
     ap.add_argument(
         "--eta-gain",
         type=float,
@@ -145,9 +161,14 @@ def main() -> int:
         _dom = 0 if a.same_world else fam % 8
         hist = make_family_hist(_dom, 1000 + fam, _th, 4, dev, conc=_c)
         _kw = {} if a.g_field is None else {"g_field": float(a.g_field)}
+        if a.f_target is not None:
+            _kw["f_target"] = float(a.f_target)
         _kw.update(
             inh_frac=float(a.inh_frac),
             hetero_tau=float(a.hetero_tau),
+            ref_mode=int(a.ref_mode),
+            thr_gain=float(a.thr_gain),
+            thr_decay=float(a.thr_decay),
             stdp=float(a.stdp),
             field_modes=int(a.field_modes),
             field_mode_gain=float(a.field_mode_gain),
@@ -157,12 +178,24 @@ def main() -> int:
             slow_bias=float(a.slow_bias),
             eta_gain=float(a.eta_gain),
         )
+        _gb: list = []
         rates, _snaps, _ = run_spont(
             net_seed, 0.5, 0, float(a.scale), 0.02, dev, k0,
             t_hist=_th, t_spont=t_spont,
-            record_len=128, hist_in=hist, net=net, **_kw,
+            record_len=128, hist_in=hist, net=net, gain_out=_gb, **_kw,
         )
         r = rates.mean(dim=0)
+        if a.read == "ratevar" and _snaps is not None:
+            # **加一个统计量**：均值只说"谁在响"，时间方差说"响得稳不稳"。
+            _m = _snaps.mean(dim=2).mean(dim=0)
+            _sd = _snaps.float().std(dim=2).mean(dim=0)
+            r = torch.cat([_m / _m.norm().clamp(min=1e-24), _sd / _sd.norm().clamp(min=1e-24)])
+        elif a.read == "gain" and _gb:
+            r = _gb[-1].float()
+        elif a.read == "both" and _gb:
+            _rr = r / r.norm().clamp(min=1e-24)
+            _gg = _gb[-1].float()
+            r = torch.cat([_rr, _gg / _gg.norm().clamp(min=1e-24)])
         if a.slow_frac > 0.0:
             # **快层与慢层各自归一后拼接**：否则幅度小的那一层会被外层的行归一压掉，
             # 测到的就不是"两层一起能分多少"而是"幅度大的那层能分多少"。
