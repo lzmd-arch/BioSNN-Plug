@@ -1007,6 +1007,14 @@ def main() -> int:
     ap.add_argument("--marks-read", type=int, default=1, help="1 = 读回标记（M1）；0 = 只写（M0）")
     ap.add_argument("--marks-every", type=int, default=10, help="每 K 纪元写一条标记")
     ap.add_argument(
+        "--time-sense",
+        type=int,
+        default=0,
+        metavar="K",
+        help="**时间感**：每 K 纪元把她自己的寿命（纪元数 + 量子时间）压成 token 进输入。"
+        "0 = 关（旧行为逐位不变）",
+    )
+    ap.add_argument(
         "--free-write",
         type=int,
         default=0,
@@ -3887,10 +3895,20 @@ def main() -> int:
             except Exception as _e:
                 print(f"  标记失败（{type(_e).__name__}: {_e}）")
 
-        if _trail_txt or _mark_txt:
+        # **时间感**（`--time-sense K`）：她"活了多久"第一次成为她自己可收到的信号
+        _time_txt = ""
+        if int(getattr(args, "time_sense", 0)) > 0 and absep % max(1, int(args.time_sense)) == 0:
+            _qt = 0.0
+            try:
+                _qt = float(dyn.get("qtime") or 0.0)
+            except Exception:
+                _qt = 0.0
+            _time_txt = f"我活了{absep}纪元，量子时间{_qt:.0f}"
+
+        if _trail_txt or _mark_txt or _time_txt:
             from scripts.freedoms import trail_ids as _tids_any
 
-            _ti = _tids_any("；".join(x for x in (_trail_txt, _mark_txt) if x))
+            _ti = _tids_any("；".join(x for x in (_trail_txt, _mark_txt, _time_txt) if x))
             if _ti:
                 toks[-1, -len(_ti) :] = torch.tensor(_ti, device=toks.device)
                 trail_n += 1
