@@ -144,6 +144,7 @@ def run_spont(
     drive_amp: float = 0.0,  # 唤醒音幅度
     drive_phase: float = 0.0,  # 相位（弧度）
     drive_noise: int = 0,  # 1 = 白噪驱动（负对照）
+    drive_signal: torch.Tensor | None = None,  # 任意外部驱动序列（逐步电流偏移）；None ⇒ 旧行为
     cur_add: torch.Tensor | None = None,
     basins: float = 1.0,
     basin_depth: float = 0.0,
@@ -370,6 +371,10 @@ def run_spont(
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+        # **任意外部驱动**（2026-11-22）：`drive_signal[t]` 是一个标量电流偏移，
+        # 广播到所有神经元；默认 None ⇒ 这一整块不执行、旧路径逐位相同。
+        if drive_signal is not None and int(t) < drive_signal.shape[0]:
+            cur = cur + float(drive_signal[int(t)])
         if drive_amp > 0.0 and drive_noise:
             # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
             cur = cur + float(drive_amp) * torch.randn(
@@ -595,6 +600,10 @@ def run_spont(
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+        # **任意外部驱动**（2026-11-22）：`drive_signal[step]` 是一个标量电流偏移，
+        # 广播到所有神经元；默认 None ⇒ 这一整块不执行、旧路径逐位相同。
+        if drive_signal is not None and int(step) < drive_signal.shape[0]:
+            cur = cur + float(drive_signal[int(step)])
         if drive_amp > 0.0 and drive_noise:
             # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
             cur = cur + float(drive_amp) * torch.randn(
