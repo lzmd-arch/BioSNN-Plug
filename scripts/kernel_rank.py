@@ -74,6 +74,16 @@ def main() -> int:
     ap.add_argument("--inh-frac", type=float, default=0.0, help="抑制性神经元比例（E/I 平衡）")
     ap.add_argument("--hetero-tau", type=float, default=0.0, help="膜时间常数异质性")
     ap.add_argument("--stdp", type=float, default=0.0, help="STDP 强度（学习）")
+    ap.add_argument("--slow-frac", type=float, default=0.0, help="慢层神经元比例（I-5）")
+    ap.add_argument("--slow-tau", type=float, default=500.0, help="慢层膜时间常数")
+    ap.add_argument("--slow-isolated", type=int, default=0, help="1 = 收快层发放；2 = 只收 w_in + 偏置")
+    ap.add_argument("--slow-bias", type=float, default=0.0, help="慢层常数偏置（mode 2 用）")
+    ap.add_argument(
+        "--eta-gain",
+        type=float,
+        default=-1.0,
+        help="增益自适应率（-1 = 旧行为：历史期 2.0；0 = **关掉归一化**）",
+    )
     ap.add_argument(
         "--field-mode-gain",
         type=float,
@@ -122,6 +132,7 @@ def main() -> int:
     net = (w_in, pre, wrec, base[3])
 
     _scales = [int(x) for x in a.multiscale.split(",") if x.strip()] or [a.t]
+    _meas: list = []  # (快层发放, 慢层发放)，只用于诊断打印
 
     def _measure(fam: int, t_spont: int) -> torch.Tensor:
         """跑一族、一个自发窗，返回它们在该窗上的均值发放率 (N,)。"""
@@ -140,13 +151,28 @@ def main() -> int:
             stdp=float(a.stdp),
             field_modes=int(a.field_modes),
             field_mode_gain=float(a.field_mode_gain),
+            slow_frac=float(a.slow_frac),
+            slow_tau=float(a.slow_tau),
+            slow_isolated=int(a.slow_isolated),
+            slow_bias=float(a.slow_bias),
+            eta_gain=float(a.eta_gain),
         )
         rates, _snaps, _ = run_spont(
             net_seed, 0.5, 0, float(a.scale), 0.02, dev, k0,
             t_hist=_th, t_spont=t_spont,
             record_len=128, hist_in=hist, net=net, **_kw,
         )
-        return rates.mean(dim=0)
+        r = rates.mean(dim=0)
+        if a.slow_frac > 0.0:
+            # **快层与慢层各自归一后拼接**：否则幅度小的那一层会被外层的行归一压掉，
+            # 测到的就不是"两层一起能分多少"而是"幅度大的那层能分多少"。
+            ns = round(float(a.slow_frac) * r.numel())
+            f, sl = r[ns:], r[:ns]
+            r = torch.cat(
+                [f / f.norm().clamp(min=1e-24), sl / sl.norm().clamp(min=1e-24)]
+            )
+            _meas.append((float(f.mean()), float(sl.mean())))
+        return r
 
     feats = []
     for fam in range(a.families):
@@ -164,6 +190,10 @@ def main() -> int:
     for i, row in enumerate(r_feats.tolist()):
         mu = sum(row) / max(len(row), 1)
         print(f"  族 {i}: 均值发放 {mu:.6f}｜范数 {float(torch.tensor(row).norm()):.4f}")
+    if _meas:
+        _fm = sum(x[0] for x in _meas) / len(_meas)
+        _sm = sum(x[1] for x in _meas) / len(_meas)
+        print(f"  快层发放均值 {_fm:.4f}｜慢层发放均值 {_sm:.4f}")
     print(f"  各族均值发放率范围 {min(float(r.mean()) for r in r_feats):.6f}"
           f" – {max(float(r.mean()) for r in r_feats):.6f}")  # (K, N)
     rn = r_feats / r_feats.norm(dim=1, keepdim=True).clamp(min=1e-24)

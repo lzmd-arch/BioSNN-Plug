@@ -175,6 +175,10 @@ def run_spont(
     early_out: list | None = None,  # 早读旁路：调用方给的 list，收前 early_len 步的快照
     field_modes: int = 1,  # 1 = 旧的**标量**场（逐位不变）；k>1 = 沿 k 个**正交方向**回投（逆元 I-4）
     field_mode_gain: float = 1.0,  # 多模场的幅度（1 = 与标量场逐神经元 RMS 相同）
+    slow_frac: float = 0.0,  # **慢层**（I-5）：这一比例的神经元用慢时间常数，且**不进共模场**
+    slow_tau: float = 500.0,  # 慢层的膜时间常数
+    slow_isolated: int = 0,  # 1 = 慢层**不参与递推**（纯积分器）
+    slow_bias: float = 0.0,  # 慢层的常数偏置（mode 2：把积分器推到阈值附近）
     field_mode_seed: int = 4242,
     early_len: int = 0,
     # **多实体（H-21 / E-1，2026-11-20）**：池间相互抑制 + 各自疲劳。
@@ -208,6 +212,40 @@ def run_spont(
     tg = torch.Generator().manual_seed(seed + 9091)
     tau = (20.0 * torch.exp(hetero_tau * torch.randn(N, generator=tg))).clamp(5.0, 200.0)
     leak = (1.0 - 1.0 / tau).to(dev)
+    # **慢层**（I-5，2026-11-22）：前 n_slow 个神经元用慢时间常数。
+    # 关键不是"慢"（`hetero_tau` 早就能到 200 步且无效），是**把它们排除在共模阈值之外**：
+    # 慢积累在被读出之前会被那个公共阈值削平，所以慢必须发生在阈值体系之外。
+    _n_slow = round(float(slow_frac) * N) if slow_frac > 0.0 else 0
+    _tgt_keep = None
+    if _n_slow > 0:
+        tau = tau.clone()
+        tau[:_n_slow] = float(slow_tau)
+        leak = (1.0 - 1.0 / tau).to(dev)
+        if int(slow_isolated) == 2:
+            # **带偏置的积分器**（I-5b）：只收 `w_in`（带符号、零均值），加偏置推到阈值附近。
+            # 积分量 ≈ sqrt(T)·w_in·(历史占比)，不同世界的**长期比例**把它推到不同位置。
+            _src = pre.clone()
+            _bad = _src < _n_slow
+            _src[_bad] = _src[_bad] + _n_slow
+            pre = _src
+            wrec = wrec * (pre >= _n_slow).to(wrec.dtype)
+            _tgt_keep = (torch.arange(N, device=dev) >= _n_slow).to(wrec.dtype)
+        if int(slow_isolated) == 1:
+            # **纯积分器**：慢层只收**快层的发放**（非负汇聚），不往快层发。
+            # 第一版让慢层只收 `w_in`（零均值、带符号）⇒ 慢层几乎不发（0.0098），秩 1.58。
+            # 生理上该积分的是**群体活动**（整流后的、非负的），不是原始输入。
+            _src = pre.clone()
+            _bad = _src < _n_slow
+            _src[_bad] = _src[_bad] + _n_slow  # 来自慢层的旧边改指快层，其余不动
+            _gm2 = torch.Generator(device=dev).manual_seed(field_mode_seed + 31)
+            _n_fast = N - _n_slow
+            _src[:_n_slow] = torch.randint(
+                0, _n_fast, (int(_n_slow), _src.shape[1]), generator=_gm2, device=dev
+            )
+            _w = wrec.clone()
+            _w[:_n_slow] = 1.2 / max(1, _src.shape[1])
+            pre, wrec = _src, _w
+            _tgt_keep = None
     lam = 0.0  # 门控的慢变量（gate_tau>0 时才有记忆）
     # **随机门控**（用户 2026-11-17）：regime 从分布里采样，不设阈值 ⇒ 锁不死。
     lam_s = 0.0
@@ -320,10 +358,13 @@ def run_spont(
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+        if _tgt_keep is not None:
+            rec = rec * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
-        phi_g = phk.mean()  # 全局场（与 run_seg 的 float(z.mean()) 一致）
+        # **共模只由快层决定**：慢层不进阈值体系（I-5）。`_n_slow=0` 时逐位等于 `phk.mean()`
+        phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
@@ -382,6 +423,9 @@ def run_spont(
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target) * loc
         )
+        if _n_slow > 0 and float(slow_bias) != 0.0:
+            cur = cur.clone()
+            cur[:, :_n_slow] = cur[:, :_n_slow] + float(slow_bias)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if pool_fat > 0.0:
@@ -561,10 +605,12 @@ def run_spont(
         rec = torch.zeros_like(z)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+        if _tgt_keep is not None:
+            rec = rec * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
-        phi_g = phk.mean()
+        phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         loc = (
             phi_g
             if fmat is None
@@ -613,6 +659,9 @@ def run_spont(
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
             - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * loc
         )
+        if _n_slow > 0 and float(slow_bias) != 0.0:
+            cur = cur.clone()
+            cur[:, :_n_slow] = cur[:, :_n_slow] + float(slow_bias)
         if eta_gain >= 0.0:
             cur = cur * gain.unsqueeze(0)
             if gain_route == "all":
