@@ -4644,8 +4644,9 @@ def main() -> int:
                 h.mark_event("readout_silent", reason=f"D={_d_now}")
             if _stall["n"] == 4:
                 print(
-                    f"  ⚠ 读数卡死：D={_d_now}、发放={_f_now} 已连续 5 个纪元逐位相同"
-                    "（不是物理状态，多半是换档/机体重建之后的接线坏了）"
+                    f"  ⚠ 读数重复：D={_d_now}、发放={_f_now} 已连续 5 个纪元逐位相同。"
+                    "**先看输入是否也在重复**：脉冲是整数、世界若给同一段输入，"
+                    "逐位重复可以是**真不动点**；输入在变而读数不变，才是接线坏了"
                 )
                 h.mark_event("readout_stall", reason=f"D={_d_now}")
 
