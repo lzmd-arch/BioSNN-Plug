@@ -3622,6 +3622,17 @@ def main() -> int:
         try:
             _t_step0 = _time.perf_counter()
             _step_s = 0.0  # 异常路径也要有值
+            # **输入 token 必须落在词表内**（2026-11-21）：`w_in` 是 (V, N)，
+            # `index_add_(0, tok, ...)` 用 token 当下标；越界就是 IndexKernel 断言。
+            # 这里兜底夹取并**记账**——它若是 0，说明 token 不是那条路径的来源。
+            try:
+                _V = int(net[0].shape[0])
+                _oob = int(((toks >= _V) | (toks < 0)).sum())
+                if _oob:
+                    print(f"  ⚠ 输入里有 {_oob} 个 token 越过词表 [0,{_V})，已夹取")
+                    toks = toks.clamp_(0, _V - 1)
+            except Exception:
+                pass
             _out = run_spont(
                 net_seed,
                 0.5,
