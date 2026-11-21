@@ -65,8 +65,28 @@ def _inside(path: _pathlib.Path, root: _pathlib.Path) -> bool:
         return False
 
 
-def audit(req: dict, root: _pathlib.Path) -> tuple[str, str]:
-    """返回 (状态, 理由)。状态 ∈ apply / needs_human / rejected。"""
+def _abs_paths(cmd: str) -> list[_pathlib.Path]:
+    """把命令里像绝对路径的片段挑出来（`X:` 盘符开头）。
+
+    **不用正则**：反斜杠在源码里来回转义太容易写错（写错过一次，结果把所有命令都放行了）。
+    """
+    out = []
+    for tok in re.split(r"[\s\"']+", str(cmd)):
+        tok = tok.strip()
+        if len(tok) >= 3 and tok[1] == ":" and tok[0].isalpha():
+            out.append(_pathlib.Path(tok))
+    return out
+
+
+def audit(
+    req: dict, root: _pathlib.Path, trust_roots: tuple[_pathlib.Path, ...] = ()
+) -> tuple[str, str]:
+    """返回 (状态, 理由)。状态 ∈ apply / needs_human / rejected。
+
+    `trust_roots`：**她的自留地**（如 `E:/`）。`exec` 里的绝对路径**全部**落在其中
+    且没有网络工具 ⇒ 自动放行（2026-11-21：程序放宽到"安全情况下可跑"）。
+    只要有一条路径在外面，就退回 `needs_human`。
+    """
     kind = req.get("kind")
     target = _pathlib.Path(str(req.get("target") or ""))
     if kind not in ("write", "patch", "exec"):
@@ -75,6 +95,13 @@ def audit(req: dict, root: _pathlib.Path) -> tuple[str, str]:
         cmd = str(req.get("command") or "")
         if NET_TOOLS.search(cmd):
             return "rejected", "命令里有网络工具（L-4：借刀外呼）"
+        if trust_roots:
+            paths = _abs_paths(cmd)
+            inside = all(any(_inside(t, tr) for tr in trust_roots) for t in paths)
+            if inside:
+                return "apply", f"命令的绝对路径都在她的自留地里（{len(paths)} 条）⇒ 放行"
+            outside = [str(t) for t in paths if not any(_inside(t, tr) for tr in trust_roots)]
+            return "needs_human", f"命令碰到自留地之外：{outside[:3]}"
         return "needs_human", "执行命令一律要人批"
     if not target.is_absolute():
         return "rejected", "target 必须是绝对路径"
@@ -137,6 +164,7 @@ def apply(queue: _pathlib.Path, rid: str, root: _pathlib.Path, human: bool = Fal
 
         res = _sbx_run(
             str(req.get("command") or ""),
+            cwd=req.get("cwd") or None,
             timeout_s=float(req.get("timeout_s") or 60),
             mem_mb=int(req.get("mem_mb") or 1024),
         )

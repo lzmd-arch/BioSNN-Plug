@@ -88,7 +88,14 @@ CAPS: list[tuple[str, str, str, str, str, str]] = [
         "意识海不接、链断",
         "top",
     ),
-    ("索诺拉保真度", "--sonora", "sonora_levels", "sig7", "回音量级由保真度决定", "top"),
+    (
+        "索诺拉保真度",
+        "--sonora",
+        "sonora_layers",
+        "sonora_layer",
+        "回音量级由保真度决定（实调 `me.sonora_layers`；原来锚错了名字）",
+        "q",
+    ),
     # ---- L4 / L5（2026-11-21）----
     (
         "改方程本身（L4）",

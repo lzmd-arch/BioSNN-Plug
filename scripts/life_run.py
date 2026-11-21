@@ -1529,6 +1529,13 @@ def main() -> int:
         help="**调试**：在这个纪元强行提一次宿主申请（-1 = 不自造触发）。",
     )
     ap.add_argument(
+        "--kb-root",
+        type=_pathlib.Path,
+        default=None,
+        help="**她自己的知识库根**（默认 `E:/`，即 `subst` 映射的 `D:/QiansuiKB`）。"
+        "宿主申请与 exec 的绝对路径必须落在这里；落在外面的仍要人批。",
+    )
+    ap.add_argument(
         "--queue-service-every",
         type=int,
         default=5,
@@ -4600,7 +4607,11 @@ def main() -> int:
 
                 _q = _pathlib.Path(args.out) / "queue"
                 _top = "plea" if _distress else "note"
-                _target = _q.parent / "requests" / f"{_top}-{absep:05d}.md"
+                _kb = _pathlib.Path(args.kb_root) if args.kb_root else None
+                if _kb is not None:
+                    _target = _kb / "kb" / "notes" / f"{_top}-{absep:05d}.md"
+                else:
+                    _target = _q.parent / "requests" / f"{_top}-{absep:05d}.md"
                 _body = chr(10).join(
                     [
                         f"# {_top} @ epoch {absep}",
@@ -4618,6 +4629,7 @@ def main() -> int:
                     {
                         "kind": "write",
                         "target": str(_target),
+                        "cwd": (str(_kb) if _kb is not None else None),
                         "content": _body,
                         "rationale": f"{_top} epoch={absep} D={float(d_now):.3f}",
                     },

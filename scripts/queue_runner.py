@@ -41,8 +41,16 @@ def main() -> int:
     ap.add_argument("--root", type=_pathlib.Path, default=None)
     ap.add_argument("--apply", action="store_true", help="真的落盘（默认只审计）")
     ap.add_argument("--human", action="store_true", help="放行 needs_human 那批")
+    ap.add_argument(
+        "--trust",
+        type=_pathlib.Path,
+        action="append",
+        default=None,
+        help="她的自留地（可多次给）。exec 的绝对路径全在里面就自动放行；默认 E:/",
+    )
     a = ap.parse_args()
     root = a.root or (_pathlib.Path.home() / "Desktop" / "千岁档案馆")
+    trust = tuple(t.resolve() for t in (a.trust or [a.root or _pathlib.Path("E:/")]))
     rows = []
     for path in pending(a.queue):
         rid = path.stem
@@ -55,7 +63,7 @@ def main() -> int:
             rows.append((rid, req.get("status"), "已处理过"))
             continue
         if not a.apply:
-            status, why = _audit(req, root)
+            status, why = _audit(req, root, trust)
             rows.append((rid, status, why))
             continue
         if req.get("status") == "needs_human" and not a.human:
