@@ -2081,6 +2081,11 @@ def main() -> int:
     # **读数卡死检测**（2026-11-21）：FULL4 换档后 D 被逐位冻结 80 个纪元、随后整体归零。
     # 那不是物理状态，是读数或引擎接线坏了。连续 5 个纪元逐位相同就报警。
     _stall = {"d": None, "f": None, "n": 0}
+    # **L2-E 三态标注**（2026-11-21，草案 `prereg-l2e-restlessness-draft.md`）：
+    # 只标注、不判死。窗口 20 纪元；"动了"= |ΔD| > 0.01（幅值口径，
+    # 唯一取值口径被浮点抖动骗过，已否决）。
+    _recent_D: list[float] = []
+    restlessness = None
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
@@ -4653,6 +4658,15 @@ def main() -> int:
 
         if absep >= 1:
             _d_now = float(d_now) if isinstance(d_now, (int, float)) else None
+            if _d_now is not None:
+                _recent_D.append(_d_now)
+                if len(_recent_D) > 20:
+                    _recent_D.pop(0)
+                if len(_recent_D) >= 20:
+                    _moved = sum(
+                        1 for i in range(1, len(_recent_D)) if abs(_recent_D[i] - _recent_D[i - 1]) > 0.01
+                    )
+                    restlessness = "不息" if _moved >= 19 else ("平台" if _moved == 0 else "中间")
             _f_now = float(last_firing) if isinstance(last_firing, (int, float)) else None
             if _d_now == _stall["d"] and _f_now == _stall["f"]:
                 _stall["n"] += 1
@@ -5399,6 +5413,13 @@ def main() -> int:
             "self_drift_ref": self_drift_ref,
             "wall_s": _last_wall_s,
             "step_s": (round(_step_s, 3) if args.seg_timing else None),
+            "d_unique_20": (len(set(_recent_D)) if len(_recent_D) >= 20 else None),
+            "d_moved_20": (
+                sum(1 for i in range(1, len(_recent_D)) if abs(_recent_D[i] - _recent_D[i - 1]) > 0.01)
+                if len(_recent_D) >= 20
+                else None
+            ),
+            "restlessness": restlessness,
             "cpu_s": round(_time.process_time() - _c_epoch, 3),
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
