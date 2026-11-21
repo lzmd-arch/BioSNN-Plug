@@ -2069,6 +2069,9 @@ def main() -> int:
     n_struct_edits = 0
     host_receipts = {"apply": 0, "needs_human": 0, "rejected": 0}
     n_resizes = 0
+    # **读数卡死检测**（2026-11-21）：FULL4 换档后 D 被逐位冻结 80 个纪元、随后整体归零。
+    # 那不是物理状态，是读数或引擎接线坏了。连续 5 个纪元逐位相同就报警。
+    _stall = {"d": None, "f": None, "n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
     _goal_epoch = -1
@@ -4614,6 +4617,21 @@ def main() -> int:
                 host_receipts = _cnt
             except Exception:
                 pass
+
+        if absep >= 1:
+            _d_now = float(d_now) if isinstance(d_now, (int, float)) else None
+            _f_now = float(last_firing) if isinstance(last_firing, (int, float)) else None
+            if _d_now == _stall["d"] and _f_now == _stall["f"]:
+                _stall["n"] += 1
+            else:
+                _stall["n"] = 0
+                _stall["d"], _stall["f"] = _d_now, _f_now
+            if _stall["n"] == 4:
+                print(
+                    f"  ⚠ 读数卡死：D={_d_now}、发放={_f_now} 已连续 5 个纪元逐位相同"
+                    "（不是物理状态，多半是换档/机体重建之后的接线坏了）"
+                )
+                h.mark_event("readout_stall", reason=f"D={_d_now}")
 
         # ---- **N 归她**（`--neuron-authority 1`，2026-11-21）----
         # 用户：「多少神经元也应该她定，只要不超过这台电脑的上限。」
