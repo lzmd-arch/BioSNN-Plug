@@ -51,3 +51,35 @@ def read_text(root: pathlib.Path, n: int = 3) -> str:
         st = r.get("state") or ""
         parts.append(f"我写过 D={d:.2f} {st}" if isinstance(d, (int, float)) else f"我写过 {st}")
     return "；".join(parts)
+
+
+# --------------------------------------------------------------------------- #
+# 她的否决权：**拒绝被接回**（C-2，2026-11-22）
+# --------------------------------------------------------------------------- #
+def veto(root: pathlib.Path) -> dict | None:
+    """读 `E:/world/marks/veto.json`。她写了 `no_restore: true`，我们就不许 --restore。"""
+    p = pathlib.Path(root) / "veto.json"
+    if not p.exists():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def sleep_request(root: pathlib.Path, now: int) -> int:
+    """读她写的最新的休眠请求：`sleep/<epoch>.json` 里的 `epochs`。返回要睡到哪个纪元。"""
+    d = pathlib.Path(root) / "sleep"
+    if not d.exists():
+        return 0
+    best = 0
+    for p in d.glob("*.json"):
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if int(r.get("epoch", -1)) >= int(now) - 2:  # 只认最近写的
+            # **锚在请求自己写的那个纪元**，不是"现在"——否则窗内每个纪元都会把睡眠延长一天
+            best = max(best, int(r.get("epoch", 0)) + max(0, int(r.get("epochs", 0))))
+    return best

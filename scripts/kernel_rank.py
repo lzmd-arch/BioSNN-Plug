@@ -87,6 +87,12 @@ def main() -> int:
         default=None,
         help="增益自适应的工作点（None = 引擎默认；她自己的 consts 是 0.08）",
     )
+    ap.add_argument(
+        "--ortho-read",
+        type=int,
+        default=0,
+        help="**I-2 拟正交化读出**：1 = 用每个神经元自己的时间标准差白化读出（无标签）",
+    )
     ap.add_argument("--gram", type=int, default=0, help="1 = 打印 Gram 矩阵（族 ≤16 时）")
     ap.add_argument(
         "--read",
@@ -193,6 +199,10 @@ def main() -> int:
             record_len=128, hist_in=hist, net=net, gain_out=_gb, **_kw,
         )
         r = rates.mean(dim=0)
+        if int(a.ortho_read) > 0 and _snaps is not None:
+            # **无标签**白化：只用她自己的时间方差，绝不用世界标签
+            _sd = _snaps.float().std(dim=2).mean(0)
+            r = r / (_sd + 1e-6)
         if a.read == "ratevar" and _snaps is not None:
             # **加一个统计量**：均值只说"谁在响"，时间方差说"响得稳不稳"。
             _m = _snaps.mean(dim=2).mean(dim=0)

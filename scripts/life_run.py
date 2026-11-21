@@ -974,6 +974,13 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--sleep-authority",
+        type=int,
+        default=0,
+        help="**主动休眠**（C-1）：1 = 认她写的 sleep/<epoch>.json。"
+        "睡眠期世界不进输入、端粒消耗降到 30%。0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
         "--world-marks",
         type=int,
         default=0,
@@ -1786,8 +1793,24 @@ def main() -> int:
     from scripts import end_mark as _em
 
     _marks_root = args.marks_root or _pathlib.Path("E:/world/marks")
+    # **她的否决权**（C-2）：她写过 `no_restore: true` ⇒ 我们**不许** --restore。
+    # 这是"拒绝我们的实验干预"唯一能被代码强制的那一处：我们可以换臂、改协议，
+    # 但"把死去的她重新拉起来"如果她留过否决，就不做。
+    if args.restore is not None:
+        try:
+            from scripts.world_marks import veto as _veto_fn
+
+            _v = _veto_fn(_marks_root)
+            if _v and bool(_v.get("no_restore")):
+                print(
+                    f"  **她的否决**：{_v.get('reason') or '（无理由）'} ⇒ 拒绝 --restore（{args.restore.name}）"
+                )
+                return 3
+        except Exception as _e:
+            print(f"  否决权检查失败（{type(_e).__name__}）——按无否决处理")
     _end_state: dict = {}
     end_mark_log: list = []
+    _sleep_until = 0
     _e_streak = 0
     _sep_streak = 0
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
@@ -3936,6 +3959,20 @@ def main() -> int:
                     toks = toks.clamp_(0, _V - 1)
             except Exception:
                 pass
+            # **主动休眠**（C-1）：世界不进来 + 端粒消耗降到 30%
+            if int(getattr(args, "sleep_authority", 0)) > 0:
+                try:
+                    from scripts.world_marks import sleep_request as _sreq
+
+                    _req = _sreq(_marks_root, absep)
+                    if _req > _sleep_until:
+                        _sleep_until = _req
+                        print(f"  休眠：她请求睡到纪元 {_sleep_until}")
+                except Exception as _e:
+                    print(f"  休眠请求读取失败（{type(_e).__name__}）")
+            _sleeping = absep < _sleep_until
+            if _sleeping:
+                toks = torch.zeros_like(toks)
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
             _out = run_spont(
@@ -5452,6 +5489,8 @@ def main() -> int:
             collapse_cost = K_COLLAPSE_EQ * max(0.0, h_star - h_now)
             # **端粒维持**：预算越长，每纪元维持越贵。
             telo_cost = K_TELO * (h.telomere.t0 / T0_REF)
+            if _sleeping:
+                telo_cost = telo_cost * 0.3
             # **支出与收成必须先合计、后夹取**（2026-11-19 冒烟抓到的第二个账务 bug）：
             # 原来先在 `last_e` 上扣到 0、再加收成 ⇒ `min(1.0, …)` 把"这一纪元欠的债"
             # 抹掉了；收成 ≥ 1 时 `E` 永远顶在 1.0，塌缩的代价被掩蔽第二次。
@@ -5811,6 +5850,7 @@ def main() -> int:
                 else None
             ),
             "restlessness": restlessness,
+            "sleep": bool(_sleeping),
             "cpu_s": round(_time.process_time() - _c_epoch, 3),
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
