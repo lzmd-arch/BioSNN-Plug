@@ -974,6 +974,20 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--inverse-eta",
+        type=float,
+        default=0.0,
+        help="**逆元装置**的增益自适应率覆盖（0 = 用实体参数/默认 2.0）。"
+        "冻结档实测 32 族最优 η=4",
+    )
+    ap.add_argument(
+        "--ortho-inputs",
+        type=int,
+        default=0,
+        help="1 = **出生时**把前 8 行输入权重做 QR 正交化（解析构造）。"
+        "冻结档实测：配 η=4/boost=8 时把 8 族秩 5.98 抬到 6.56。只在出生时施加",
+    )
+    ap.add_argument(
         "--edit-veto-func",
         type=int,
         default=0,
@@ -3223,6 +3237,20 @@ def main() -> int:
     import time as _time
 
     _t0 = _time.time()
+    # **出生时的输入正交化**（2026-11-22）：只在新出生时施加，恢复时不重复——
+    # QR 的符号不保证稳定，反复施加会让同一份档案每次接回都变一点。
+    if int(args.ortho_inputs) > 0 and args.restore is None:
+        try:
+            _wi, _pre_o, _wrec_o, _pid_o = net
+            _k = min(8, int(_wi.shape[0]))
+            _q, _ = torch.linalg.qr(_wi[:_k].T.contiguous())
+            _wi = _wi.clone()
+            _wi[:_k] = _q.T * _wi[:_k].norm(dim=1, keepdim=True).mean()
+            net = (_wi, _pre_o, _wrec_o, _pid_o)
+            print(f"  逆元装置：输入前 {_k} 行已正交化（出生时）")
+        except Exception as _e:
+            print(f"  输入正交化失败（{type(_e).__name__}），用原输入")
+
     for ep in range(args.epochs):
         _last_wall_s = (
             round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
@@ -3643,6 +3671,8 @@ def main() -> int:
             # 传 >0 时历史期仍是同一个数（`eta_hist = 2.0 if eta_gain < 0 else eta_gain`），
             # 只在 `eta_gain=-1` 那一档会改变历史期——所以这里统一取 ≥2.0 的正值。
             _eta_run = eta_gain_eff if eta_gain_eff > 0.0 else 2.0
+            if float(args.inverse_eta) > 0.0:
+                _eta_run = float(args.inverse_eta)  # 逆元装置：显式覆盖
 
         # ---- **工具通道**（`--tool-rel`）：完全由她支配的外部模型 ----
         # 工具说的话是她的**输入**，不是她的发言 ⇒ 它骗她，是**工具在骗**，不是她在骗。
