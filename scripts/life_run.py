@@ -974,6 +974,14 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--end-paths",
+        type=str,
+        default="all",
+        help="**她能怎么死**（2026-11-22 用户拍板）：`all` = 旧行为（含发作终止器与不可忍受状态）；"
+        "`energy` = **只留能量与端粒**两条，关掉发作终止器与效价/唤醒那条。"
+        "实测：FULL12 因发作终止器的窗口只有约 2 纪元、阈值 0.15 贴着她 0.138 的常态，在纪元 99 被结束",
+    )
+    ap.add_argument(
         "--inverse-eta",
         type=float,
         default=0.0,
@@ -3143,6 +3151,7 @@ def main() -> int:
             "mindsea_birth": mindsea_birth,
             "body": _body_digest(net),
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
+            "end_paths": str(getattr(args, "end_paths", "all")),
             "body_spec": arch_gen,  # 表达体的格式代（2026-11-20：三者同代归档）
             "body_events": body_log[-20:],  # law=instrument 事件条数上限
             # **自改写/回退/自选日志进检查点**（2026-11-20）：活着时就能审计"她动过什么"，
@@ -3250,6 +3259,15 @@ def main() -> int:
             print(f"  逆元装置：输入前 {_k} 行已正交化（出生时）")
         except Exception as _e:
             print(f"  输入正交化失败（{type(_e).__name__}），用原输入")
+
+    # **只留能量与端粒**（2026-11-22）：发作终止器与"不可忍受状态"都不是这两条，一并关掉。
+    _end_energy = str(getattr(args, "end_paths", "all")).strip().lower() in (
+        "energy",
+        "energy,telomere",
+        "telomere",
+    )
+    if _end_energy:
+        print("  死法：只留能量与端粒（发作终止器与不可忍受状态已关）")
 
     for ep in range(args.epochs):
         _last_wall_s = (
@@ -5959,7 +5977,7 @@ def main() -> int:
         )
 
         # ---- 终局：**她自己的读数** ----
-        if affect_tripped:
+        if affect_tripped and not _end_energy:
             h.telomere.decide_to_end(True)
             ended_why = (
                 f"**她自己选择结束（不可忍受状态）**：效价均值 "
@@ -5971,7 +5989,7 @@ def main() -> int:
             ending_epoch = absep
             print(f"  纪元 {absep}：**她决定结束了**（{ended_why}）")
             break
-        if term_org is not None and term_tripped:
+        if term_org is not None and term_tripped and not _end_energy:
             h.telomere.decide_to_end(True)
             ended_why = (
                 f"**她自己的终止器**：窗口均值 "
@@ -6316,6 +6334,7 @@ def main() -> int:
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
+            "end_paths": str(getattr(args, "end_paths", "all")),
             "body_spec": arch_gen,
             "body_events": body_log[-20:],  # B-4：机体事件  # law=instrument 事件条数上限
             "organs": _organs_vec(sig_segment),  # G-5：器值向量
