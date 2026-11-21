@@ -87,6 +87,7 @@ def main() -> int:
         default=None,
         help="增益自适应的工作点（None = 引擎默认；她自己的 consts 是 0.08）",
     )
+    ap.add_argument("--gram", type=int, default=0, help="1 = 打印 Gram 矩阵（族 ≤16 时）")
     ap.add_argument(
         "--read",
         type=str,
@@ -242,6 +243,27 @@ def main() -> int:
     print(f"档案 {a.arc.name}")
     print(f"  输入族 {len(feats)} 个｜核的有效秩 = {_eff_rank(gram):.2f}")
     print(f"  族间平均相似度 = {float(off.sum()) / max(1, len(feats) * (len(feats) - 1)):.4f}")
+    if a.gram and len(feats) <= 16:
+        print("  Gram（行=族）：")
+        for i, row in enumerate(gram.tolist()):
+            print("   " + f"{i:>2} " + " ".join(f"{v:+.2f}" for v in row))
+        # **按块**（每 8 个族一档集中度）分解：块内 vs 跨块
+        if len(feats) > 8:
+            nb = len(feats) // 8
+            wi = wo = 0.0
+            ni = no = 0
+            for i in range(len(feats)):
+                for j in range(i + 1, len(feats)):
+                    if i // 8 == j // 8:
+                        wi += float(gram[i, j])
+                        ni += 1
+                    else:
+                        wo += float(gram[i, j])
+                        no += 1
+            print(
+                f"  块内平均相似度 {wi / max(ni, 1):.4f}（同集中度、不同符号）"
+                f"｜跨块 {wo / max(no, 1):.4f}（不同集中度）"
+            )
     print("  判读：秩≈1 且相似度≈1 ⇒ **她分不开不同的世界**（核退化）")
     return 0
 
