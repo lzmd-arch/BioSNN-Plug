@@ -958,6 +958,14 @@ def main() -> int:
         help="每 N 个纪元写一次检查点档案（0 = 只在出生与结束时写）",
     )
     ap.add_argument(
+        "--g-field-boost",
+        type=float,
+        default=1.0,
+        help="**逆元装置的第二个旋钮**（ID-7）：全局场强度的倍率。"
+        "与逐神经元增益自适应**协同**——实测 η=2 时 g×4 把末段核秩从 3.13 抬到 5.86。"
+        "1.0 = 旧行为逐位不变",
+    )
+    ap.add_argument(
         "--archive-out",
         type=_pathlib.Path,
         default=None,
@@ -2988,8 +2996,9 @@ def main() -> int:
         """**逆元装置**（第四件）：状态 + 配置。老三件有的，它也必须有。"""
         _cfg = {
             "format": "inverse/1",
-            "mode": "gain-homeostasis",  # 白化：每个神经元各自归位
+            "mode": "gain-homeostasis + field-boost",  # 去相关 × 场的协同
             "eta_gain": round(float(_eta_run), 4),
+            "g_field_boost": round(float(args.g_field_boost), 4),
         }
         if _inv_gain is None:
             # **出生时只有配置**：状态（增益向量）要跑过第一个纪元才有。
@@ -2997,10 +3006,10 @@ def main() -> int:
             _cfg["state"] = "unborn"
             return _cfg
         _g = _inv_gain.detach().to("cpu").float()
+        # **从 `_cfg` 展开**：两条返回路径的配置必须同源，否则会悄悄漂移
+        # （第一版就是这样：出生档记了 `g_field_boost`，运行档没记）。
         return {
-            "format": "inverse/1",
-            "mode": "gain-homeostasis",  # 白化：每个神经元各自归位
-            "eta_gain": round(float(_eta_run), 4),
+            **_cfg,
             "gain": [round(float(x), 5) for x in _g.tolist()],
             "n": int(_g.numel()),
             "gain_mean": round(float(_g.mean()), 5),
@@ -3492,6 +3501,8 @@ def main() -> int:
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
             g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        # **ID-7**：与增益自适应协同的第二个旋钮（默认 1.0 ⇒ 逐位不变）
+        g_field_eff = g_field_eff * float(args.g_field_boost)
         # **恒温器**（`--homeostat`，默认关）：她唯一没有的东西。
         #
         # 实测两张映射：**`g_local` 与 `g_field` 都是抑制性的**（越高 ⇒ 发放越低），
