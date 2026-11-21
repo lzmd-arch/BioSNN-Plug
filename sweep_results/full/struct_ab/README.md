@@ -1,5 +1,11 @@
 # 结构改写有没有用？FULL9（开）vs FULL10（关）
 
+> **2026-11-21 22:45 更正**：本页原先在**纪元 159** 用滚动窗口判了 SE-2（无增益）。
+> 到**纪元 279** 两臂分开了（开：`d_moved_20` 中位 **10**、中间；关：**0**、平台）。
+> **159 那次判读作废**——判据没钉死判读点。见
+> [`amend1`](../../../research/sel/prereg-struct-edit-ab-v1-amend1.md)：
+> **判读点改为纪元 500，窗口固定为 421–500。** 本页下面的结论只作过程观察。
+
 **预注册**：[`research/sel/prereg-struct-edit-ab-v1.md`](../../../research/sel/prereg-struct-edit-ab-v1.md)（判据写于跑之前）
 **同种子 230、同协议，唯一差别 `--struct-edit`。**
 
