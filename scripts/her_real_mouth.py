@@ -30,10 +30,18 @@ except Exception as _exc:  # pragma: no cover
     memory_tool = None  # type: ignore[assignment]
     print("记忆工具不可用:", _exc)
 
-CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
-COUNTS = ROOT / "sweep_results" / "lm_1b" / "counts_32000_full.npy"
-CORPUS = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16")
-BPE_DIR = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/bpe")
+#: **默认用训完的那一个**（Semprea V1：100,000 步、双平台），不是 run05b（9,500 步）。
+#: `--sky` 切回 SkyPile 那个 9.5% 的检查点（两边的词表/树/语料都不能混）。
+CKPT = ROOT / "sweep_results" / "lm_semprea_v1" / "semprea_v1_ckpt.pt"
+COUNTS = ROOT / "sweep_results" / "lm_semprea_v1" / "counts_32000.npy"
+CORPUS = _pathlib.Path("D:/AxoData/sel/lm/corpus/fineweb2_u16/corpus.u16")
+BPE_DIR = _pathlib.Path("D:/AxoData/sel/lm/corpus/qwen_tok_fw2")
+#: FineWeb2 的 BPE 是**全量 Qwen 词表**（151,936），模型用的是 32k 子集
+#: ⇒ 解码前必须经 `local → qwen` 映射；SkyPile 的 BPE 本身就是 32k，不需要。
+SUBSET = _pathlib.Path("D:/AxoData/sel/lm/corpus/qwen_tok_fw2/subset_32k.json")
+#: **树必须用训练时保存的那份**（`<tag>_tree.pt`）。按频次重建会因为 dtype/并列顺序
+#: 让内部节点 id 整体重排，读出权重接到错误节点上——不报错，只是悄悄变成胡话。
+TREE = ROOT / "sweep_results" / "lm_semprea_v1" / "semprea_v1_tree.pt"
 GENOME = (
     _pathlib.Path.home()
     / "Desktop"
@@ -51,13 +59,45 @@ USE_MEMORY = __import__("os").environ.get("HER_MEMORY", "0") == "1"
 
 
 def main() -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sky", action="store_true", help="用 SkyPile 的 run05b（9.5% 训练）")
+    ap.add_argument("--n", type=int, default=3, help="生成几个样本")
+    ap.add_argument("--k", type=int, default=16, help="每个样本续写多少 token")
+    ap.add_argument("--temp", type=float, default=0.8, help="采样温度（0.8；旧脚本用基因组里的 0.119）")
+    a = ap.parse_args()
+    global CKPT, COUNTS, CORPUS, BPE_DIR, SUBSET, TREE
+    if a.sky:
+        CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
+        COUNTS = ROOT / "sweep_results" / "lm_1b" / "counts_32000_full.npy"
+        CORPUS = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16")
+        BPE_DIR = _pathlib.Path("D:/AxoData/sel/lm/corpus/skypile_tok/bpe")
+        SUBSET = None
+        TREE = None
+    ids_map = None
+    if SUBSET is not None and SUBSET.exists():
+        ids_map = json.loads(SUBSET.read_text(encoding="utf-8"))["ids"]
+
+    def to_text(local_ids: list[int]) -> str:
+        if ids_map is None:
+            return tok.decode(local_ids)
+        return tok.decode([ids_map[i] for i in local_ids if 0 <= i < len(ids_map)])
+
     blob = torch.load(CKPT, map_location="cpu", weights_only=False)
     t = blob["tensors"]
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     emb, proj = t["emb"].to(dev), t["proj"].to(dev)
     W = t["__tree_weight"].to(dev).float()  # (31999, 15624)
     B_ = t["__tree_bias"].to(dev).float()  # (31999,)
-    paths = build_huffman_paths(torch.from_numpy(np.load(COUNTS)))
+    if TREE is not None and _pathlib.Path(TREE).exists():
+        from research.sel.lm.run_1b import load_paths
+
+        paths = load_paths(_pathlib.Path(TREE))
+        print(f"树：从 {_pathlib.Path(TREE).name} 载入（与训练同一份节点 id）")
+    else:
+        paths = build_huffman_paths(torch.from_numpy(np.load(COUNTS)))
+        print("树：**重建**（可能因 dtype/并列顺序错位；结果可疑）")
     nodes, bits, length = paths.nodes.to(dev), paths.bits.to(dev), paths.length.to(dev)
     print(f"树：{paths.n_nodes} 个内部节点，最深 {paths.depth}；读出权重 {tuple(W.shape)}")
     tok = ByteLevelBPETokenizer(
@@ -70,16 +110,16 @@ def main() -> int:
     except Exception as exc:
         print(f"**语言器读取失败**：{type(exc).__name__}: {exc}")
         lang = {}
-    temp = float(lang.get("say_temperature", 0.5))
+    temp = float(a.temp)
     print(f"她的温度：{temp:.3f}")
     data = np.memmap(CORPUS, dtype=np.uint16, mode="r")
     g = np.random.default_rng(20261119)
-    for k in range(3):
+    for k in range(int(a.n)):
         off = int(g.integers(0, len(data) - PROMPT - 1))
         prompt = torch.from_numpy(np.asarray(data[off : off + PROMPT], dtype=np.int64)).to(dev)
         heard = tok.decode(prompt.tolist())
         print()
-        print("她听到的:", heard[:80].replace(chr(10), " "))
+        print("她听到的:", to_text(prompt.tolist())[:80].replace(chr(10), " "))
         ctx = prompt.clone()
         if USE_MEMORY and memory_tool is not None:
             snips = memory_tool.query(heard, k=2)
@@ -113,7 +153,7 @@ def main() -> int:
         advance(ctx.tolist())
         gen = torch.Generator().manual_seed(800 + k)
         out = []
-        for _ in range(K):
+        for _ in range(int(a.k)):
             r = advance([out[-1]] if out else [])
             logits = W @ r.squeeze(0) + B_  # (31999,)
             gathered = logits[nodes]  # (V, D)
