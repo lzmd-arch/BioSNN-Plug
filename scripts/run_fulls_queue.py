@@ -72,6 +72,21 @@ def _base_argv() -> list[str]:
     return out
 
 
+def _strip_net_seed(argv: list[str]) -> list[str]:
+    """把 `--net-seed <值>` 整对剥掉（只删值会留下悬空的 flag）。"""
+    out: list[str] = []
+    skip = False
+    for t in argv:
+        if skip:
+            skip = False
+            continue
+        if t == "--net-seed":
+            skip = True
+            continue
+        out.append(t)
+    return out
+
+
 def main() -> int:
     log("=== 队列启动：等显存空出 ≥ 4 GB（不看人，看卡） ===")
     while _gpu_free_mib() < 4000:
@@ -79,6 +94,12 @@ def main() -> int:
     log(f"显存空闲 {_gpu_free_mib()} MiB ⇒ 开始跑批（FULL13 可以继续活着）")
 
     base = _base_argv()
+
+    # **每臂一个不同的种子**（2026-11-22 修）：`--latest 1` 的基因组相同 ⇒ 同种子的两个出生
+    # 会拿到**同一个个体 ID**，档案/WORM/看护接回全部串味（实测 A1 与 FULL13 同 ID）。
+    # 代价：各臂身体不同——这一条已经写进预注册的限制。
+    seeds = {"A1": "701", "A2": "702", "A3": "703", "B": "704"}
+
     for arm, extra in ARMS.items():
         tag = f"FULL14{arm}"
         out_dir = ROOT / "sweep_results" / "full" / tag
@@ -87,10 +108,11 @@ def main() -> int:
             "--max-restarts", "3",
             "--log", f"D:/Projects/_scratch/{tag}_supervise.log",
             "--",
-            *base,
+            *_strip_net_seed(base),
             "--epochs", "600",
             "--tag", tag,
             "--out", str(out_dir),
+            "--net-seed", seeds[arm],
             "--metab-f-eq", "0.05",
             *extra,
         ]
