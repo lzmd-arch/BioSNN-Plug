@@ -1232,6 +1232,19 @@ def main() -> int:
         help="--world library 的根（由 scripts/library_build.py 建；排程与她的状态无关）",
     )
     ap.add_argument(
+        "--read-library",
+        type=int,
+        default=0,
+        help="1 = **她自己**从图书馆挑一段读（与 --world library 的'被喂'是两条路）",
+    )
+    ap.add_argument(
+        "--library-read-every",
+        type=int,
+        default=0,
+        help="每 K 个纪元读一次；0 = 跟随 --kb-read-every",
+    )
+    ap.add_argument("--library-read-span", type=int, default=48, help="每次读多少个字")
+    ap.add_argument(
         "--text-path",
         default="D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16",
         help="--world text 的语料（只读；32k 词表，取模到 64）",
@@ -2487,6 +2500,8 @@ def main() -> int:
     restlessness = None
     kb_log: list = []
     kb_reads = 0
+    library_log: list = []
+    library_reads = 0
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
@@ -3573,6 +3588,8 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "kb_reads": kb_reads,
             "kb_log": kb_log[-20:],
+            "library_reads": library_reads,
+            "library_log": library_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -3597,6 +3614,8 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "kb_reads": kb_reads,
             "kb_log": kb_log[-20:],
+            "library_reads": library_reads,
+            "library_log": library_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -4362,6 +4381,55 @@ def main() -> int:
                         pass
             except Exception:
                 pass
+        # ---- **她读自己的图书馆**（`--read-library 1`，2026-11-23）----
+        # 与 `--world library`（外生喂入）**分开**：这里挑哪本是她自己的事——
+        # `score = (多久没读 + 1) × (1 − 熟悉度)`，熟悉度是她读完之后自己的分离度 EMA。
+        # 选不出/读不到都不许把她弄死：整块包在 try 里，失败只记账。
+        _lib_pending = None
+        _lib_rec = None
+        _lib_every = int(getattr(args, "library_read_every", 0)) or int(args.kb_read_every or 0)
+        if (
+            int(getattr(args, "read_library", 0)) > 0
+            and absep
+            and _lib_every
+            and absep % _lib_every == 0
+        ):
+            try:
+                from scripts.library_read import choose as _lchoose
+
+                _lroot = _pathlib.Path(args.library_root)
+                _pick = _lchoose(
+                    _lroot, absep, span=int(getattr(args, "library_read_span", 48))
+                )
+                _lf = _lroot / "books" / f"{_pick['id']}.txt"
+                if not _lf.exists():
+                    _lf = _lroot / "written" / f"{_pick['id']}.md"
+                _ltext = _lf.read_text(encoding="utf-8")
+                _frag = _ltext[_pick["start"] : _pick["start"] + _pick["chars"]]
+                _ids2 = [ord(ch) % 64 for ch in _frag][:64]
+                if _ids2:
+                    toks[-1, -len(_ids2) :] = torch.tensor(_ids2, device=toks.device)
+                library_log.append(
+                    {
+                        "epoch": absep,
+                        "id": _pick["id"],
+                        "start": int(_pick["start"]),
+                        "chars": len(_frag),
+                        "bytes": len(_frag.encode("utf-8")),
+                        "sha256": hashlib.sha256(_frag.encode("utf-8")).hexdigest(),
+                    }
+                )
+                library_reads += 1
+                _lib_pending = str(_pick["id"])
+                _lib_rec = library_log[-1]
+                try:
+                    from scripts.file_audit import record as _fa2
+
+                    _fa2("library.read", str(_lf), extra=f"start={_pick['start']}")
+                except Exception:
+                    pass
+            except Exception as _le2:
+                print(f"  图书馆阅读失败（{type(_le2).__name__}: {_le2}）")
         # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
         affect_action = "none"
         if args.affect_act:
@@ -5999,6 +6067,15 @@ def main() -> int:
             else None
         )
         sep = smod.separation(within, fam_means, fam)
+        if _lib_pending:
+            try:
+                from scripts.library_read import update as _lupdate
+
+                _lupdate(
+                    _pathlib.Path(args.library_root), _lib_pending, absep, float(sep)
+                )
+            except Exception as _ue:
+                print(f"  图书馆阅读记账失败（{type(_ue).__name__}: {_ue}）")
         fam_last[fam] = absep
         prev_k = fam_skill.get(fam)
         fam_skill[fam] = (
@@ -6498,6 +6575,7 @@ def main() -> int:
             "world_base": world_base,
             "world_source": world_source,  # K-12：世界 token 的来源
             "world_lib": world_lib,  # 图书馆排程的读数（id/start/bytes/sha256）；W-0 要求
+            "library_read": _lib_rec,  # 她自己挑的那一段（id/start/bytes/sha256）；None=没读
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
@@ -6856,6 +6934,9 @@ def main() -> int:
     print(f"  物种条码是否稳定：{same_species}")
 
     res = {
+        "library_reads": library_reads,
+        "library_log": library_log[-20:],
+        "kb_reads": kb_reads,
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
         "branch_id": _branch_id,  # 世系分支（2026-11-20）
@@ -6984,6 +7065,8 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "kb_reads": kb_reads,
             "kb_log": kb_log[-20:],
+            "library_reads": library_reads,
+            "library_log": library_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
@@ -7008,6 +7091,8 @@ def main() -> int:
             "n_host_requests": n_host_requests,
             "kb_reads": kb_reads,
             "kb_log": kb_log[-20:],
+            "library_reads": library_reads,
+            "library_log": library_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
