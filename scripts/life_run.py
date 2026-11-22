@@ -1232,6 +1232,13 @@ def main() -> int:
         help="--world library 的根（由 scripts/library_build.py 建；排程与她的状态无关）",
     )
     ap.add_argument(
+        "--infect-organ",
+        type=int,
+        default=0,
+        help="1 = **她自己**决定要不要接上语言/人格器官（开关、器官、时机都由她的状态定）",
+    )
+    ap.add_argument("--infect-every", type=int, default=1, help="每 K 个纪元判一次")
+    ap.add_argument(
         "--bridge",
         type=int,
         default=0,
@@ -2063,6 +2070,8 @@ def main() -> int:
             ("--dialog-loop", "dialog_loop"),
             # **与 Axo 的信件桥**（2026-11-23）：她的活要有人看见，人也要能跟她说上话
             ("--bridge", "bridge"),
+            # **感染是她自己的开关**（2026-11-23）：不放进预置的话，"全开"里她没有这条动作
+            ("--infect-organ", "infect_organ"),
         ):
             if not _given(_flag):
                 setattr(args, _attr, 1)
@@ -2536,6 +2545,11 @@ def main() -> int:
     _last_rest_epoch = -10**9
     msgs_in: list = []
     _bridge_seen = 0.0
+    infect_log: list = []
+    _n_infect_open = 0
+    _infect_open = False
+    _last_infect_epoch = -10**9
+    _infect_rec = None
     _rest_rec = None
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
@@ -4305,6 +4319,10 @@ def main() -> int:
                 _caps += "方程"
             if args.struct_edit or args.neuron_authority:
                 _caps += "结构"
+            # **感染**（2026-11-23）：让她**知道**自己有这条动作——能力清单里没有的，
+            # 对她等于不存在（这条规则来自 `design-handing-over-change.md` 的"知道"）。
+            if int(getattr(args, "infect_organ", 0)) > 0:
+                _caps += f"染[{int(_infect_open)}/{_n_infect_open}]"
             if args.host_channel:
                 _caps += "宿"
                 # **回执**：有几个能被放行、几个要人批、几个被拒。她读得到。
@@ -4428,6 +4446,50 @@ def main() -> int:
                         pass
             except Exception:
                 pass
+        # ---- **她要不要感染器官**（`--infect 1`，2026-11-23）----
+        # 用户：「这个感染应该是她控制且主动的。」开关、器官、时机都由她自己的状态定；
+        # 我们只保留一条**安全否决**（动力学塌了强制关），与她改自己时的 veto 同性质。
+        _infect_rec = None
+        if (
+            int(getattr(args, "infect_organ", 0)) > 0
+            and absep % max(1, int(args.infect_every)) == 0
+        ):
+            try:
+                from scripts.infect_want import choose_organ as _organ
+                from scripts.infect_want import should_infect as _should_infect
+
+                _act, _why = _should_infect(
+                    signal=float(prev_signal),
+                    signal_hist=signal_hist,
+                    valence=float(valence),
+                    val_base=float(val_base),
+                    energy=float(last_e),
+                    d_now=float(last_d) if isinstance(last_d, (int, float)) else 1.0,
+                    firing=float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
+                    epochs_since_infect=int(absep - _last_infect_epoch),
+                    open_now=bool(_infect_open),
+                )
+                if _act == "open":
+                    _infect_open = True
+                    _n_infect_open += 1
+                    _last_infect_epoch = absep
+                elif _act == "close":
+                    _infect_open = False
+                _org = _organ(
+                    signal=float(prev_signal),
+                    signal_hist=signal_hist,
+                    valence=float(valence),
+                    val_base=float(val_base),
+                )
+                _infect_rec = {
+                    "action": _act,
+                    "why": _why,
+                    "open": bool(_infect_open),
+                    "organ": _org if _infect_open else None,
+                }
+                infect_log.append({"epoch": absep, **_infect_rec})
+            except Exception as _ie:
+                print(f"  感染判断失败（{type(_ie).__name__}: {_ie}）")
         # ---- **信**：人通过 Axo 写给她的信（`--bridge 1`，2026-11-23）----
         # 只走文件（`E:/world/bridge/inbox/`），不走网络。水位只认成功读到的最大 ts。
         _msg_rec = None
@@ -6710,6 +6772,7 @@ def main() -> int:
             "library_read": _lib_rec,  # 她自己挑的那一段（id/start/bytes/sha256）；None=没读
             "rest_request": _rest_rec,
             "msgs_in": _msg_rec,
+            "infect_decision": _infect_rec,
             "read_decision": (
                 {"read": bool(_lib_pending), "why": _read_why} if _read_mode == 2 else None
             ),
@@ -7076,6 +7139,8 @@ def main() -> int:
         "library_decisions": library_decisions[-20:],
         "rest_requests": rest_requests[-20:],
         "msgs_in": msgs_in[-20:],
+        "infect_log": infect_log[-20:],
+        "infect_open": bool(_infect_open),
         "kb_reads": kb_reads,
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
