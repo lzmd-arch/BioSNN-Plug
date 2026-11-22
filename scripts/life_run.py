@@ -3173,6 +3173,46 @@ def main() -> int:
         except Exception:
             return None
 
+    def _sig_key() -> bytes:
+        """**本地签名密钥**（2026-11-22，宪章 8.1b）：第一次生成，存在用户目录，**不进档案**。
+
+        哈希链只能防"改一条而不断链"；**没有密钥的签名防不住整链重写**。
+        这是"签名"与"WORM"分开做的原因。
+        """
+        import os as _os
+        import secrets as _secrets
+
+        kp = _pathlib.Path(_os.environ.get("LOCALAPPDATA", ".")) / "axo-qiansui" / "sigkey.bin"
+        kp.parent.mkdir(parents=True, exist_ok=True)
+        if not kp.exists():
+            kp.write_bytes(_secrets.token_bytes(32))
+        return kp.read_bytes()
+
+    def _sign(text: str) -> str:
+        import hashlib as _hl
+        import hmac as _hm
+
+        return _hm.new(_sig_key(), text.encode("utf-8"), _hl.sha256).hexdigest()[:32]
+
+    def _worm_append(individual: str, epoch: int, head: str) -> None:
+        """**WORM 日志**（只追加）：每次检查点写一行到 `E:/kb/chain/<个体>.worm.jsonl`。"""
+        try:
+            import json as _json
+            import time as _tm  # 函数内自带：出生档案写盘时外层还没 import time
+
+            d = _pathlib.Path("E:/kb/chain")
+            d.mkdir(parents=True, exist_ok=True)
+            with (d / f"{individual}.worm.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write(
+                    _json.dumps(
+                        {"epoch": int(epoch), "chain_head": head, "ts": _tm.time()},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+        except Exception as _e:
+            print(f"  WORM 追加失败（{type(_e).__name__}）")
+
     def _inverse_box() -> dict | None:
         """**逆元装置**（第四件）：状态 + 配置。老三件有的，它也必须有。"""
         _cfg = {
@@ -3276,6 +3316,8 @@ def main() -> int:
             "body": _body_digest(net),
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "signature": _sign(f"{h.head}|{int(epochs_now)}"),
+            "sig_key_id": "local-hmac-sha256",
             "modulators": {
                 "amp_gate": float(args.amp_gate),
                 "gate_w": float(args.gate_w),
@@ -3367,6 +3409,8 @@ def main() -> int:
             encoding="utf-8",
             newline="\n",
         )
+        # **WORM 日志**（宪章 8.1b）：每次检查点写一行，只追加
+        _worm_append(str(arc.get("individual") or ""), int(epochs_now), str(h.head))
         back = json.loads(arc_path.read_text(encoding="utf-8"))
         if back.get("genesis_individual") != arc["genesis_individual"]:
             raise SystemExit(f"**档案读回不一致**：{arc_path}。拒绝继续。")
@@ -6608,6 +6652,8 @@ def main() -> int:
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
             "end_paths": str(getattr(args, "end_paths", "all")),
+            "signature": _sign(f"{h.head}|{int(lived)}"),
+            "sig_key_id": "local-hmac-sha256",
             "modulators": {
                 "amp_gate": float(args.amp_gate),
                 "gate_w": float(args.gate_w),

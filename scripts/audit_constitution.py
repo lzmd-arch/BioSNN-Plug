@@ -384,9 +384,12 @@ def _(c):
     """
     p = ROOT / "sweep_results" / "audit" / "RECOVERY-DRILL.md"
     n = _read(p).count("| ✅ |") if p.exists() else 0
-    if n:
-        return UNENF, f"恢复演练已有通过 {n} 次；**签名与 WORM 仍缺**"
-    return UNENF, "档案无签名/WORM/恢复演练记录"
+    n_sig = sum(1 for d in c["archives"] if d.get("signature"))
+    worm = _pathlib.Path("E:/kb/chain")
+    n_worm = len(list(worm.glob("*.worm.jsonl"))) if worm.exists() else 0
+    if n and n_sig and n_worm:
+        return LIVE, f"签名 {n_sig} 份 / WORM {n_worm} 个日志 / 演练通过 {n} 次"
+    return UNENF, f"签名 {n_sig} 份 / WORM {n_worm} 个 / 演练 {n} 次（三者都要有才算）"
 
 
 @check("8.2", "每 25 纪元违宪扫描", "—")
