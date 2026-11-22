@@ -1881,6 +1881,7 @@ def main() -> int:
     end_mark_log: list = []
     _sleep_until = 0
     _time_sense_n = 0  # FT-1：时间感注入次数（可数，不靠日志）
+    _recent_fire: list[float] = []  # 平衡点自适应用：最近 20 个纪元的发放
     _e_streak = 0
     _sep_streak = 0
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
@@ -3803,7 +3804,18 @@ def main() -> int:
         # **驱动（scale）不是供给**——实测发放对 0→0.7 完全平，饿不死她。
         budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)  # law=instrument 数值守卫
         aging = 1.0 - budget
-        _f_eq = float(getattr(args, "metab_f_eq", 0.08))
+        _f_eq_arg = float(getattr(args, "metab_f_eq", 0.08))
+        if _f_eq_arg <= 0.0:
+            # **自适应平衡点**（2026-11-22 修）：固定值会把账本钉死在一端——
+            # 比它低就满（FULL13）、比它高就空（A1）。参考必须是她**自己的**发放（Z-5）。
+            if _recent_fire:
+                _srt = sorted(_recent_fire)
+                _f_eq = 0.9 * _srt[len(_srt) // 2]
+            else:
+                _f_eq = float(consts.get("f_target", F_TARGET_FALLBACK))
+            _f_eq = min(max(_f_eq, 0.005), 0.4)
+        else:
+            _f_eq = _f_eq_arg
         if abs(_f_eq - 0.08) > 1e-12:
             # **平衡点可调**：`recovery` 按 `f_eq` 重算（0.08 时与 `MET_R` 逐位相同）
             recovery = MET_C * _f_eq / max(1e-9, 1.0 - _f_eq) * budget
@@ -5680,6 +5692,9 @@ def main() -> int:
         prev_state = None if _resize_epoch == absep else (
             states[-1] if args.subepoch > 1 else state
         )
+        _recent_fire.append(float(last_firing) if isinstance(last_firing, (int, float)) else 0.0)
+        if len(_recent_fire) > 20:
+            _recent_fire.pop(0)
         last_e = metabolic_state(
             snaps,
             recovery=recovery,

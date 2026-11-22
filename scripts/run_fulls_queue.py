@@ -127,7 +127,7 @@ def main() -> int:
             "--out", str(out_dir),
             "--net-seed", seeds[arm],
             "--tool-formulas", "1",
-            "--metab-f-eq", "0.05",
+            "--metab-f-eq", "0",
             *extra,
         ]
         res_json = out_dir / "result.json"
