@@ -354,6 +354,7 @@ def run_spont(
     # 用她自己脉冲相量的滑动平均估计每个神经元的系统性相位 φ_i，输入按 e^{-iφ_i} 反向转。
     # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
     _gpx, _gpy = 1.0, 0.0
+    _use_phase = int(inverse_phase) in (2, 3)
     _zema = (
         torch.zeros(N, dtype=torch.complex64, device=dev)
         if int(inverse_phase) == 2
@@ -612,9 +613,13 @@ def run_spont(
             _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
-            if _zema is not None:
-                _zema = 0.9 * _zema + 0.1 * torch.complex(pxs, pys).mean(0)
-                _ph = torch.angle(_zema)
+            if _use_phase:
+                _pc = torch.complex(pxs, pys).mean(0)
+                if _zema is not None:
+                    # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
+                    _zema = 0.9 * _zema + 0.1 * _pc
+                    _pc = _zema
+                _ph = torch.angle(_pc)
                 _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if ref_mode == 1:
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
@@ -890,9 +895,13 @@ def run_spont(
             _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
-            if _zema is not None:
-                _zema = 0.9 * _zema + 0.1 * torch.complex(pxs, pys).mean(0)
-                _ph = torch.angle(_zema)
+            if _use_phase:
+                _pc = torch.complex(pxs, pys).mean(0)
+                if _zema is not None:
+                    # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
+                    _zema = 0.9 * _zema + 0.1 * _pc
+                    _pc = _zema
+                _ph = torch.angle(_pc)
                 _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
