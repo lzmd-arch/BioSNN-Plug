@@ -34,6 +34,7 @@ def main() -> int:
     ap.add_argument("--f", type=float, default=0.0, help="ω=0 的比例（组合臂）")
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--t", type=int, default=384)
+    ap.add_argument("--bootstrap", type=int, default=0, help="DP-0：自助重采样次数（估 d′-秩 的 SD）")
     a = ap.parse_args()
     dev = "cpu"
     net = build_pools(a.seed, dev, 4, 0.0)
@@ -46,7 +47,7 @@ def main() -> int:
         om = om.clone()
         om[perm[: int(round(a.f * N))]] = 0.0
 
-    mus, sds = [], []
+    mus, sds, REPS = [], [], []
     for k in range(4):
         reps = []
         for r in range(a.K):
@@ -75,6 +76,7 @@ def main() -> int:
                 )
             reps.append(rr.mean(0))
         R = torch.stack(reps)
+        REPS.append(R)
         mus.append(R.mean(0))
         sds.append(R.std(0))
     M = torch.stack(mus)                      # (4, N)
@@ -85,6 +87,23 @@ def main() -> int:
         f"{a.arm:>8} f={a.f:.2f} seed={a.seed} K={a.K} theta={a.theta}  "
         f"d′-秩 {_eff(Z):.2f} ｜ 平均发放 {float(torch.stack(mus).mean()):.4f}"
     )
+    if a.bootstrap > 0:
+        g = torch.Generator().manual_seed(12345)
+        vals = []
+        for _ in range(a.bootstrap):
+            mus_b, sds_b = [], []
+            for R in REPS:
+                idx = torch.randint(0, R.shape[0], (R.shape[0],), generator=g)
+                Rb = R[idx]
+                mus_b.append(Rb.mean(0))
+                sds_b.append(Rb.std(0))
+            Mb, Sb = torch.stack(mus_b), torch.stack(sds_b)
+            sb = torch.sqrt((Sb * Sb).mean(0)).clamp(min=1e-6)
+            Zb = (Mb - Mb.mean(0, keepdim=True)) / sb.unsqueeze(0)
+            vals.append(_eff(Zb))
+        v = torch.tensor(vals)
+        print(f"  DP-0 自助：均值 {float(v.mean()):.2f}  SD {float(v.std()):.2f}  "
+              f"5–95% [{float(v.quantile(0.05)):.2f}, {float(v.quantile(0.95)):.2f}]")
     return 0
 
 
