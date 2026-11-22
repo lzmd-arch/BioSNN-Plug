@@ -27,6 +27,7 @@ body {
 h1 { font-size: 19pt; border-bottom: 2px solid #333; padding-bottom: 4px; margin: 0 0 10px; }
 h2 { font-size: 14.5pt; margin: 20px 0 8px; border-bottom: 1px solid #bbb; padding-bottom: 3px; }
 h3 { font-size: 12pt; margin: 14px 0 6px; }
+img { max-width: 100%; height: auto; display: block; margin: 8px auto; }
 h4 { font-size: 10.8pt; margin: 10px 0 4px; }
 p, li { orphans: 3; widows: 3; }
 table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 8.8pt; }
@@ -47,8 +48,10 @@ hr { border: none; border-top: 1px solid #ccc; margin: 14px 0; }
 def convert(md_path: pathlib.Path) -> pathlib.Path:
     text = md_path.read_text(encoding="utf-8")
     body = markdown.markdown(text, extensions=["tables", "fenced_code", "sane_lists"])
+    base = md_path.resolve().parent.as_uri() + "/"
     html = (
         "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        f"<base href='{base}'>"
         f"<style>{CSS}</style></head><body>{body}</body></html>"
     )
     out = md_path.with_suffix(".pdf")
