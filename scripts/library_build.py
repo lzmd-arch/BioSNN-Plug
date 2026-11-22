@@ -85,6 +85,7 @@ BOOKS = [
         "author": "宋應星",
         "era": "明（1637）",
         "source": "wikisource_index",
+        "level": 1,
         "license": "公有领域（作者逝世逾 380 年；维基文库转录）",
         "pages": ["天工開物"],
     },
@@ -281,12 +282,17 @@ def fetch_raw(title: str, retries: int = 6) -> str:
     raise RuntimeError(f"抓取失败(raw) {title}: {last}")
 
 
-def list_subpages(title: str) -> list[str]:
-    """维基文库的索引页：把 `[[标题/子页]]` 收进来（按出现顺序、去重）。"""
+def list_subpages(title: str, level: int = 0) -> list[str]:
+    """维基文库的索引页：把 `[[标题/子页]]` 收进来（按出现顺序、去重）。
+
+    `level=1` 只收**一级**条目（行首单个 `*`）：天工開物有 157 个子页，
+    全收要十几分钟、还容易触发限流；一级是"卷/章"，正文完备性对图书足够。
+    """
     raw = fetch_raw(title)
     # 两种写法都要认：`[[标题/子页|字]]` 与**相对链接** `[[/子页|字]]`（天工開物就是后者）
-    pat_abs = re.compile(r"\[\[(" + re.escape(title) + r"/[^|\]]+)")
-    pat_rel = re.compile(r"\[\[/([^|\]]+)")
+    _lvl = r"\*" if int(level) == 1 else r"\*{1,2}"
+    pat_abs = re.compile(r"^\s*" + _lvl + r"\[\[(" + re.escape(title) + r"/[^|\]]+)", re.M)
+    pat_rel = re.compile(r"^\s*" + _lvl + r"\[\[/([^|\]]+)", re.M)
     out: list[str] = []
     for m in pat_abs.finditer(raw):
         x = m.group(1).strip()
@@ -385,7 +391,10 @@ def build(root: pathlib.Path, check: bool = False, reuse: bool = False) -> int:
         elif src_kind == "html":
             text = "\n\n".join(html_main(f"{b['url']}{x}.html") for x in b["pages"])
         elif src_kind == "wikisource_index":
-            text = "\n\n".join(clean_html(fetch_page(x)) for x in list_subpages(b["pages"][0]))
+            text = "\n\n".join(
+                clean_html(fetch_page(x))
+                for x in list_subpages(b["pages"][0], int(b.get("level", 0)))
+            )
         else:
             text = "\n\n".join(clean_html(fetch_page(x)) for x in b["pages"])
         # **写盘只在这里**（2026-11-23 踩过）：写盘原来只挂在最后一个 `else` 分支里，
