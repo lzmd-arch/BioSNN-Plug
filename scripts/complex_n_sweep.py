@@ -34,10 +34,15 @@ def _eff(z: torch.Tensor) -> float:
     return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
 
 
-def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw):
+def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="scale"):
     """返回 (发放中位, D, D_phase, |w| 末)。"""
     net = build_pools(seed, dev, 4, 0.0)
-    net = (net[0], net[1], net[2] * float(gain), net[3])
+    # **AMEND-19**：`scale` 走 run_spont 的 scale 参数（乘 W_in）；`wrec` 乘递推。
+    if knob == "wrec":
+        net = (net[0], net[1], net[2] * float(gain), net[3])
+        _scale = 1.0
+    else:
+        _scale = float(gain)
     # 种子必须与 life_run 同一条规则（S_net+60601），否则标定搬不过去
     g = torch.Generator().manual_seed(seed + 60601)
     om = torch.randn(N, generator=g) * omega_sigma
@@ -45,7 +50,7 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw):
     box: list = []
     wbox: list = []
     rates, snaps, _ = run_spont(
-        seed, 0.5, 0, 1.0, 0.02, dev, 4,
+        seed, 0.5, 0, _scale, 0.02, dev, 4,
         t_hist=t, t_spont=t, record_len=min(128, t),
         hist_in=hist, net=net, omega=om, w_out=wbox,
         g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
@@ -68,6 +73,10 @@ def main() -> int:
     ap.add_argument("--families", type=int, default=8)
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--conc", type=float, default=0.7)
+    ap.add_argument(
+        "--knob", type=str, default="scale", choices=("scale", "wrec"),
+        help="二分哪个量：scale=外部驱动（引擎里 W_in*scale）；wrec=递推（AMEND-19）",
+    )
     ap.add_argument("--g-lo", type=float, default=0.2)
     ap.add_argument("--g-hi", type=float, default=8.0)
     ap.add_argument("--out", type=pathlib.Path, default=None)
@@ -79,7 +88,7 @@ def main() -> int:
     def ev(gain):
         if gain not in got:
             got[gain] = _measure(
-                a.seed, dev, gain, a.omega_sigma, a.families, a.t, a.conc, {}
+                a.seed, dev, gain, a.omega_sigma, a.families, a.t, a.conc, {}, a.knob
             )
         return got[gain]
 
@@ -107,7 +116,7 @@ def main() -> int:
                 hi = gain
 
     row = dict(
-        N=N, L=L, omega_sigma=a.omega_sigma, gain=gain, fire=fire,
+        N=N, L=L, omega_sigma=a.omega_sigma, knob=a.knob, gain=gain, fire=fire,
         fire_hit=hit, D=dh, D_phase=dp, w_abs=wm, evals=len(got),
     )
     out = a.out or pathlib.Path(f"sweep_results/complex_life/n_{N}_s{a.omega_sigma}.json")
