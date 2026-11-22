@@ -481,10 +481,25 @@ def run_spont(
             else phi_g
         )
         _inp = w_in[hist[:, t]] * gain.unsqueeze(0)
+        # **AMEND-24**：mode 2 时局部场整个换成复数版（实部替代 loc，虚部进 y）。
+        _loc_c = None
+        if int(field_phase) == 2:
+            _pcx0 = torch.complex(pxs, pys)
+            _loc_c = (
+                _pcx0.mean()
+                if fmat is None
+                else (
+                    _pcx0[:, near_idx].mean(2)
+                    if near_idx is not None
+                    else _pcx0 @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx0.dtype))
+                )
+            )
+        _loc_eff = _loc_c.real if _loc_c is not None else loc
+        _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target)
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
-            - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target) * loc
+            - _loc_k * _loc_eff
         )
         if _n_slow > 0 and float(slow_bias) != 0.0:
             cur = cur.clone()
@@ -573,18 +588,8 @@ def run_spont(
             if int(field_phase) == 1:
                 _pm = torch.complex(pxs, pys).mean()
                 nw = nw - float(g_field) * _pm.imag
-            elif int(field_phase) == 2:
-                _pcx = torch.complex(pxs, pys)
-                _lc = (
-                    _pcx.mean()
-                    if fmat is None
-                    else (
-                        _pcx[:, near_idx].mean(2)
-                        if near_idx is not None
-                        else _pcx @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx.dtype))
-                    )
-                )
-                nw = nw - float(g_local) * _lc.imag
+            elif int(field_phase) == 2 and _loc_c is not None:
+                nw = nw - _loc_k * _loc_c.imag
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -775,10 +780,25 @@ def run_spont(
             else phi_g
         )
         _inp = pace.unsqueeze(0)
+        # **AMEND-24**：mode 2 时局部场整个换成复数版（实部替代 loc，虚部进 y）。
+        _loc_c = None
+        if int(field_phase) == 2:
+            _pcx0 = torch.complex(pxs, pys)
+            _loc_c = (
+                _pcx0.mean()
+                if fmat is None
+                else (
+                    _pcx0[:, near_idx].mean(2)
+                    if near_idx is not None
+                    else _pcx0 @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx0.dtype))
+                )
+            )
+        _loc_eff = _loc_c.real if _loc_c is not None else loc
+        _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0)
         cur = (
             pace.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
-            - g_local * w_l * max(1.0 - hormone_gain * horm, 0.0) * loc
+            - _loc_k * _loc_eff
         )
         if _n_slow > 0 and float(slow_bias) != 0.0:
             cur = cur.clone()
@@ -873,18 +893,8 @@ def run_spont(
             if int(field_phase) == 1:
                 _pm = torch.complex(pxs, pys).mean()
                 nw = nw - float(g_field) * _pm.imag
-            elif int(field_phase) == 2:
-                _pcx = torch.complex(pxs, pys)
-                _lc = (
-                    _pcx.mean()
-                    if fmat is None
-                    else (
-                        _pcx[:, near_idx].mean(2)
-                        if near_idx is not None
-                        else _pcx @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx.dtype))
-                    )
-                )
-                nw = nw - float(g_local) * _lc.imag
+            elif int(field_phase) == 2 and _loc_c is not None:
+                nw = nw - _loc_k * _loc_c.imag
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
