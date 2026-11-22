@@ -42,6 +42,8 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--target-fire", type=float, default=None, help="二分 θ 把平均发放钉到它")
     ap.add_argument("--tol", type=float, default=0.005)
+    ap.add_argument("--omega-zero-frac", type=float, default=0.0,
+                    help="组合引擎：这个比例的神经元 ω=0（AMEND-33）")
     ap.add_argument("--drive-gain", type=float, default=None,
                     help="给定则用它当驱动幅度（双臂通用；与 --target-fire 连用时二分它）")
     a = ap.parse_args()
@@ -51,6 +53,11 @@ def main() -> int:
     tt = torch.arange(T, dtype=torch.float32)
     v = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 4242)) / (N**0.5)
     om = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 60601)) * 0.02
+    if a.omega_zero_frac > 0.0:
+        perm = torch.randperm(N, generator=torch.Generator().manual_seed(a.seed + 777))
+        k = int(round(a.omega_zero_frac * N))
+        om = om.clone()
+        om[perm[:k]] = 0.0
 
     def run_all(theta_val: float, dg: float = 1.0):
         feats, fires = [], []
@@ -112,7 +119,7 @@ def main() -> int:
         th_used, dg_used = (a.theta, cur_v) if a.drive_gain is not None else (cur_v, 1.0)
 
     print(
-        f"{a.arm:>8}  N={N}  θ={th_used:.3f} dg={dg_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
+        f"{a.arm:>8}  f={a.omega_zero_frac:.2f}  N={N}  θ={th_used:.3f} dg={dg_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
         f"发放 {min(fires):.4f}-{max(fires):.4f}（均 {sum(fires) / len(fires):.4f}）"
     )
     return 0
