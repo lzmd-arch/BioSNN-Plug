@@ -194,6 +194,12 @@ def run_spont(
     # `law` 是"从菜单里挑项"，这个是"自己写式子的形状"。默认 None ⇒ 旧路径逐位相同。
     law_expr=None,
     law_expr_stats: dict | None = None,
+    # **合并在状态更新处分叉**（2026-11-22，design-merge-engines.md）：
+    # omega=None（默认）⇒ 执行原来那一行，**逐位不变**；给定 ⇒ 复值路径。
+    omega: torch.Tensor | None = None,
+    w_start: torch.Tensor | None = None,
+    w_out: list | None = None,
+    phasor_out: list | None = None,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -331,6 +337,14 @@ def run_spont(
     else:
         v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
+    # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
+    _cwx = _swx = w = pxs = pys = None
+    if omega is not None:
+        _om = torch.as_tensor(omega, dtype=torch.float32, device=dev).reshape(-1)
+        _cwx, _swx = torch.cos(_om), torch.sin(_om)
+        w = torch.zeros((B, N), device=dev) if w_start is None else w_start.to(dev).clone()
+        pxs = torch.zeros((B, N), device=dev)
+        pys = torch.zeros((B, N), device=dev)
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
     fat = torch.zeros((B, K), device=dev)
@@ -362,11 +376,21 @@ def run_spont(
 
     snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
     for t in range(t_hist):
-        rec = torch.zeros_like(z)
-        for j in range(pre.shape[1]):
-            rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
-        if _tgt_keep is not None:
-            rec = rec * _tgt_keep.unsqueeze(0)
+        if _cwx is None:
+            rec = torch.zeros_like(z)
+            for j in range(pre.shape[1]):
+                rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+            if _tgt_keep is not None:
+                rec = rec * _tgt_keep.unsqueeze(0)
+        else:
+            rec = torch.zeros_like(z)
+            rec_y = torch.zeros_like(z)
+            for j in range(pre.shape[1]):
+                rec = rec + pxs[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+                rec_y = rec_y + pys[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+            if _tgt_keep is not None:
+                rec = rec * _tgt_keep.unsqueeze(0)
+                rec_y = rec_y * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
@@ -374,6 +398,8 @@ def run_spont(
         phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         if eta_hist >= 0.0 and gain_route == "all":
             rec = rec * gain.unsqueeze(0)  # 增益乘**总**输入，不止 w_in
+            if _cwx is not None:
+                rec_y = rec_y * gain.unsqueeze(0)
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
         loc = (
             phi_g
@@ -495,7 +521,11 @@ def run_spont(
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
             # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
             cur = cur - cur.mean(dim=1, keepdim=True)
-        nv = leak * v + cur + rec - z * float(reset_coupling)
+        if _cwx is None:
+            nv = leak * v + cur + rec - z * float(reset_coupling)
+        else:
+            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling)
+            nv = leak * (_cwx * v - _swx * w) + cur + rec - pxs * float(reset_coupling)
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -552,10 +582,16 @@ def run_spont(
             else ((nv - 0.5) / 0.5 > 0).float()
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
+        if _cwx is not None:
+            _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+            pxs = nv / _mag * nz
+            pys = nw / _mag * nz
         if ref_mode == 1:
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        if _cwx is not None:
+            w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
         if len(_r_hist) > 16:
             _r_hist.pop(0)
@@ -609,11 +645,21 @@ def run_spont(
     early = torch.zeros((B, N), device=dev)  # 自发期**前** T_LATE 步（Q-4 的"停没停"）
     snaps = []
     for step in range(t_spont):
-        rec = torch.zeros_like(z)
-        for j in range(pre.shape[1]):
-            rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
-        if _tgt_keep is not None:
-            rec = rec * _tgt_keep.unsqueeze(0)
+        if _cwx is None:
+            rec = torch.zeros_like(z)
+            for j in range(pre.shape[1]):
+                rec = rec + z[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+            if _tgt_keep is not None:
+                rec = rec * _tgt_keep.unsqueeze(0)
+        else:
+            rec = torch.zeros_like(z)
+            rec_y = torch.zeros_like(z)
+            for j in range(pre.shape[1]):
+                rec = rec + pxs[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+                rec_y = rec_y + pys[:, pre[:, j]] * wrec[:, j].unsqueeze(0)
+            if _tgt_keep is not None:
+                rec = rec * _tgt_keep.unsqueeze(0)
+                rec_y = rec_y * _tgt_keep.unsqueeze(0)
         phk = z @ onehot
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
@@ -673,6 +719,8 @@ def run_spont(
             cur = cur * gain.unsqueeze(0)
             if gain_route == "all":
                 rec = rec * gain.unsqueeze(0)
+                if _cwx is not None:
+                    rec_y = rec_y * gain.unsqueeze(0)
         if g_inh != 0.0:
             cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if pool_fat > 0.0:
@@ -735,7 +783,11 @@ def run_spont(
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
             # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
             cur = cur - cur.mean(dim=1, keepdim=True)
-        nv = leak * v + cur + rec - z * float(reset_coupling)
+        if _cwx is None:
+            nv = leak * v + cur + rec - z * float(reset_coupling)
+        else:
+            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling)
+            nv = leak * (_cwx * v - _swx * w) + cur + rec - pxs * float(reset_coupling)
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -792,6 +844,10 @@ def run_spont(
             else ((nv - 0.5) / 0.5 > 0).float()
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
+        if _cwx is not None:
+            _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+            pxs = nv / _mag * nz
+            pys = nw / _mag * nz
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
             # ⇒ **后果对权重没有直接通道**。默认关 ⇒ 旧行为逐位不变。
@@ -812,6 +868,8 @@ def run_spont(
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        if _cwx is not None:
+            w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
         if len(_r_hist) > 16:
             _r_hist.pop(0)
@@ -848,7 +906,11 @@ def run_spont(
     )  # (B,N,T_LATE)，dim=1 会变 (B,T,N)
     # **子纪元要接着跑**：把末态带出去，下一段从它开始（用户 2026-11-18 的尺度问题）。
     if gain_out is not None:
-        gain_out.append(gain.detach().clone())  # 逆元装置的末态（写档案用）
+        gain_out.append(gain.detach().clone())
+    if w_out is not None and w is not None:
+        w_out.append(w.detach().clone())
+    if phasor_out is not None and pxs is not None:
+        phasor_out.append(torch.complex(pxs.detach(), pys.detach()))  # 逆元装置的末态（写档案用）
     return (*out, v.clone()) if return_state else out
 
 
