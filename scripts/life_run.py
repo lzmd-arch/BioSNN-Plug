@@ -3016,6 +3016,7 @@ def main() -> int:
     log = []
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
+    signal_hist: list[float] = []  # 自评信号历史：world-choice 的无量纲化用（2026-11-23）
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
     # 对话用的位序列（确定性，可由 `--dialog-seed` 改）
     import random as _rr
@@ -3886,12 +3887,20 @@ def main() -> int:
 
         # ---- **她的选择：把世界关掉**（`--world-choice`）----
         # 规则是**她的**：难受（效价低）或看不懂（自评信号高）就关，缓过来再开。
-        if args.world_choice and absep >= int(world_pick["until"]):
+        # **信号必须无量纲**（2026-11-23）：阈值来自基因组 [1.0, 2.5]，而她的 signal 中位 20 量级。
+        # 直接比 ⇒ 几乎永远"看不懂" ⇒ 关掉就再不打开（实测 20 个个体 75–80% 静默）。
+        # 现在比的是"我自己典型信号的几倍"；样本不足 10 个纪元时不评估（中位数没意义）。
+        if (
+            args.world_choice
+            and len(signal_hist) >= 10
+            and absep >= int(world_pick["until"])
+        ):
+            from scripts.freedoms import relative_signal as _rel
             from scripts.freedoms import world_choice as _wc
 
             _want = _wc(
                 float(valence),
-                float(prev_signal),
+                float(_rel(signal_hist, float(prev_signal))),
                 bool(world_pick["silent"]),
                 th_val=float(free7["world_val"]) if free7 else -0.2,
                 th_sig=float(free7["world_sig"]) if free7 else 1.5,
@@ -4832,6 +4841,9 @@ def main() -> int:
                 retain=retain_eff,
             )
         prev_signal = reading.signal
+        signal_hist.append(float(reading.signal))
+        if len(signal_hist) > 2000:  # 只看她最近的两千个纪元
+            del signal_hist[: len(signal_hist) - 2000]
         out_of_bound_streak = out_of_bound_streak + 1 if reading.drift > 0 else 0
         # ---- **开不开交给她**（`--self-select`）----
         # 她翻一个开关 / 改一个器 / 换一个增益 → 等 `SS_VERIFY` 个纪元 →

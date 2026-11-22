@@ -21,6 +21,22 @@ DEFAULT_VAL = -0.2  # 效价低于它 ⇒ 她想关掉世界（law=instrument �
 DEFAULT_SIG = 1.5  # 自评信号高于它 ⇒ 同上
 
 
+def relative_signal(signal_hist: list[float], signal_now: float) -> float:
+    """把她的自评信号换成**相对她自己典型值的倍数**（2026-11-23）。
+
+    **为什么必须这样**：`world_choice` 的阈值来自基因组，范围 [1.0, 2.5]；
+    而她的 `signal` 实测中位 20.3（1% 分位 4.35）。直接比等于"几乎永远看不懂"，
+    一旦关掉世界就永不重开——实测 20 个个体全部 75%–80% 静默。
+    换成倍数之后，基因组那组数字的语义才成立（"我自己典型信号的两倍"）。
+    """
+    vals = [float(v) for v in signal_hist if v == v]
+    if not vals:
+        return float(signal_now)
+    vals.sort()
+    med = vals[len(vals) // 2]
+    return float(signal_now) / max(med, 1e-6)
+
+
 def world_choice(
     valence: float,
     signal: float,
