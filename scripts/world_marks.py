@@ -128,3 +128,21 @@ def sleep_request(root: pathlib.Path, now: int) -> int:
             # **锚在请求自己写的那个纪元**，不是"现在"——否则窗内每个纪元都会把睡眠延长一天
             best = max(best, int(r.get("epoch", 0)) + max(0, int(r.get("epochs", 0))))
     return best
+
+
+def request_sleep(root: pathlib.Path, epoch: int, epochs: int) -> pathlib.Path:
+    """**她请求休息**（2026-11-23，用户：「所有语言/记忆模块全部开放」）。
+
+    读端 `sleep_request` 早就有了，**写端一直是空的**——她有一条通往停顿的嘴，但没人接上。
+    这里按 `reading` 端认的格式写：`sleep/<epoch>.json`，`epochs` 是**相对**时长，
+    锚在写下它的那个纪元（读端就是这么解释的）。
+    """
+    d = pathlib.Path(root) / "sleep"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{int(epoch)}.json"
+    p.write_text(
+        json.dumps({"epoch": int(epoch), "epochs": int(epochs)}, ensure_ascii=False),
+        encoding="utf-8",
+        newline="\n",
+    )
+    return p

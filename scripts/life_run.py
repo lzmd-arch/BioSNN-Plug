@@ -2044,9 +2044,27 @@ def main() -> int:
             # **她自己写**（2026-11-23）：不给她这一条，"全开"里她**没有声音**——
             # 实测她的 58 份笔记全是模板句，`我想要：` 后面永远是空的。
             ("--free-write", "free_write"),
+            # **语言与记忆的其余模块**（2026-11-23，用户：「在她可以活着且交流前，任何限制都是空谈」）：
+            # 写标记 / 自己的历史 / 沉淀读写 / 自言自语轨迹 / 她要休息 / 对话闭环
+            ("--world-marks", "world_marks"),
+            ("--self-history", "self_history"),
+            ("--sediment-write", "sediment_write"),
+            ("--sediment-read", "sediment_read"),
+            ("--self-trail", "self_trail"),
+            ("--sleep-authority", "sleep_authority"),
+            ("--dialog-loop", "dialog_loop"),
         ):
             if not _given(_flag):
                 setattr(args, _attr, 1)
+        # **语言/记忆的开口**（不是布尔开关的那几个）
+        if not _given("--read-library"):
+            args.read_library = 2  # 读不读、读什么、何时读，都由她自己的状态定
+        if not _given("--kb-root") and not args.kb_root:
+            args.kb_root = "E:/"  # 她的知识库根（E:/kb 在它下面）
+        if not _given("--dialog-every") and not args.dialog_every:
+            args.dialog_every = 5  # 对话通道：每 5 个纪元一个位（闭环由 --dialog-loop 接）
+        if not _given("--marks-every"):
+            args.marks_every = 10
         # **公网闸永远装上**：这是唯一硬边界，没有关掉的分支
         args.net_guard = 1
         if not _given("--self-edit") and args.self_edit == 0:
@@ -2504,6 +2522,9 @@ def main() -> int:
     library_reads = 0
     library_decisions: list = []
     _last_read_epoch = -10**9
+    rest_requests: list = []
+    _last_rest_epoch = -10**9
+    _rest_rec = None
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
@@ -4519,6 +4540,37 @@ def main() -> int:
                 pass
             # **主动休眠**（C-1）：世界不进来 + 端粒消耗降到 30%
             if int(getattr(args, "sleep_authority", 0)) > 0:
+                try:
+                    # **她自己决定要不要休息，并把它说出来**（2026-11-23）：
+                    # 读端早就有，写端一直是空的 —— 用户：「所有语言/记忆模块全部开放」。
+                    from scripts.rest_want import REST_EPOCHS as _REST_EPOCHS
+                    from scripts.rest_want import should_rest as _should_rest
+                    from scripts.world_marks import request_sleep as _req_sleep
+
+                    _telo_frac = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
+                    _rest, _rest_why = _should_rest(
+                        energy=float(last_e),
+                        telo_frac=_telo_frac,
+                        valence=float(valence),
+                        val_base=float(val_base),
+                        epochs_since_rest=int(absep - _last_rest_epoch),
+                    )
+                    if _rest:
+                        _req_sleep(_marks_root, absep, _REST_EPOCHS)
+                        _last_rest_epoch = absep
+                        rest_requests.append(
+                            {
+                                "epoch": absep,
+                                "why": _rest_why,
+                                "epochs": _REST_EPOCHS,
+                                "E": round(float(last_e), 3),
+                                "telo": round(_telo_frac, 4),
+                            }
+                        )
+                        h.mark_event("rest_request", reason=_rest_why)
+                    _rest_rec = {"rest": bool(_rest), "why": _rest_why}
+                except Exception as _re:
+                    print(f"  休息判断失败（{type(_re).__name__}: {_re}）")
                 try:
                     from scripts.world_marks import sleep_request as _sreq
 
@@ -6600,6 +6652,7 @@ def main() -> int:
             "world_source": world_source,  # K-12：世界 token 的来源
             "world_lib": world_lib,  # 图书馆排程的读数（id/start/bytes/sha256）；W-0 要求
             "library_read": _lib_rec,  # 她自己挑的那一段（id/start/bytes/sha256）；None=没读
+            "rest_request": _rest_rec,
             "read_decision": (
                 {"read": bool(_lib_pending), "why": _read_why} if _read_mode == 2 else None
             ),
@@ -6964,6 +7017,7 @@ def main() -> int:
         "library_reads": library_reads,
         "library_log": library_log[-20:],
         "library_decisions": library_decisions[-20:],
+        "rest_requests": rest_requests[-20:],
         "kb_reads": kb_reads,
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
