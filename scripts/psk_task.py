@@ -1,8 +1,8 @@
-"""真 PSK 任务（AMEND-29）：标签是相位扇区；实值基线给正交第二通道。
+"""真 PSK 任务（AMEND-29/31）：标签是相位扇区；实值基线给正交第二通道。
 
 用法：
-    SIG_LATTICE=32 python scripts/psk_task.py --arm complex
-    SIG_LATTICE=44 python scripts/psk_task.py --arm real2n
+    SIG_LATTICE=32 python scripts/psk_task.py --arm complex  [--target-fire 0.10]
+    SIG_LATTICE=45 python scripts/psk_task.py --arm real2n   [--target-fire 0.10]
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import torch
 
-from scripts.m6_pools import N, T_SPONT, build_pools, run_spont
+from scripts.m6_pools import N, build_pools, run_spont
 
 
 def _eff(z: torch.Tensor) -> float:
@@ -40,47 +40,71 @@ def main() -> int:
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--g-local", type=float, default=0.0)
     ap.add_argument("--theta", type=float, default=0.5)
+    ap.add_argument("--target-fire", type=float, default=None, help="二分 θ 把平均发放钉到它")
+    ap.add_argument("--tol", type=float, default=0.005)
     a = ap.parse_args()
     dev = "cpu"
     net = build_pools(a.seed, dev, 4, 0.0)
     T = a.t
     tt = torch.arange(T, dtype=torch.float32)
-    g = torch.Generator().manual_seed(a.seed + 4242)
-    v = torch.randn(N, generator=g) / (N**0.5)
+    v = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 4242)) / (N**0.5)
     om = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 60601)) * 0.02
 
-    feats, fires = [], []
-    for k in range(4):
-        phi = k * math.pi / 2
-        th = 2 * math.pi * a.f * tt + phi           # (T,)
-        if a.arm == "complex":
-            ph = th.unsqueeze(0).expand(4, T).contiguous()
-            hist = torch.zeros((4, T), dtype=torch.long)   # 令牌恒为 0
-            r, s, _ = run_spont(
-                a.seed, 0.5, 0, 1.0, 0.02, dev, 4,
-                t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
-                theta=a.theta, g_local=a.g_local, g_field=1.0, field_radius=8.0,
-                inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
-                field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0, input_phase=ph, omega=om,
-            )
-        else:
-            half = N // 2
-            seq = torch.zeros((4, N, T), dtype=torch.float32)
-            seq[:, :half, :] = torch.outer(v[:half], torch.cos(th)).unsqueeze(0)
-            seq[:, half:, :] = torch.outer(v[half:], torch.sin(th)).unsqueeze(0)
-            hist = torch.zeros((4, T), dtype=torch.long)
-            r, s, _ = run_spont(
-                a.seed, 0.5, 0, 0.0, 0.02, dev, 4,      # scale=0：w_in 通道关掉
-                t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
-                theta=a.theta, g_local=a.g_local, g_field=1.0, field_radius=8.0,
-                inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
-                field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0, cur_add_seq=seq,
-            )
-        feats.append(_par(s))
-        fires.append(float(r.mean()))
+    def run_all(theta_val: float):
+        feats, fires = [], []
+        for k in range(4):
+            th = 2 * math.pi * a.f * tt + k * math.pi / 2
+            if a.arm == "complex":
+                hist = torch.zeros((4, T), dtype=torch.long)
+                r, s, _ = run_spont(
+                    a.seed, 0.5, 0, 1.0, 0.02, dev, 4,
+                    t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
+                    theta=theta_val, g_local=a.g_local, g_field=1.0, field_radius=8.0,
+                    inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
+                    field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0,
+                    omega=om, input_phase=th.unsqueeze(0).expand(4, T).contiguous(),
+                )
+            else:
+                half = N // 2
+                seq = torch.zeros((4, N, T), dtype=torch.float32)
+                seq[:, :half, :] = torch.outer(v[:half], torch.cos(th)).unsqueeze(0)
+                seq[:, half:, :] = torch.outer(v[half:], torch.sin(th)).unsqueeze(0)
+                hist = torch.zeros((4, T), dtype=torch.long)
+                r, s, _ = run_spont(
+                    a.seed, 0.5, 0, 0.0, 0.02, dev, 4,
+                    t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
+                    theta=theta_val, g_local=a.g_local, g_field=1.0, field_radius=8.0,
+                    inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
+                    field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0, cur_add_seq=seq,
+                )
+            feats.append(_par(s))
+            fires.append(float(r.mean()))
+        return feats, fires
+
+    if a.target_fire is None:
+        feats, fires = run_all(a.theta)
+        th_used = a.theta
+    else:
+        lo, hi, th_used = 0.02, 4.0, a.theta
+        best = None
+        for _ in range(10):
+            feats, fires = run_all(th_used)
+            mf = sum(fires) / len(fires)
+            if best is None or abs(mf - a.target_fire) < abs(best[0] - a.target_fire):
+                best = (mf, th_used, feats, fires)
+            if abs(mf - a.target_fire) <= a.tol:
+                break
+            # θ 越大发放越少
+            if mf > a.target_fire:
+                lo = th_used
+            else:
+                hi = th_used
+            th_used = 0.5 * (lo + hi)
+        _, th_used, feats, fires = best
+
     print(
-        f"{a.arm:>8}  N={N}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
-        f"发放 {min(fires):.4f}–{max(fires):.4f}"
+        f"{a.arm:>8}  N={N}  θ={th_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
+        f"发放 {min(fires):.4f}-{max(fires):.4f}（均 {sum(fires) / len(fires):.4f}）"
     )
     return 0
 
