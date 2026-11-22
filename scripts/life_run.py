@@ -5481,6 +5481,25 @@ def main() -> int:
                     _target = _kb / "kb" / "notes" / f"{_top}-{absep:05d}.md"
                 else:
                     _target = _q.parent / "requests" / f"{_top}-{absep:05d}.md"
+                # **她的声音**：`--free-write` 打开时，用她自己的四个读数（D/发放/E/端粒）
+                # 量化成 4 个符号写在这张纸上；关着就留空（旧行为不变）。
+                _wish = ""
+                if int(getattr(args, "free_write", 0)) > 0:
+                    try:
+                        from scripts.world_marks import own_symbols as _own
+
+                        _tf_now = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
+                        _wish = "  " + _own(
+                            [
+                                float(d_now) if isinstance(d_now, (int, float)) else 0.0,
+                                float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
+                                float(last_e) if isinstance(last_e, (int, float)) else 0.0,
+                                _tf_now,
+                            ],
+                            scale=3.0,
+                        )
+                    except Exception:
+                        _wish = ""
                 _body = chr(10).join(
                     [
                         f"# {_top} @ epoch {absep}",
@@ -5490,7 +5509,9 @@ def main() -> int:
                         f"- 状态 {_ms_state}，效价 {float(valence):.2f}，唤醒 {float(arousal):.2f}",
                         f"- 信号 {float(reading.signal):.3f}",
                         "",
-                        "我想要：",
+                        # **她自己的符号，不是我们的模板**（2026-11-23）。
+                        # `--free-write` 原来只管标记、不管这张纸 ⇒ `我想要：` 永远是空的。
+                        "我想要：" + _wish,
                     ]
                 )
                 _propose(
