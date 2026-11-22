@@ -83,3 +83,29 @@ def test_inverse_phase_without_omega_rejected() -> None:
             t_hist=4, t_spont=2, record_len=2,
             hist_in=hist, net=net, inverse_phase=2,
         )
+
+
+# ---- G5：ω 必须可确定性重建（设计 §七 第 3 条） -------------------------------
+def _make_omega(net_seed: int, sigma: float) -> torch.Tensor:
+    """与 `life_run` 里那条表达式逐字一致。"""
+    from scripts.m6_pools import N
+
+    g = torch.Generator().manual_seed(int(net_seed) + 60601)
+    return torch.randn(N, generator=g) * float(sigma)
+
+
+def test_omega_reconstruction_is_deterministic() -> None:
+    a = _make_omega(613, 0.02)
+    b = _make_omega(613, 0.02)
+    assert torch.equal(a, b)
+
+
+def test_omega_depends_on_both_seed_and_sigma() -> None:
+    base = _make_omega(613, 0.02)
+    assert not torch.equal(base, _make_omega(701, 0.02))
+    assert not torch.equal(base, _make_omega(613, 0.05))
+
+
+def test_omega_zero_sigma_is_exactly_zero() -> None:
+    """σ=0 时虚部必须恒为 0（CP-0 的前提）。"""
+    assert torch.equal(_make_omega(613, 0.0), torch.zeros_like(_make_omega(613, 0.0)))
