@@ -197,6 +197,7 @@ def run_spont(
     # **合并在状态更新处分叉**（2026-11-22，design-merge-engines.md）：
     # omega=None（默认）⇒ 执行原来那一行，**逐位不变**；给定 ⇒ 复值路径。
     omega: torch.Tensor | None = None,
+    inverse_phase: int = 0,
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
@@ -345,6 +346,17 @@ def run_spont(
         w = torch.zeros((B, N), device=dev) if w_start is None else w_start.to(dev).clone()
         pxs = torch.zeros((B, N), device=dev)
         pys = torch.zeros((B, N), device=dev)
+        if int(inverse_phase) and _cwx is None:
+            raise SystemExit("[complex] inverse_phase 需要 omega——实值引擎没有相位可逆")
+    # **逆元装置的相位分支**（设计 §5，默认关）：
+    # 用她自己脉冲相量的滑动平均估计每个神经元的系统性相位 φ_i，输入按 e^{-iφ_i} 反向转。
+    # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
+    _gpx, _gpy = 1.0, 0.0
+    _zema = (
+        torch.zeros(N, dtype=torch.complex64, device=dev)
+        if int(inverse_phase) == 2
+        else None
+    )
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
     fat = torch.zeros((B, K), device=dev)
@@ -451,6 +463,7 @@ def run_spont(
             if _P is not None
             else phi_g
         )
+        _inp = w_in[hist[:, t]] * gain.unsqueeze(0)
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
@@ -524,8 +537,19 @@ def run_spont(
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling)
-            nv = leak * (_cwx * v - _swx * w) + cur + rec - pxs * float(reset_coupling)
+            nw = (
+                leak * (_swx * v + _cwx * w)
+                + rec_y
+                - pys * float(reset_coupling)
+                + _inp * _gpy
+            )
+            nv = (
+                leak * (_cwx * v - _swx * w)
+                + cur
+                + rec
+                - pxs * float(reset_coupling)
+                + _inp * (_gpx - 1.0)
+            )
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -586,6 +610,10 @@ def run_spont(
             _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
+            if _zema is not None:
+                _zema = 0.9 * _zema + 0.1 * torch.complex(pxs, pys).mean(0)
+                _ph = torch.angle(_zema)
+                _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if ref_mode == 1:
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
@@ -707,6 +735,7 @@ def run_spont(
             if _P is not None
             else phi_g
         )
+        _inp = pace.unsqueeze(0)
         cur = (
             pace.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
@@ -786,8 +815,19 @@ def run_spont(
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling)
-            nv = leak * (_cwx * v - _swx * w) + cur + rec - pxs * float(reset_coupling)
+            nw = (
+                leak * (_swx * v + _cwx * w)
+                + rec_y
+                - pys * float(reset_coupling)
+                + _inp * _gpy
+            )
+            nv = (
+                leak * (_cwx * v - _swx * w)
+                + cur
+                + rec
+                - pxs * float(reset_coupling)
+                + _inp * (_gpx - 1.0)
+            )
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -848,6 +888,10 @@ def run_spont(
             _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
+            if _zema is not None:
+                _zema = 0.9 * _zema + 0.1 * torch.complex(pxs, pys).mean(0)
+                _ph = torch.angle(_zema)
+                _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
             # ⇒ **后果对权重没有直接通道**。默认关 ⇒ 旧行为逐位不变。

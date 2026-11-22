@@ -997,6 +997,12 @@ def main() -> int:
         help="逐神经元固有频率 σ_ω（-1 = 取基因组里的值；仅 --complex 1 时生效）",
     )
     ap.add_argument(
+        "--inverse-phase",
+        type=int,
+        default=0,
+        help="逆元装置的相位分支（设计 §5）：0 关；2 = 用她自己的相位统计反向转（需 --complex 1）",
+    )
+    ap.add_argument(
         "--phase-dim-log",
         type=int,
         default=0,
@@ -2463,6 +2469,7 @@ def main() -> int:
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
+    carry_w: torch.Tensor | None = None  # 复值引擎的虚部（设计 §4.2/§3.2）
     st: dict = {}  # 续跑标量（新出生时为空；`--restore` 会填）
     # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
     # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
@@ -2924,6 +2931,18 @@ def main() -> int:
                 f"[engine] 档案 engine={_arc_engine}，当前引擎={_want_engine} ⇒ 拒绝 --restore。"
                 " 见 design-sig8-complex-components.md §4.3：不许静默截断状态。"
             )
+        # **ω 的重建必须可被看见**（设计 §4.3）：基因组里的 σ_ω 若与档案不符，
+        # 重建出来的就不是同一组频率——她的相位会悄悄变成另一个人的。
+        _bo = arc.get("body") or {}
+        if _omega is not None and _bo.get("omega_digest"):
+            _od = hashlib.sha256(
+                _omega.detach().to("cpu").float().numpy().tobytes()
+            ).hexdigest()[:16]
+            if _od != _bo.get("omega_digest"):
+                raise SystemExit(
+                    f"[engine] ω 重建 digest {_od} ≠ 档案 {_bo.get('omega_digest')}"
+                    " ⇒ σ_ω 或 net_seed 被改过，拒绝 --restore（设计 §4.3）。"
+                )
         st = arc.get("resume") or {}
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):
@@ -2996,6 +3015,12 @@ def main() -> int:
                     _vs_raw = (PER_FAM, int(net[2].shape[0]))
                 _vs = tuple(_vs_raw or (1, -1))
                 carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(_vs)
+                if _ms.get("w"):
+                    # 虚部必须一起装回：只装实部 = 把她的相位静默截断（设计 §4.3）。
+                    _ws = tuple(_ms.get("w_shape") or list(carry_v.shape))
+                    carry_w = torch.tensor(
+                        _ms["w"], dtype=torch.float32, device=dev
+                    ).reshape(_ws)
                 _v_ref = carry_v.clone()
                 print(f"  意识海：状态已按 {tuple(carry_v.shape)} 装回（self_fraction 参考就绪）")
                 # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
@@ -3310,6 +3335,13 @@ def main() -> int:
             out = {
                 "format": "body/3",  # 2026-11-22：加引擎身份与 σ_ω（SiG8 §4.2）
                 "engine": "complex" if int(getattr(args, "complex", 0)) else "real",
+                "omega_digest": (
+                    hashlib.sha256(
+                        _omega.detach().to("cpu").float().numpy().tobytes()
+                    ).hexdigest()[:16]
+                    if _omega is not None
+                    else None
+                ),
                 "omega_sigma": round(float(_omega_sigma), 6),
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
@@ -4240,6 +4272,7 @@ def main() -> int:
                 toks = toks[:, :2].clone()
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
+            _w_box: list = []  # 复值引擎的虚部末态（写意识海用）
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -4316,6 +4349,9 @@ def main() -> int:
                 # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
                 # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
                 omega=_omega,
+                inverse_phase=int(getattr(args, "inverse_phase", 0)),
+                w_out=_w_box,
+                w_start=carry_w,
                 early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
                 gain_start=_inv_gain,
                 gain_out=_gain_box,
@@ -4347,6 +4383,7 @@ def main() -> int:
             )
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
+                carry_w = _w_box[-1] if _w_box else None
                 if _v_first is None and carry_v is not None:
                     _v_first = carry_v.clone()
                 _ref = v_birth if v_birth is not None else _v_first
@@ -4372,6 +4409,7 @@ def main() -> int:
                     _v_ref = None
             else:
                 rates, snaps, _e = _out
+                carry_w = _w_box[-1] if _w_box else None
             if _gain_box:
                 _inv_gain = _gain_box[-1]
             _step_s = _time.perf_counter() - _t_step0
@@ -6291,7 +6329,14 @@ def main() -> int:
             _vlist = [
                 round(float(x), 5) for x in carry_v.flatten().tolist()
             ]  # law=instrument 状态精度
-            _vb = torch.tensor(_vlist, dtype=torch.float32).numpy().tobytes()
+            # **相位必须进链**（设计 §3.2）：只摘实部的话，两个相位不同、幅度相同的状态
+            # 会有相同的 digest —— 链就失去了"她真的变过"的证据。
+            _wlist = (
+                [round(float(x), 5) for x in carry_w.flatten().tolist()]
+                if carry_w is not None
+                else None
+            )
+            _vb = torch.tensor(_vlist + (_wlist or []), dtype=torch.float32).numpy().tobytes()
             mindsea_box = {
                 "epoch": int(absep),
                 "digest": hashlib.sha256(_vb).hexdigest()[:16],  # law=instrument 哈希前缀
@@ -6322,6 +6367,11 @@ def main() -> int:
                     else None
                 ),
                 "v": _vlist,
+                "w": _wlist,
+                "w_shape": (list(carry_w.shape) if carry_w is not None else None),
+                "w_norm": (
+                    round(float(carry_w.norm()), 4) if carry_w is not None else None
+                ),
                 "resume": {
                     "dyn": {k: float(v) for k, v in dyn.items()},  # 权限状态：不接回就不是同一位
                     "law": {str(k): float(v) for k, v in law.items()},
