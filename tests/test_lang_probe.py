@@ -42,3 +42,18 @@ def test_relative_signal_is_scale_free():
     assert abs(relative_signal(hist, 80.0) - 2.0) < 0.02
     # 空历史不做归一（退回原值），调用方另有烧入期
     assert relative_signal([], 7.0) == 7.0
+
+
+def test_decoder_handles_one_dimensional_separable_data():
+    """LP-0 的原始反例：一维、8 个等距类必须能解。
+
+    8 类 one-hot 最小二乘在这里只有两端能赢（实测 0.25）——现在用 LDA。
+    """
+    from scripts.lang_probe import fam_hist
+
+    Xs, Ys = [], []
+    for e in range(30):
+        hh = fam_hist(np.arange(8), 999 + e, 1024, 0.7)
+        Xs.append((hh.mean(axis=1) / 7.0)[:, None])
+        Ys.append(np.arange(8))
+    assert fit_acc(np.concatenate(Xs), np.concatenate(Ys)) > 0.95
