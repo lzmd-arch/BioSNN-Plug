@@ -508,6 +508,10 @@ class HistoryAxis:
             "restart_requested",
             "body_rebuilt",
             "refusal_written",
+            # **宪章 3.5**（2026-11-22）：工具调用要在链上留痕
+            "tool",
+            # **宪章 6.5**：否决的书面回应
+            "veto_answer",
             "merge",
             "assimilated",
             "infect",

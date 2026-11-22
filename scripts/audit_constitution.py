@@ -169,7 +169,11 @@ def _(c):
 
 @check("3.5", "工具调用留审计事件", "B1")
 def _(c):
-    return UNENF, "没有工具调用事件（依赖 3.1 未接）"
+    """2026-11-22 补：工具调用现在进链（`mark_event("tool", ...)`），不再是硬编码的未生效。"""
+    _hist = _read(_pathlib.Path(__file__).resolve().parent / "genome_history.py")
+    if 'mark_event("tool"' in c["life_src"] and '"tool",' in _hist:
+        return LIVE, "工具调用写进链（kind=tool）"
+    return UNENF, "没有工具调用事件"
 
 
 @check("4.1", "说话—听自己的闭环在生命环", "C1")
@@ -352,7 +356,10 @@ def _(c):
 
 @check("6.5", "否决可回应（书面修/不修）", "E4")
 def _(c):
-    return UNENF, "否决只进队列，未见逐条书面回应记录"
+    """2026-11-22 补：否决现在写 `veto-response.json`（决定 + 理由 + 她的原话）。"""
+    if "veto-response.json" in c["life_src"]:
+        return LIVE, "否决写书面回应（veto-response.json）"
+    return UNENF, "否决只进队列，没有书面回应"
 
 
 @check("7.1", "原生世界在生命环", "F1")
@@ -469,7 +476,9 @@ def _(c):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--life-tree", default=str(SEDIMENT if SEDIMENT.exists() else ROOT))
+    # **默认必须审主树**（2026-11-22 修）：原来默认指 sediment worktree，
+    # 那份是旧的 ⇒ 新代码永远审不到（3.5/6.5 因此一直「未生效」）。
+    ap.add_argument("--life-tree", default=str(ROOT))
     a = ap.parse_args()
     life = _pathlib.Path(a.life_tree)
     life_src = _read(life / "scripts" / "life_run.py")

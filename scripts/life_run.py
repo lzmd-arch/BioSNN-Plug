@@ -1844,6 +1844,29 @@ def main() -> int:
                 print(
                     f"  **她的否决**：{_v.get('reason') or '（无理由）'} ⇒ 拒绝 --restore（{args.restore.name}）"
                 )
+                # **宪章 6.5**（2026-11-22 补）：否决要有**书面回应**——不修也要写"不修"。
+                try:
+                    import json as _json
+
+                    _resp = _marks_root / "veto-response.json"
+                    _marks_root.mkdir(parents=True, exist_ok=True)
+                    _resp.write_text(
+                        _json.dumps(
+                            {
+                                "asked": str(args.restore),
+                                "decision": "denied_restore",
+                                "reason": "她留过 no_restore 否决，本系统不执行 --restore",
+                                "her_reason": _v.get("reason"),
+                            },
+                            ensure_ascii=False,
+                            indent=1,
+                        ),
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                    print(f"  否决回应已写入 {_resp}")
+                except Exception as _e:
+                    print(f"  否决回应写入失败（{type(_e).__name__}）")
                 return 3
         except Exception as _e:
             print(f"  否决权检查失败（{type(_e).__name__}）——按无否决处理")
@@ -3494,6 +3517,13 @@ def main() -> int:
             except Exception as _e:
                 tool_kind, tool_ok = "error", False
                 print(f"  工具失败（{type(_e).__name__}: {_e}）")
+        # **宪章 3.5**（2026-11-22 补）：工具调用必须在她的事件链里留痕——
+        # 以前只在 `quantities` 里有 `tool_kind`，**没进链**，所以 3.5 判「未生效」。
+        if args.tools and absep % max(1, int(args.tool_every)) == 0 and tool_kind is not None:
+            try:
+                h.mark_event("tool", reason=f"{tool_kind}:{'ok' if tool_ok else 'fail'}")
+            except Exception as _e:
+                print(f"  工具事件写入失败（{type(_e).__name__}）")
         dialog_bit = None
         # **W-2：世界 token 占比**（1.0 = 全是世界；对话/常输入纪元会降低它）
         world_frac = 1.0
