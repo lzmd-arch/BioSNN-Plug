@@ -744,6 +744,40 @@ def code_commit() -> str:
     return _CODE_COMMIT
 
 
+
+# ---------------------------------------------------------------- #
+# **引擎守卫（可单测）**——design-sig8-complex-components.md §六
+# 提成纯函数，是为了能给每条守卫写**反例测试**：拿该被拒的档去撞，必须抛异常。
+# ---------------------------------------------------------------- #
+def engine_guard(src_engine, want_engine: str) -> None:
+    """来源档案的引擎与命令行不一致 ⇒ 拒绝（引擎身份不可跨代改变）。"""
+    if src_engine and str(src_engine) != str(want_engine):
+        raise SystemExit(
+            f"[engine] 来源档案 engine={src_engine}，命令行={want_engine} ⇒ 拒绝。"
+            " 引擎身份不可跨代改变（design-sig8-migration-note.md §二路径 A）。"
+        )
+
+
+def birth_lock_guard(complex_flag: int, is_birth: bool, allow: int) -> None:
+    """复值个体的出生锁（设计 §七）：出生时必须显式解锁。"""
+    if int(complex_flag) and is_birth and not int(allow):
+        raise SystemExit(
+            "[engine] 复值个体的出生被锁住（--allow-complex-birth 未传）。"
+            " 门槛见 design-sig8-complex-components.md §七。"
+        )
+
+
+def omega_digest_guard(omega, archived_digest, digest_of) -> None:
+    """ω 重建的 digest 与档案不符 ⇒ 拒绝（σ_ω/net_seed 被改过的信号）。"""
+    if omega is None or not archived_digest:
+        return
+    got = digest_of(omega)
+    if got != archived_digest:
+        raise SystemExit(
+            f"[engine] ω 重建 digest {got} ≠ 档案 {archived_digest}"
+            " ⇒ σ_ω 或 net_seed 被改过，拒绝 --restore（设计 §4.3）。"
+        )
+
 def _resolve_boost(cli_value: float, archived: dict | None) -> float:
     """场强倍率的**来源优先级**：命令行 > 接回的档案 > 1.0。
 
@@ -2120,23 +2154,12 @@ def main() -> int:
     # **出生锁**（用户 2026-11-22 要求：新个体直到四大组件完全就绪后再出生）。
     # 不靠人记，靠代码拦住：`--complex 1` 且这是一次**出生**（不是恢复/继承）时，
     # 必须显式传 `--allow-complex-birth 1`。
-    if (
-        int(args.complex)
-        and args.restore is None
-        and args.inherit is None
-        and args.parent is None
-        and not int(getattr(args, "allow_complex_birth", 0))
-    ):
-        raise SystemExit(
-            "[engine] 复值个体的出生被锁住（--allow-complex-birth 未传）。"
-            " 门槛见 design-sig8-complex-components.md §七：五个组件就绪 + 守卫反例测试 + "
-            "MG-0 + ω 可重建 + 工作点标定，缺一条都不许出生。"
-        )
-    if _src_engine and str(_src_engine) != _want_engine:
-        raise SystemExit(
-            f"[engine] 来源档案 engine={_src_engine}，命令行 --complex={int(args.complex)}"
-            f" ⇒ 拒绝。引擎身份不可跨代改变（migration note §二路径 A）。"
-        )
+    birth_lock_guard(
+        int(args.complex),
+        bool(args.restore is None and args.inherit is None and args.parent is None),
+        int(getattr(args, "allow_complex_birth", 0)),
+    )
+    engine_guard(_src_engine, _want_engine)
     # ω 由基因组确定性重建：ω_i = randn(N; seed = S_net + 60601)_i · σ_ω
     # 这样 --restore 重建出的是同一组频率，不需要在档案里存 N 个浮点。
     _omega = None
@@ -2971,15 +2994,13 @@ def main() -> int:
         # **ω 的重建必须可被看见**（设计 §4.3）：基因组里的 σ_ω 若与档案不符，
         # 重建出来的就不是同一组频率——她的相位会悄悄变成另一个人的。
         _bo = arc.get("body") or {}
-        if _omega is not None and _bo.get("omega_digest"):
-            _od = hashlib.sha256(
-                _omega.detach().to("cpu").float().numpy().tobytes()
-            ).hexdigest()[:16]
-            if _od != _bo.get("omega_digest"):
-                raise SystemExit(
-                    f"[engine] ω 重建 digest {_od} ≠ 档案 {_bo.get('omega_digest')}"
-                    " ⇒ σ_ω 或 net_seed 被改过，拒绝 --restore（设计 §4.3）。"
-                )
+        omega_digest_guard(
+            _omega,
+            _bo.get("omega_digest"),
+            lambda w: hashlib.sha256(
+                w.detach().to("cpu").float().numpy().tobytes()
+            ).hexdigest()[:16],
+        )
         st = arc.get("resume") or {}
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):

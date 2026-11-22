@@ -339,6 +339,10 @@ def run_spont(
         v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
     # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
+    # **守卫写在分支外面**：写在 `if omega is not None:` 里面时 `_cwx` 已被赋值，
+    # 条件恒假——这个 bug 是反例测试抓出来的（tests/test_complex_guards.py）。
+    if int(inverse_phase) and omega is None:
+        raise SystemExit("[complex] inverse_phase 需要 omega——实值引擎没有相位可逆")
     _cwx = _swx = w = pxs = pys = None
     if omega is not None:
         _om = torch.as_tensor(omega, dtype=torch.float32, device=dev).reshape(-1)
@@ -346,8 +350,6 @@ def run_spont(
         w = torch.zeros((B, N), device=dev) if w_start is None else w_start.to(dev).clone()
         pxs = torch.zeros((B, N), device=dev)
         pys = torch.zeros((B, N), device=dev)
-        if int(inverse_phase) and _cwx is None:
-            raise SystemExit("[complex] inverse_phase 需要 omega——实值引擎没有相位可逆")
     # **逆元装置的相位分支**（设计 §5，默认关）：
     # 用她自己脉冲相量的滑动平均估计每个神经元的系统性相位 φ_i，输入按 e^{-iφ_i} 反向转。
     # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
