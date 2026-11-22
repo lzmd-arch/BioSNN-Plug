@@ -378,6 +378,14 @@ def _(c):
 
 @check("8.1b", "WORM / 签名 / 恢复演练", "—")
 def _(c):
+    """2026-11-22：**恢复演练有了，签名/WORM 仍然没有**——所以这条还不能判 live。
+
+    诚实口径：条款是三样并列（WORM / 签名 / 演练），只做到一样就报 live 等于调阈值。
+    """
+    p = ROOT / "sweep_results" / "audit" / "RECOVERY-DRILL.md"
+    n = _read(p).count("| ✅ |") if p.exists() else 0
+    if n:
+        return UNENF, f"恢复演练已有通过 {n} 次；**签名与 WORM 仍缺**"
     return UNENF, "档案无签名/WORM/恢复演练记录"
 
 
