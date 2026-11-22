@@ -33,9 +33,13 @@ import os as _os
 
 #: **格点边长可配置**（`SIG_LATTICE`）。默认 32 ⇒ N=1024，与旧行为逐位相同。
 #: 12 000 神经元的极端测试用 `SIG_LATTICE=110`（110²=12100）。
-L = int(_os.environ.get("SIG_LATTICE", "32"))
+#: **矩形环面**（2026-11-23，用户决定：网络上限 8192 个神经元）。
+#: `SIG_LATTICE` 同时给两边时行为与旧版**逐位相同**（LX=LY）。
+LX = int(_os.environ.get("SIG_LATTICE_X", _os.environ.get("SIG_LATTICE", "32")))
+LY = int(_os.environ.get("SIG_LATTICE_Y", _os.environ.get("SIG_LATTICE", "32")))
+L = LX  # 旧名字保留（= 旧语义的"边长"）
 RAD, V, DEG = 8, 64, 8
-N = L * L
+N = LX * LY
 T_SPONT = 256
 T_LATE = 64
 I_PACE = 0.5
@@ -49,11 +53,11 @@ def pool_id(dev: str, K: int):
     if K <= 1:
         q = torch.zeros(N, dtype=torch.long)
     elif K == 2:
-        q = (idx % L >= L // 2).long()
+        q = (idx % LX >= LX // 2).long()
     elif K == 4:
-        q = (idx % L >= L // 2).long() + 2 * (idx // L >= L // 2).long()
+        q = (idx % LX >= LX // 2).long() + 2 * (idx // LX >= LY // 2).long()
     else:
-        q = (idx % L // (L // 4)).long() + 4 * (idx // L >= L // 2).long()
+        q = (idx % LX // (LX // 4)).long() + 4 * (idx // LX >= LY // 2).long()
     return q.to(dev)
 
 
@@ -64,19 +68,19 @@ def build_pools(seed: int, dev: str, K: int = 1, beta: float = 0.0, p_long: floa
     """
     gen = torch.Generator().manual_seed(seed)
     idx = torch.arange(N)
-    x = (idx % L).float().to(dev)
-    y = (idx // L).float().to(dev)
+    x = (idx % LX).float().to(dev)
+    y = (idx // LX).float().to(dev)
     ax = torch.arange(-RAD, RAD + 1).float()
     ox, oy = torch.meshgrid(ax, ax, indexing="ij")
     ox, oy = ox.reshape(-1).to(dev), oy.reshape(-1).to(dev)
     C = ox.numel()
-    cx = (x.unsqueeze(1) + ox.unsqueeze(0)) % L
-    cy = (y.unsqueeze(1) + oy.unsqueeze(0)) % L
+    cx = (x.unsqueeze(1) + ox.unsqueeze(0)) % LX
+    cy = (y.unsqueeze(1) + oy.unsqueeze(0)) % LY
     d = torch.sqrt((ox.unsqueeze(0) ** 2 + oy.unsqueeze(0) ** 2).expand(N, C))
     w = torch.exp(-d / 4.0)
     w[:, (ox == 0) & (oy == 0)] = 0.0
     score = w * (1.0 + 0.5 * torch.rand(N, C, generator=gen).to(dev))
-    lin = (cy * L + cx).long()
+    lin = (cy * LX + cx).long()
     pid = pool_id(dev, K)
     if beta > 0.0 and K > 1:
         same = pid.unsqueeze(1) == pid[lin]
@@ -301,12 +305,12 @@ def run_spont(
     fmat = None
     near_idx = None
     _fmat_c = None  # AMEND-23：局部场的复值副本（只在 field_phase=2 时建，避免每步转换）
-    if field_radius < L:
+    if field_radius < min(LX, LY):
         if N > 4096:
             # **大 N 走索引**：稠密 fmat 是 N×N，12K 神经元要 576 MB、构造临时量翻三倍。
             # 索引版只存每个神经元的邻居下标（N × 邻域数），数值上是同一个均值。
             ii = torch.arange(N, device=dev)
-            xi, yi = ii % L, ii // L
+            xi, yi = ii % LX, ii // LX
             r = int(field_radius)
             _ax = 1.0 + max(0.0, float(aniso))  # 各向异性：x 方向被压窄
             offs = [
@@ -317,15 +321,15 @@ def run_spont(
             ]
             nb = torch.empty((N, len(offs)), dtype=torch.long, device=dev)
             for k, (a, b) in enumerate(offs):
-                nb[:, k] = ((yi + a) % L) * L + ((xi + b) % L)
+                nb[:, k] = ((yi + a) % LY) * LX + ((xi + b) % LX)
             near_idx = nb
         else:
             ii = torch.arange(N, device=dev)
-            xi, yi = (ii % L).float(), (ii // L).float()
+            xi, yi = (ii % LX).float(), (ii // LX).float()
             dx = (xi.unsqueeze(1) - xi.unsqueeze(0)).abs()
-            dx = torch.minimum(dx, L - dx)
+            dx = torch.minimum(dx, LX - dx)
             dy = (yi.unsqueeze(1) - yi.unsqueeze(0)).abs()
-            dy = torch.minimum(dy, L - dy)
+            dy = torch.minimum(dy, LY - dy)
             _ax = 1.0 + max(0.0, float(aniso))
             near = (torch.sqrt((dx / _ax) ** 2 + dy * dy) <= float(field_radius)).float()
             fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
