@@ -325,6 +325,7 @@ def clean_md(s: str) -> str:
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)  # 行内链接 → 文字
     s = re.sub(r"^#{1,6}\s*", "", s, flags=re.M)  # 标题标记
     s = re.sub(r"`{1,3}", "", s)  # 代码围栏/行内代码标记
+    s = re.sub(r"</?([a-zA-Z][a-zA-Z0-9]*)[^>]*>", "", s)  # 行内 HTML（如 <span id="ferris">）
     s = re.sub(r"\n{3,}", "\n\n", s)
     return s.strip() + "\n"
 
