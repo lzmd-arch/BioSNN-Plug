@@ -1235,7 +1235,7 @@ def main() -> int:
         "--read-library",
         type=int,
         default=0,
-        help="1 = **她自己**从图书馆挑一段读（与 --world library 的'被喂'是两条路）",
+        help="0=不读；1=定时读（挑哪本是她的事）；2=**读不读、何时读也由她自己的状态定**",
     )
     ap.add_argument(
         "--library-read-every",
@@ -2502,6 +2502,8 @@ def main() -> int:
     kb_reads = 0
     library_log: list = []
     library_reads = 0
+    library_decisions: list = []
+    _last_read_epoch = -10**9
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
     goal_log: list = []
@@ -4387,13 +4389,29 @@ def main() -> int:
         # 选不出/读不到都不许把她弄死：整块包在 try 里，失败只记账。
         _lib_pending = None
         _lib_rec = None
+        _read_mode = int(getattr(args, "read_library", 0))
         _lib_every = int(getattr(args, "library_read_every", 0)) or int(args.kb_read_every or 0)
-        if (
-            int(getattr(args, "read_library", 0)) > 0
-            and absep
-            and _lib_every
-            and absep % _lib_every == 0
-        ):
+        _read_now = False
+        _read_why = ""
+        if _read_mode == 2 and absep:
+            # **读不读、什么时候读，由她自己的状态定**（`scripts/library_want.py`）：
+            # 不懂（信号高于她自己的中位）+ 有余力（E 够、不痛）+ 不在不应期。
+            try:
+                from scripts.library_want import should_read as _should_read
+
+                _read_now, _read_why = _should_read(
+                    signal=float(prev_signal),
+                    signal_hist=signal_hist,
+                    valence=float(valence),
+                    val_base=float(val_base),
+                    energy=float(last_e),
+                    epochs_since_read=int(absep - _last_read_epoch),
+                )
+            except Exception as _we:
+                print(f"  阅读判断失败（{type(_we).__name__}: {_we}）")
+        elif _read_mode == 1 and absep and _lib_every and absep % _lib_every == 0:
+            _read_now, _read_why = True, "定时"
+        if _read_now:
             try:
                 from scripts.library_read import choose as _lchoose
 
@@ -4430,6 +4448,12 @@ def main() -> int:
                     pass
             except Exception as _le2:
                 print(f"  图书馆阅读失败（{type(_le2).__name__}: {_le2}）")
+        if _lib_pending:
+            _last_read_epoch = absep
+        if _read_mode == 2:
+            library_decisions.append(
+                {"epoch": absep, "read": bool(_lib_pending), "why": _read_why}
+            )
         # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
         affect_action = "none"
         if args.affect_act:
@@ -6576,6 +6600,9 @@ def main() -> int:
             "world_source": world_source,  # K-12：世界 token 的来源
             "world_lib": world_lib,  # 图书馆排程的读数（id/start/bytes/sha256）；W-0 要求
             "library_read": _lib_rec,  # 她自己挑的那一段（id/start/bytes/sha256）；None=没读
+            "read_decision": (
+                {"read": bool(_lib_pending), "why": _read_why} if _read_mode == 2 else None
+            ),
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
@@ -6936,6 +6963,7 @@ def main() -> int:
     res = {
         "library_reads": library_reads,
         "library_log": library_log[-20:],
+        "library_decisions": library_decisions[-20:],
         "kb_reads": kb_reads,
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
