@@ -128,6 +128,8 @@ def main() -> int:
             "--net-seed", seeds[arm],
             "--tool-formulas", "1",
             "--metab-f-eq", "0",
+            # **相位分辨 D 只记不管**（AMEND-14 的 DIM-1）：控制回路仍读 D。
+            "--phase-dim-log", "1",
             *extra,
         ]
         res_json = out_dir / "result.json"
