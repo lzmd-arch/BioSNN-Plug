@@ -53,6 +53,19 @@ def _gpu_free_mib() -> int:
         return 0
 
 
+def _arm_running(tag: str) -> bool:
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "(Get-CimInstance Win32_Process -Filter \"Name like '%python%'\" | "
+         f"Where-Object {{$_.CommandLine -like '*{tag}*'}}).Count"],
+        capture_output=True, text=True, timeout=60,
+    )
+    try:
+        return int(out.stdout.strip() or 0) > 0
+    except ValueError:
+        return True
+
+
 def _base_argv() -> list[str]:
     birth = ROOT / "sweep_results" / "full" / "FULL13" / "BIRTH-RECORD.json"
     raw = list(json.loads(birth.read_text(encoding="utf-8"))["argv"])
@@ -113,9 +126,21 @@ def main() -> int:
             "--tag", tag,
             "--out", str(out_dir),
             "--net-seed", seeds[arm],
+            "--tool-formulas", "1",
             "--metab-f-eq", "0.05",
             *extra,
         ]
+        res_json = out_dir / "result.json"
+        if res_json.exists():
+            log(f"--- {arm} 已完成，跳过（{res_json}）")
+            continue
+        if _arm_running(tag):
+            log(f"--- {arm} 已在运行，等它结束再继续")
+            while _arm_running(tag) and not res_json.exists():
+                time.sleep(60)
+            if res_json.exists():
+                log(f"--- {arm} 刚刚结束，跳过")
+                continue
         while _gpu_free_mib() < 4000:
             time.sleep(60)
         log(f"--- {arm} 开始（{tag}），显存空闲 {_gpu_free_mib()} MiB")

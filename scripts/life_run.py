@@ -1022,6 +1022,13 @@ def main() -> int:
         "不再由我们拼句子。0 = 旧的模板句",
     )
     ap.add_argument(
+        "--tool-formulas",
+        type=int,
+        default=0,
+        help="**真·公式工具**（2026-11-22）：1 = 她自己从公式表里挑一个、用她自己的状态当输入，"
+        "把结果压成 token。0 = 旧的「摘要映射」（不调用任何公式）",
+    )
+    ap.add_argument(
         "--self-history",
         type=int,
         default=0,
@@ -3516,6 +3523,7 @@ def main() -> int:
         # 她的响应记成**四个池的均值**（16 维指纹），供事后判断"她分不分得开这两个符号"。
         # **3.1 工具通道**：公式工具（默认）/ 记忆工具（原生世界且她的 tool_appetite > 0.3）
         tool_kind, tool_ok = None, None
+        tool_value = None
         if args.tools and absep % max(1, int(args.tool_every)) == 0:
             try:
                 if args.world == "text" and tool_app > 0.3 and world_text is not None:
@@ -3552,6 +3560,46 @@ def main() -> int:
                     if _ids:
                         toks[-1, -len(_ids) :] = torch.tensor(_ids, device=toks.device)
                         tool_kind, tool_ok = "self-history", True
+                if tool_kind is None and int(getattr(args, "tool_formulas", 0)) > 0:
+                    # **真·公式工具**：她自己挑一个公式，用她自己的状态当输入。
+                    from scripts import formula_tools as _ft
+
+                    _N = int(net[0].shape[1])
+                    _r = (
+                        prev_rates.mean(0)
+                        if prev_rates is not None
+                        else torch.zeros(_N, device=dev)
+                    )
+                    _p = (_r / _r.sum().clamp(min=1e-24)).tolist()
+                    _q = [1.0 / max(1, _N)] * _N
+                    _ns = (
+                        int(prev_snaps.shape[0] * prev_snaps.shape[2])
+                        if prev_snaps is not None
+                        else 1
+                    )
+                    _nf = int(prev_snaps.shape[1]) if prev_snaps is not None else 1
+                    _xs = list(_recent_D)[-20:]
+                    # **默认参数绑定**：lambda 在循环体里定义，不绑定会被判成"晚绑定"
+                    _tbl = [
+                        ("entropy", lambda v=_p: _ft.entropy(v)),
+                        ("kl_uniform", lambda a=_p, b=_q: _ft.kl(a, b)),
+                        ("mp_edge", lambda n=_ns, m=_nf: _ft.mp_edge(n, m)),
+                        (
+                            "sprt_D",
+                            lambda v=_xs: (
+                                1.0 if _ft.sprt(v or [1.0], 1.2, 2.0, 0.3) == "H1" else 0.0
+                            ),
+                        ),
+                        ("landauer", lambda: _ft.landauer()),
+                    ]
+                    # **她挑**：下标由她自己状态的数值决定（不是我们指定）
+                    _pick = int(abs(float(_r.mean())) * 1e6) % len(_tbl)
+                    _name, _fn = _tbl[_pick]
+                    _val = float(_fn())
+                    _ids = [int(abs(_val) * 1000) % 64] * 4  # law=instrument 词表 64
+                    toks[:, -len(_ids) :] = torch.tensor(_ids, device=dev)
+                    tool_kind, tool_ok = f"formula:{_name}", True
+                    tool_value = _val
                 if tool_kind is None:
                     # 公式工具：上一纪元的发放摘要映射成一个词（纯局部、无外部依赖）
                     _m = float(prev_rates.mean()) if prev_rates is not None else 0.0
@@ -6091,6 +6139,7 @@ def main() -> int:
             "memory_gain": round(memory_gain, 3),  # 器 52
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
+            "tool_value": tool_value,
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
