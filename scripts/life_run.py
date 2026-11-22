@@ -1043,6 +1043,12 @@ def main() -> int:
         help="逆元装置的相位分支（设计 §5）：0 关；2 = 用她自己的相位统计反向转（需 --complex 1）",
     )
     ap.add_argument(
+        "--allow-fixed-metab",
+        type=int,
+        default=0,
+        help="**固定代谢平衡点的锁**：--metab-f-eq > 0 时必须显式传 1（见 amend3）",
+    )
+    ap.add_argument(
         "--phase-dim-log",
         type=int,
         default=0,
@@ -1900,6 +1906,14 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    # **固定代谢平衡点的锁**（prereg-full14-ab-matrix-amend3.md）：放到最早的位置。
+    if float(getattr(args, "metab_f_eq", 0.0)) > 0.0 and not int(
+        getattr(args, "allow_fixed_metab", 0)
+    ):
+        raise SystemExit(
+            f"[metab] --metab-f-eq={float(args.metab_f_eq)} 是固定平衡点，会把能量账本钉死在一端。"
+            " 用 --metab-f-eq 0（自适应），或显式传 --allow-fixed-metab 1。"
+        )
 
     # **结束标记**的状态（ED-1）：必须早于任何检查点写盘（`_checkpoint_arc` 会读它）
     from scripts import end_mark as _em
@@ -2675,7 +2689,8 @@ def main() -> int:
     # **7.1 原生世界 / 3.1 工具通道**的状态
     world_text = None
     world_text_off = None
-    world_source = "corpus"  # K-12：世界 token 的来源（corpus / llm-append / llm-long / echo）
+    world_source = "corpus"  # K-12：世界 token 的来源（每纪元重置，见 AMEND-2）
+    world_base = "families"  # AMEND-2：这一纪元的基础输入来源
     tool_app = 0.0
     tool_trust = 0.5  # 器 50：对工具输出的信任（决定注入多少）
     memory_gain = 0.5  # 器 52：记忆注入的强度
@@ -3837,6 +3852,9 @@ def main() -> int:
                         "signal": round(float(prev_signal), 3),
                     }
                 )
+        # **每纪元重置世界标签**（AMEND-2）：`world_source` 原来是粘性的。
+        world_base = {"text": "corpus", "pink": "pink"}.get(str(args.world), "families")
+        world_source = "none"
         # ---- **无音区（天空海，2026-11-20）**：外部信号切断 ----
         _silent_now = bool(args.silence or world_pick["silent"])
         if _silent_now:
@@ -6327,7 +6345,8 @@ def main() -> int:
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
-            "world_source": world_source,  # K-12：世界 token 的来源
+            "world_base": world_base,  # AMEND-2：这一纪元的基础输入来源
+            "world_source": world_source,  # K-12：这一纪元被谁改过
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
