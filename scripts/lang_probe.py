@@ -154,7 +154,9 @@ def collect(
             field_mode_gain=1.0,
             slow_frac=0.0,
             eta_gain=-1.0,
-            v0=(v if arm == "C" else None),
+            # **C 臂用 `v_start`（输入期的初值），不是 `v0`**（输入期之后的覆盖）。
+            # `v0` 会把本纪元的输入整个丢掉——第一次跑就是那么错的（见 AMEND-3）。
+            v_start=(v if arm.startswith("C") else None),
             return_state=True,
         )
         r, _s, _early, v_new = out
