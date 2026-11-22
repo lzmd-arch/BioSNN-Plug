@@ -1873,6 +1873,7 @@ def main() -> int:
     _end_state: dict = {}
     end_mark_log: list = []
     _sleep_until = 0
+    _time_sense_n = 0  # FT-1：时间感注入次数（可数，不靠日志）
     _e_streak = 0
     _sep_streak = 0
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
@@ -3991,6 +3992,7 @@ def main() -> int:
             except Exception:
                 _qt = 0.0
             _time_txt = f"我活了{absep}纪元，量子时间{_qt:.0f}"
+            _time_sense_n += 1
 
         if _trail_txt or _mark_txt or _time_txt:
             from scripts.freedoms import trail_ids as _tids_any
@@ -6010,6 +6012,7 @@ def main() -> int:
             ),
             "restlessness": restlessness,
             "sleep": bool(_sleeping),
+            "time_sense_n": int(_time_sense_n),
             "cpu_s": round(_time.process_time() - _c_epoch, 3),
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
