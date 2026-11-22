@@ -744,6 +744,40 @@ def code_commit() -> str:
     return _CODE_COMMIT
 
 
+
+# ---------------------------------------------------------------- #
+# **引擎守卫（可单测）**——design-sig8-complex-components.md §六
+# 提成纯函数，是为了能给每条守卫写**反例测试**：拿该被拒的档去撞，必须抛异常。
+# ---------------------------------------------------------------- #
+def engine_guard(src_engine, want_engine: str) -> None:
+    """来源档案的引擎与命令行不一致 ⇒ 拒绝（引擎身份不可跨代改变）。"""
+    if src_engine and str(src_engine) != str(want_engine):
+        raise SystemExit(
+            f"[engine] 来源档案 engine={src_engine}，命令行={want_engine} ⇒ 拒绝。"
+            " 引擎身份不可跨代改变（design-sig8-migration-note.md §二路径 A）。"
+        )
+
+
+def birth_lock_guard(complex_flag: int, is_birth: bool, allow: int) -> None:
+    """复值个体的出生锁（设计 §七）：出生时必须显式解锁。"""
+    if int(complex_flag) and is_birth and not int(allow):
+        raise SystemExit(
+            "[engine] 复值个体的出生被锁住（--allow-complex-birth 未传）。"
+            " 门槛见 design-sig8-complex-components.md §七。"
+        )
+
+
+def omega_digest_guard(omega, archived_digest, digest_of) -> None:
+    """ω 重建的 digest 与档案不符 ⇒ 拒绝（σ_ω/net_seed 被改过的信号）。"""
+    if omega is None or not archived_digest:
+        return
+    got = digest_of(omega)
+    if got != archived_digest:
+        raise SystemExit(
+            f"[engine] ω 重建 digest {got} ≠ 档案 {archived_digest}"
+            " ⇒ σ_ω 或 net_seed 被改过，拒绝 --restore（设计 §4.3）。"
+        )
+
 def _resolve_boost(cli_value: float, archived: dict | None) -> float:
     """场强倍率的**来源优先级**：命令行 > 接回的档案 > 1.0。
 
@@ -983,6 +1017,31 @@ def main() -> int:
         help="施密特门控宽度：>0 时启用阈值随 λ 自移动的交替；0 = 关（旧行为）",
     )
     ap.add_argument("--gate-tau", type=float, default=0.0, help="门控的慢变量时间常数")
+    ap.add_argument(
+        "--complex",
+        type=int,
+        default=0,
+        help="1 = 复值引擎（设计见 design-sig8-complex-components.md §2.3；"
+        "必须与基因组的 C_engine 一致，否则拒绝运行）",
+    )
+    ap.add_argument(
+        "--omega-sigma",
+        type=float,
+        default=-1.0,
+        help="逐神经元固有频率 σ_ω（-1 = 取基因组里的值；仅 --complex 1 时生效）",
+    )
+    ap.add_argument(
+        "--allow-complex-birth",
+        type=int,
+        default=0,
+        help="**出生锁**：复值个体默认不许出生（设计 §七）。确认四个组件就绪后才传 1。",
+    )
+    ap.add_argument(
+        "--inverse-phase",
+        type=int,
+        default=0,
+        help="逆元装置的相位分支（设计 §5）：0 关；2 = 用她自己的相位统计反向转（需 --complex 1）",
+    )
     ap.add_argument(
         "--allow-fixed-metab",
         type=int,
@@ -2094,6 +2153,42 @@ def main() -> int:
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
     genome = genesis
     consts = decode_genome(genome.homolog_a.plus, layout)
+    # **引擎身份守卫**（design-sig8-complex-components.md §2.3，
+    # 更正见 design-sig8-migration-note.md）：引擎身份**不在位置串里**——
+    # 往 CONSTANTS 加字段会让 S_net 后移 16 碱基，而 `net` 是用来重建网络的
+    # ⇒ 所有旧档会静默换一张网络。所以它只存在出生记录与档案的顶层。
+    # 旧档没有这个键 ⇒ 「real」。
+    _want_engine = "complex" if int(args.complex) else "real"
+    _src_engine = None
+    for _src in (args.restore, args.inherit, args.parent):
+        if _src is None:
+            continue
+        try:
+            _src_engine = json.loads(_src.read_text(encoding="utf-8")).get("engine")
+        except Exception:
+            _src_engine = None
+        if _src_engine:
+            break
+    # **出生锁**（用户 2026-11-22 要求：新个体直到四大组件完全就绪后再出生）。
+    # 不靠人记，靠代码拦住：`--complex 1` 且这是一次**出生**（不是恢复/继承）时，
+    # 必须显式传 `--allow-complex-birth 1`。
+    birth_lock_guard(
+        int(args.complex),
+        bool(args.restore is None and args.inherit is None and args.parent is None),
+        int(getattr(args, "allow_complex_birth", 0)),
+    )
+    engine_guard(_src_engine, _want_engine)
+    # ω 由基因组确定性重建：ω_i = randn(N; seed = S_net + 60601)_i · σ_ω
+    # 这样 --restore 重建出的是同一组频率，不需要在档案里存 N 个浮点。
+    _omega = None
+    _omega_sigma = (
+        float(args.omega_sigma)
+        if float(args.omega_sigma) >= 0.0
+        else float(consts.get("omega_sigma", 0.0) or 0.0)
+    )
+    if int(args.complex):
+        _gn = torch.Generator().manual_seed(int(net_seed) + 60601)
+        _omega = (torch.randn(int(consts.get("N", 1024)), generator=_gn) * _omega_sigma).to(dev)
     parent_head = None
     if args.parent is not None:
         pj = json.loads(args.parent.read_text(encoding="utf-8"))
@@ -2160,6 +2255,10 @@ def main() -> int:
             # 第二天就无法确认两条命是不是同一协议——升格网络的遗传度被协议差污染过一次。
             "argv": list(_sys.argv),
             "genome_v2": int(args.genome_v2),
+            # **引擎身份与 σ_ω 存在这里，不进碱基**（migration note §二路径 A）：
+            # 引擎不是性状，是"她活在哪台机器上"。
+            "engine": _want_engine,
+            "omega_sigma": round(float(_omega_sigma), 6),
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
             "sig": sig_segment,
@@ -2448,6 +2547,7 @@ def main() -> int:
     # 积分项负责消掉那一截**恒定的**偏差。带抗饱和夹取。
     fb_integral = 0.0  # law=instrument 控制状态，跨纪元累积
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
+    carry_w: torch.Tensor | None = None  # 复值引擎的虚部（设计 §4.2/§3.2）
     st: dict = {}  # 续跑标量（新出生时为空；`--restore` 会填）
     # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
     # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
@@ -2901,6 +3001,25 @@ def main() -> int:
 
     # **续跑要带着她的状态**，不只是基因组。缺一样，`--restore` 就不是同一位。
     if args.restore is not None:
+        # **引擎身份守卫**（设计 §4.3）：档案跑在哪台引擎上，就只能在那一台上恢复。
+        # 把复值档恢复进实值引擎 = 她脑子里的虚部被静默截断，而且是"看起来成功"的那种。
+        _arc_engine = str(((arc.get("body") or {}).get("engine")) or "real")
+        _want_engine = "complex" if int(getattr(args, "complex", 0)) else "real"
+        if _arc_engine != _want_engine:
+            raise SystemExit(
+                f"[engine] 档案 engine={_arc_engine}，当前引擎={_want_engine} ⇒ 拒绝 --restore。"
+                " 见 design-sig8-complex-components.md §4.3：不许静默截断状态。"
+            )
+        # **ω 的重建必须可被看见**（设计 §4.3）：基因组里的 σ_ω 若与档案不符，
+        # 重建出来的就不是同一组频率——她的相位会悄悄变成另一个人的。
+        _bo = arc.get("body") or {}
+        omega_digest_guard(
+            _omega,
+            _bo.get("omega_digest"),
+            lambda w: hashlib.sha256(
+                w.detach().to("cpu").float().numpy().tobytes()
+            ).hexdigest()[:16],
+        )
         st = arc.get("resume") or {}
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):
@@ -2973,6 +3092,12 @@ def main() -> int:
                     _vs_raw = (PER_FAM, int(net[2].shape[0]))
                 _vs = tuple(_vs_raw or (1, -1))
                 carry_v = torch.tensor(_ms["v"], dtype=torch.float32, device=dev).reshape(_vs)
+                if _ms.get("w"):
+                    # 虚部必须一起装回：只装实部 = 把她的相位静默截断（设计 §4.3）。
+                    _ws = tuple(_ms.get("w_shape") or list(carry_v.shape))
+                    carry_w = torch.tensor(
+                        _ms["w"], dtype=torch.float32, device=dev
+                    ).reshape(_ws)
                 _v_ref = carry_v.clone()
                 print(f"  意识海：状态已按 {tuple(carry_v.shape)} 装回（self_fraction 参考就绪）")
                 # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
@@ -3285,7 +3410,16 @@ def main() -> int:
             _wr = net_tuple[2].detach().to("cpu").float()
             _wi = net_tuple[0].detach().to("cpu").float()
             out = {
-                "format": "body/2",  # 2026-11-20：表达体也带格式代与统计，不再只有哈希
+                "format": "body/3",  # 2026-11-22：加引擎身份与 σ_ω（SiG8 §4.2）
+                "engine": "complex" if int(getattr(args, "complex", 0)) else "real",
+                "omega_digest": (
+                    hashlib.sha256(
+                        _omega.detach().to("cpu").float().numpy().tobytes()
+                    ).hexdigest()[:16]
+                    if _omega is not None
+                    else None
+                ),
+                "omega_sigma": round(float(_omega_sigma), 6),
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
@@ -4219,6 +4353,7 @@ def main() -> int:
                 toks = toks[:, :2].clone()
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
+            _w_box: list = []  # 复值引擎的虚部末态（写意识海用）
             _out = run_spont(
                 net_seed,
                 0.5,
@@ -4294,6 +4429,10 @@ def main() -> int:
                 record_len=REC,
                 # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
                 # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
+                omega=_omega,
+                inverse_phase=int(getattr(args, "inverse_phase", 0)),
+                w_out=_w_box,
+                w_start=carry_w,
                 early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
                 gain_start=_inv_gain,
                 gain_out=_gain_box,
@@ -4325,6 +4464,7 @@ def main() -> int:
             )
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
+                carry_w = _w_box[-1] if _w_box else None
                 if _v_first is None and carry_v is not None:
                     _v_first = carry_v.clone()
                 _ref = v_birth if v_birth is not None else _v_first
@@ -4350,6 +4490,7 @@ def main() -> int:
                     _v_ref = None
             else:
                 rates, snaps, _e = _out
+                carry_w = _w_box[-1] if _w_box else None
             if _gain_box:
                 _inv_gain = _gain_box[-1]
             _step_s = _time.perf_counter() - _t_step0
@@ -6272,7 +6413,14 @@ def main() -> int:
             _vlist = [
                 round(float(x), 5) for x in carry_v.flatten().tolist()
             ]  # law=instrument 状态精度
-            _vb = torch.tensor(_vlist, dtype=torch.float32).numpy().tobytes()
+            # **相位必须进链**（设计 §3.2）：只摘实部的话，两个相位不同、幅度相同的状态
+            # 会有相同的 digest —— 链就失去了"她真的变过"的证据。
+            _wlist = (
+                [round(float(x), 5) for x in carry_w.flatten().tolist()]
+                if carry_w is not None
+                else None
+            )
+            _vb = torch.tensor(_vlist + (_wlist or []), dtype=torch.float32).numpy().tobytes()
             mindsea_box = {
                 "epoch": int(absep),
                 "digest": hashlib.sha256(_vb).hexdigest()[:16],  # law=instrument 哈希前缀
@@ -6303,6 +6451,11 @@ def main() -> int:
                     else None
                 ),
                 "v": _vlist,
+                "w": _wlist,
+                "w_shape": (list(carry_w.shape) if carry_w is not None else None),
+                "w_norm": (
+                    round(float(carry_w.norm()), 4) if carry_w is not None else None
+                ),
                 "resume": {
                     "dyn": {k: float(v) for k, v in dyn.items()},  # 权限状态：不接回就不是同一位
                     "law": {str(k): float(v) for k, v in law.items()},
