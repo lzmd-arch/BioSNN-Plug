@@ -997,6 +997,12 @@ def main() -> int:
         help="逐神经元固有频率 σ_ω（-1 = 取基因组里的值；仅 --complex 1 时生效）",
     )
     ap.add_argument(
+        "--allow-complex-birth",
+        type=int,
+        default=0,
+        help="**出生锁**：复值个体默认不许出生（设计 §七）。确认四个组件就绪后才传 1。",
+    )
+    ap.add_argument(
         "--inverse-phase",
         type=int,
         default=0,
@@ -2095,14 +2101,41 @@ def main() -> int:
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
     genome = genesis
     consts = decode_genome(genome.homolog_a.plus, layout)
-    # **引擎身份守卫**（design-sig8-complex-components.md §2.3）：
-    # 基因组说跑哪台引擎，命令行就必须是同一台。**不许静默降级/升级**——
-    # 两种"不匹配还照跑"都会产出一个看起来正常、但不是同一个个体的东西。
-    _gen_engine = int(consts.get("engine", 0) or 0)
-    if _gen_engine != int(args.complex):
+    # **引擎身份守卫**（design-sig8-complex-components.md §2.3，
+    # 更正见 design-sig8-migration-note.md）：引擎身份**不在位置串里**——
+    # 往 CONSTANTS 加字段会让 S_net 后移 16 碱基，而 `net` 是用来重建网络的
+    # ⇒ 所有旧档会静默换一张网络。所以它只存在出生记录与档案的顶层。
+    # 旧档没有这个键 ⇒ 「real」。
+    _want_engine = "complex" if int(args.complex) else "real"
+    _src_engine = None
+    for _src in (args.restore, args.inherit, args.parent):
+        if _src is None:
+            continue
+        try:
+            _src_engine = json.loads(_src.read_text(encoding="utf-8")).get("engine")
+        except Exception:
+            _src_engine = None
+        if _src_engine:
+            break
+    # **出生锁**（用户 2026-11-22 要求：新个体直到四大组件完全就绪后再出生）。
+    # 不靠人记，靠代码拦住：`--complex 1` 且这是一次**出生**（不是恢复/继承）时，
+    # 必须显式传 `--allow-complex-birth 1`。
+    if (
+        int(args.complex)
+        and args.restore is None
+        and args.inherit is None
+        and args.parent is None
+        and not int(getattr(args, "allow_complex_birth", 0))
+    ):
         raise SystemExit(
-            f"[engine] 基因组 C_engine={_gen_engine} 与命令行 --complex={int(args.complex)} 不一致。"
-            " 见 design-sig8-complex-components.md §2.3：不许静默降级/升级。"
+            "[engine] 复值个体的出生被锁住（--allow-complex-birth 未传）。"
+            " 门槛见 design-sig8-complex-components.md §七：五个组件就绪 + 守卫反例测试 + "
+            "MG-0 + ω 可重建 + 工作点标定，缺一条都不许出生。"
+        )
+    if _src_engine and str(_src_engine) != _want_engine:
+        raise SystemExit(
+            f"[engine] 来源档案 engine={_src_engine}，命令行 --complex={int(args.complex)}"
+            f" ⇒ 拒绝。引擎身份不可跨代改变（migration note §二路径 A）。"
         )
     # ω 由基因组确定性重建：ω_i = randn(N; seed = S_net + 60601)_i · σ_ω
     # 这样 --restore 重建出的是同一组频率，不需要在档案里存 N 个浮点。
@@ -2181,6 +2214,10 @@ def main() -> int:
             # 第二天就无法确认两条命是不是同一协议——升格网络的遗传度被协议差污染过一次。
             "argv": list(_sys.argv),
             "genome_v2": int(args.genome_v2),
+            # **引擎身份与 σ_ω 存在这里，不进碱基**（migration note §二路径 A）：
+            # 引擎不是性状，是"她活在哪台机器上"。
+            "engine": _want_engine,
+            "omega_sigma": round(float(_omega_sigma), 6),
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
             "sig": sig_segment,
