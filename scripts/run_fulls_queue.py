@@ -131,6 +131,9 @@ def main() -> int:
             *extra,
         ]
         res_json = out_dir / "result.json"
+        if (out_dir / "SKIP").exists():
+            log(f"--- {arm} 有 SKIP 标记，跳过")
+            continue
         if res_json.exists():
             log(f"--- {arm} 已完成，跳过（{res_json}）")
             continue
