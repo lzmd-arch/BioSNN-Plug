@@ -5491,11 +5491,19 @@ def main() -> int:
                         _tf_now = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
                         from scripts.world_marks import own_sentence as _sent
 
+                        # **她的知觉**（2026-11-23）：窗内符号的归一化均值。
+                        # 实测这个量对输入族是 **3.000 bit（满载）**，而她的状态对族 ≈ 0
+                        # ⇒ 写进她的话里，话就有了指称；**但那是我们接的知觉，不是她学到的**。
+                        try:
+                            _percept = float(toks.float().mean()) / 7.0
+                        except Exception:
+                            _percept = 0.0
                         _vals = [
                             float(d_now) if isinstance(d_now, (int, float)) else 0.0,
                             float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
                             float(last_e) if isinstance(last_e, (int, float)) else 0.0,
                             _tf_now,
+                            _percept,
                         ]
                         # **长度由她自己定**：D 越大，这段话越长（4–40 位）。
                         _n = 4 + int(max(0.0, min(9.0, float(_vals[0]) if _vals[0] == _vals[0] else 0.0)) * 4)
