@@ -61,7 +61,7 @@ def _run(seed, sigma, gain, t, families, dev):
     hist = make_family_hist(0, 1000, t, families, dev, conc=0.7)
     om = None
     if sigma > 0:
-        om = torch.randn(N, generator=torch.Generator().manual_seed(seed + 991)) * sigma
+        om = torch.randn(N, generator=torch.Generator().manual_seed(seed + 60601)) * sigma
     wb: list = []
     out = run_spont(
         seed, 0.5, 0, 1.0, 0.02, dev, 4,

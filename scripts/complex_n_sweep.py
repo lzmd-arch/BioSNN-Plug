@@ -38,7 +38,8 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw):
     """返回 (发放中位, D, D_phase, |w| 末)。"""
     net = build_pools(seed, dev, 4, 0.0)
     net = (net[0], net[1], net[2] * float(gain), net[3])
-    g = torch.Generator().manual_seed(seed + 991)
+    # 种子必须与 life_run 同一条规则（S_net+60601），否则标定搬不过去
+    g = torch.Generator().manual_seed(seed + 60601)
     om = torch.randn(N, generator=g) * omega_sigma
     hist = make_family_hist(0, 1000, t, families, dev, conc=conc)
     box: list = []
