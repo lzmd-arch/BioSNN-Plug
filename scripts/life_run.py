@@ -1780,6 +1780,14 @@ def main() -> int:
         "第一轮是标定探针。见 research/sel/design-metabolic-income.md",
     )
     ap.add_argument(
+        "--metab-f-eq",
+        type=float,
+        default=0.08,
+        help="**代谢平衡发放率**：她的发放低于它 ⇒ 收入 > 支出 ⇒ E 会顶到 1.0。"
+        "FULL13 常态 0.072 < 0.08 ⇒ 纪元 353 起连续 47 纪元 E=1.0。"
+        "想让能量成为真约束，把它调到**低于**她的实际发放。默认 0.08 = 旧行为逐位不变",
+    )
+    ap.add_argument(
         "--metab-v2",
         type=int,
         default=0,
@@ -3672,7 +3680,12 @@ def main() -> int:
         # **驱动（scale）不是供给**——实测发放对 0→0.7 完全平，饿不死她。
         budget = h.telomere.remaining / max(h.telomere.t0, 1e-9)  # law=instrument 数值守卫
         aging = 1.0 - budget
-        recovery = MET_R * budget
+        _f_eq = float(getattr(args, "metab_f_eq", 0.08))
+        if abs(_f_eq - 0.08) > 1e-12:
+            # **平衡点可调**：`recovery` 按 `f_eq` 重算（0.08 时与 `MET_R` 逐位相同）
+            recovery = MET_C * _f_eq / max(1e-9, 1.0 - _f_eq) * budget
+        else:
+            recovery = MET_R * budget
         # 损伤进表型：错配欠账越多，膜时间常数越散 ⇒ **电流再高也跟不上**
         hetero_eff = (
             rp("hetero_base", HETERO_BASE)
