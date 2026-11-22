@@ -4441,7 +4441,10 @@ def main() -> int:
                     _txt2 = " ".join(m["text"] for m in _new)
                     _ids3 = _mb(_txt2, 64, 64)
                     if _ids3:
-                        toks[-1, -len(_ids3) :] = torch.tensor(_ids3, device=toks.device)
+                        # **全 8 条道都写**（2026-11-23）：只写 `toks[-1]` 时，
+                        # 同种子有信/无信的即时差只有 1e-5（L-6 实测），内容不可判。
+                        _t3 = torch.tensor(_ids3, device=toks.device)
+                        toks[:, -len(_ids3) :] = _t3.unsqueeze(0).expand(toks.shape[0], -1)
                     msgs_in.extend(
                         [{"epoch": absep, "who": m["who"], "text": m["text"]} for m in _new]
                     )
