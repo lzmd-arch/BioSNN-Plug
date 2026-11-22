@@ -208,6 +208,45 @@ ARMS = {
 AP_DEFAULT = ",".join(ARMS)
 
 
+def _solve_gain(evaluate, target: float, tol: float, steps: int):
+    """二分 wrec 增益，直到实测发放落在 target ± tol。
+
+    `evaluate(g)` 返回 `(net, rank, fires)`。**只做测量，不做插值**（FLY-13）。
+    返回 `(g, net, rank, fires, hit)`；打不到靶时 `hit=False`。
+    """
+    got: dict = {}
+
+    def ev(g):
+        if g not in got:
+            got[g] = evaluate(g)
+        return got[g]
+
+    def med(fires):
+        v = sorted(fires)
+        return v[len(v) // 2]
+
+    g = 1.0
+    net, rank, fires = ev(g)
+    if abs(med(fires) - target) <= tol:
+        return g, net, rank, fires, True
+    # 用幂律猜第二个点（发放对增益是次线性的）
+    g2 = min(max(g * (target / max(med(fires), 1e-9)) ** 0.6, 0.2), 8.0)
+    net, rank, fires = ev(g2)
+    if abs(med(fires) - target) <= tol:
+        return g2, net, rank, fires, True
+    lo, hi = (g, g2) if med(got[g][2]) < target else (g2, g)
+    for _ in range(steps):
+        g3 = 0.5 * (lo + hi)
+        net, rank, fires = ev(g3)
+        if abs(med(fires) - target) <= tol:
+            return g3, net, rank, fires, True
+        if med(fires) < target:
+            lo = g3
+        else:
+            hi = g3
+    return g3, net, rank, fires, False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--net-seed", type=int, default=613)
@@ -239,6 +278,14 @@ def main() -> int:
         default=1.0,
         help="把 wrec 的行和从 1.2 乘这个增益（AMEND-2：分离度与发放）",
     )
+    ap.add_argument(
+        "--target-fire",
+        type=float,
+        default=None,
+        help="AMEND-9：二分 wrec 增益把实测发放打到这个靶值，再读秩（None = 不二分）",
+    )
+    ap.add_argument("--fire-tol", type=float, default=0.002, help="发放匹配容差")
+    ap.add_argument("--bisect-steps", type=int, default=6, help="二分最多再走几步")
     ap.add_argument("--no-lyap", action="store_true")
     ap.add_argument("--out", type=pathlib.Path, default=None)
     a = ap.parse_args()
@@ -265,33 +312,47 @@ def main() -> int:
     u8_rank = None
     for nm in names:
         cfg = ARMS[nm]
-        if nm == "ORIG":
-            if a.arc is None:
-                raise SystemExit("ORIG 臂需要 --arc")
-            _d = json.loads(a.arc.read_text(encoding="utf-8"))["body"]
-            _n, _deg = int(_d["n"]), int(_d["deg"])
-            net = (
-                torch.tensor(_d["w_in"], dtype=torch.float32).reshape(V, N),
-                torch.tensor(_d["pre"], dtype=torch.long).reshape(N, _deg),
-                torch.tensor(_d["wrec"], dtype=torch.float32).reshape(N, _deg),
-                pool_id(dev, 4),
+
+        def _mk(gain_val, _cfg=cfg, _nm=nm):
+            if _nm == "ORIG":
+                if a.arc is None:
+                    raise SystemExit("ORIG 臂需要 --arc")
+                _d = json.loads(a.arc.read_text(encoding="utf-8"))["body"]
+                _n, _deg = int(_d["n"]), int(_d["deg"])
+                return (
+                    torch.tensor(_d["w_in"], dtype=torch.float32).reshape(V, N),
+                    torch.tensor(_d["pre"], dtype=torch.long).reshape(N, _deg),
+                    torch.tensor(_d["wrec"], dtype=torch.float32).reshape(N, _deg),
+                    pool_id(dev, 4),
+                )
+            return build(a.net_seed, dev, arc=a.arc, gain=gain_val, **_cfg)
+
+        def _eval(gain_val):
+            n_ = _mk(gain_val)
+            r_, f_ = measure(
+                a.net_seed,
+                n_,
+                dev,
+                a.families,
+                a.t,
+                a.t_hist,
+                a.conc,
+                a.scale,
+                a.g_local,
+                a.g_field,
+                a.fam_seed,
+            )
+            return n_, r_, f_
+
+        hit = True
+        if a.target_fire is not None and nm != "ORIG":
+            g_used, net, r, fr, hit = _solve_gain(
+                _eval, float(a.target_fire), float(a.fire_tol), int(a.bisect_steps)
             )
         else:
-            net = build(a.net_seed, dev, arc=a.arc, gain=a.wrec_gain, **cfg)
+            g_used = a.wrec_gain
+            net, r, fr = _eval(a.wrec_gain)
         wrec = net[2]
-        r, fr = measure(
-            a.net_seed,
-            net,
-            dev,
-            a.families,
-            a.t,
-            a.t_hist,
-            a.conc,
-            a.scale,
-            a.g_local,
-            a.g_field,
-            a.fam_seed,
-        )
         if nm == "U8":
             u8_rank = r
         lam = (
@@ -313,12 +374,14 @@ def main() -> int:
                 "fire_min": min(fr),
                 "fire_max": max(fr),
                 "wrec_cv": cv,
+                "gain_used": g_used,
+                "fire_hit": hit,
                 "note": note,
             }
         )
         print(
             f"{nm:>4} | {r:6.2f} | {lam:9.4f} | {med:9.4f} | "
-            f"{min(fr):8.4f}-{max(fr):8.4f} | {cv:5.2f} | {note}"
+            f"{min(fr):8.4f}-{max(fr):8.4f} | {cv:5.2f} | g={g_used:.3g} | {note}"
         )
 
     # ---- 判据读数（预注册 §四）----
