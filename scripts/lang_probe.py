@@ -61,27 +61,42 @@ def participation(snaps: torch.Tensor, blocks: int = 4) -> np.ndarray:
 
 
 def fit_acc(X: np.ndarray, y: np.ndarray, folds: int = 6, lam: float = 1.0) -> float:
-    """岭回归 one-hot，**按时间块切**六折（不随机切）。返回准确率。"""
+    """**LDA**（共享协方差 + 岭）——按时间块切六折，返回准确率。
+
+    AMEND-2（2026-11-23）：原写"岭回归 one-hot"，但 LP-0 自检暴露它不是一致分类器：
+    一维特征、8 个分隔良好的类，one-hot 最小二乘给出的 8 条仿射函数在数据范围内
+    只有两端能赢（实测 0.25，而理论可解）。改成 LDA：闭式、无调参、一维时等价于
+    最近类心，多维时用伍德伯里恒等式避免求 d×d 逆（d=1024 > n）。
+    """
     n = X.shape[0]
     C = int(y.max()) + 1
-    Y = np.eye(C)[y]
-    mu, sd = X.mean(0), X.std(0).clip(min=1e-9)
-    Xn = (X - mu) / sd
     correct = 0
     for f in range(folds):
         lo = f * n // folds
         hi = (f + 1) * n // folds
         tr = np.ones(n, dtype=bool)
         tr[lo:hi] = False
-        Xtr, Ytr = Xn[tr], Y[tr]
-        m, d = Xtr.shape
+        # **标准化只用训练折**
+        mu, sd = X[tr].mean(0), X[tr].std(0).clip(min=1e-9)
+        Ztr = (X[tr] - mu) / sd
+        Zte = (X[lo:hi] - mu) / sd
+        ytr = y[tr]
+        mus = np.stack([Ztr[ytr == c].mean(0) for c in range(C)])
+        Zc = Ztr - mus[ytr]
+        m, d = Zc.shape
+        V = Zte[:, None, :] - mus[None, :, :]  # (n_te, C, d)
         if d <= m:
-            A = Xtr.T @ Xtr + lam * np.eye(d)
-            W = np.linalg.solve(A, Xtr.T @ Ytr)
-        else:  # 对偶形式：n×n 比 d×d 便宜得多（1024 维、240 样本）
-            K = Xtr @ Xtr.T + lam * np.eye(m)
-            W = Xtr.T @ np.linalg.solve(K, Ytr)
-        pred = np.argmax(Xn[lo:hi] @ W, axis=1)
+            S = Zc.T @ Zc / m + lam * np.eye(d)
+            Sinv = np.linalg.inv(S)
+            dist = np.einsum("tcd,de,tce->tc", V, Sinv, V)
+        else:
+            A = Zc / np.sqrt(m)
+            K = A @ A.T + lam * np.eye(m)
+            Kinv = np.linalg.inv(K)
+            Av = np.einsum("md,tcd->tmc", A, V)  # (n_te, m, C)
+            q = np.einsum("tmc,mk,tkc->tc", Av, Kinv, Av)
+            dist = ((V**2).sum(-1) - q) / lam
+        pred = np.argmin(dist, axis=1)
         correct += int((pred == y[lo:hi]).sum())
     return correct / n
 
