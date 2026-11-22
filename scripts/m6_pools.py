@@ -203,6 +203,9 @@ def run_spont(
     # **相位感知的场**（AMEND-23）：0=现状（标量场只压 x）；
     # 1=复数共模（共模相量，实部进 x、虚部进 y）；2=复数局部场。
     field_phase: int = 0,
+    # **相位写进输入**（AMEND-25）：给 (B,T) 的相位序列时，输入变成 |I|·e^{iθ}。
+    # 默认 None ⇒ 逐位不变。**注意**：与引擎原有的 `drive_phase`（外源驱动的相位）不是一回事。
+    input_phase: torch.Tensor | None = None,
     inverse_phase: int = 0,
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
@@ -351,6 +354,8 @@ def run_spont(
     # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
     # **守卫写在分支外面**：写在 `if omega is not None:` 里面时 `_cwx` 已被赋值，
     # 条件恒假——这个 bug 是反例测试抓出来的（tests/test_complex_guards.py）。
+    if input_phase is not None and omega is None:
+        raise SystemExit("[input_phase] 需要 omega——实值引擎没有 y 分量")
     if int(field_phase) and omega is None:
         raise SystemExit("[field_phase] 需要 omega——实值引擎没有相位可取")
     if float(theta) <= 0.0:
@@ -496,6 +501,8 @@ def run_spont(
             )
         _loc_eff = _loc_c.real if _loc_c is not None else loc
         _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target)
+        # **相位输入**（AMEND-25）：把驱动转成 |I|·e^{iθ}
+        _dph = None if input_phase is None else input_phase[:, t].unsqueeze(1)
         cur = (
             w_in[hist[:, t]] * gain.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
@@ -590,6 +597,11 @@ def run_spont(
                 nw = nw - float(g_field) * _pm.imag
             elif int(field_phase) == 2 and _loc_c is not None:
                 nw = nw - _loc_k * _loc_c.imag
+            # **相位输入**（AMEND-25）：驱动从实数换成 |I|·e^{iθ}，用"加差值"实现
+            # ⇒ θ=0 时 cos−1=0、sin=0 ⇒ **逐位不变**。
+            if _dph is not None:
+                nv = nv + _inp * (torch.cos(_dph) - 1.0)
+                nw = nw + _inp * torch.sin(_dph)
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -795,6 +807,7 @@ def run_spont(
             )
         _loc_eff = _loc_c.real if _loc_c is not None else loc
         _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0)
+        _dph = None  # 自发期没有输入，也就没有输入相位
         cur = (
             pace.unsqueeze(0)
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
@@ -895,6 +908,11 @@ def run_spont(
                 nw = nw - float(g_field) * _pm.imag
             elif int(field_phase) == 2 and _loc_c is not None:
                 nw = nw - _loc_k * _loc_c.imag
+            # **相位输入**（AMEND-25）：驱动从实数换成 |I|·e^{iθ}，用"加差值"实现
+            # ⇒ θ=0 时 cos−1=0、sin=0 ⇒ **逐位不变**。
+            if _dph is not None:
+                nv = nv + _inp * (torch.cos(_dph) - 1.0)
+                nw = nw + _inp * torch.sin(_dph)
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
