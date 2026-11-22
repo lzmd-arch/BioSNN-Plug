@@ -1232,6 +1232,14 @@ def main() -> int:
         help="--world library 的根（由 scripts/library_build.py 建；排程与她的状态无关）",
     )
     ap.add_argument(
+        "--bridge",
+        type=int,
+        default=0,
+        help="1 = 与 Axo 的信件桥（E:/world/bridge：读 inbox、写 outbox）；只走文件不走网络",
+    )
+    ap.add_argument("--bridge-root", default="E:/world/bridge")
+    ap.add_argument("--bridge-every", type=int, default=1, help="每 K 个纪元查一次信箱")
+    ap.add_argument(
         "--read-library",
         type=int,
         default=0,
@@ -2053,6 +2061,8 @@ def main() -> int:
             ("--self-trail", "self_trail"),
             ("--sleep-authority", "sleep_authority"),
             ("--dialog-loop", "dialog_loop"),
+            # **与 Axo 的信件桥**（2026-11-23）：她的活要有人看见，人也要能跟她说上话
+            ("--bridge", "bridge"),
         ):
             if not _given(_flag):
                 setattr(args, _attr, 1)
@@ -2524,6 +2534,8 @@ def main() -> int:
     _last_read_epoch = -10**9
     rest_requests: list = []
     _last_rest_epoch = -10**9
+    msgs_in: list = []
+    _bridge_seen = 0.0
     _rest_rec = None
     _silent = {"n": 0}
     goal_d_star: float | None = None  # None = 基因组与她自己的界心说了算
@@ -4334,6 +4346,18 @@ def main() -> int:
                     firing=float(last_firing) if isinstance(last_firing, (int, float)) else None,
                     **_extra,
                 )
+                if int(getattr(args, "bridge", 0)) > 0 and _extra.get("own"):
+                    try:
+                        from scripts.axo_bridge import say as _say
+
+                        _say(
+                            args.bridge_root,
+                            f"标记 {absep} {_extra.get('own')}",
+                            epoch=absep,
+                            kind="mark",
+                        )
+                    except Exception:
+                        pass
                 if int(getattr(args, "marks_read", 1)) > 0:
                     _mark_txt = _wm.read_text(_marks_root, n=3)
             except Exception as _e:
@@ -4404,6 +4428,26 @@ def main() -> int:
                         pass
             except Exception:
                 pass
+        # ---- **信**：人通过 Axo 写给她的信（`--bridge 1`，2026-11-23）----
+        # 只走文件（`E:/world/bridge/inbox/`），不走网络。水位只认成功读到的最大 ts。
+        _msg_rec = None
+        if int(getattr(args, "bridge", 0)) > 0 and absep % max(1, int(args.bridge_every)) == 0:
+            try:
+                from scripts.axo_bridge import read_inbox as _rb
+                from scripts.axo_bridge import to_tokens as _mb
+
+                _new, _bridge_seen = _rb(args.bridge_root, _bridge_seen)
+                if _new:
+                    _txt2 = " ".join(m["text"] for m in _new)
+                    _ids3 = _mb(_txt2, 64, 64)
+                    if _ids3:
+                        toks[-1, -len(_ids3) :] = torch.tensor(_ids3, device=toks.device)
+                    msgs_in.extend(
+                        [{"epoch": absep, "who": m["who"], "text": m["text"]} for m in _new]
+                    )
+                    _msg_rec = {"n": len(_new), "who": _new[-1]["who"]}
+            except Exception as _me:
+                print(f"  信箱读取失败（{type(_me).__name__}: {_me}）")
         # ---- **她读自己的图书馆**（`--read-library 1`，2026-11-23）----
         # 与 `--world library`（外生喂入）**分开**：这里挑哪本是她自己的事——
         # `score = (多久没读 + 1) × (1 − 熟悉度)`，熟悉度是她读完之后自己的分离度 EMA。
@@ -5721,6 +5765,15 @@ def main() -> int:
                 )
                 n_host_requests += 1
                 h.mark_event("host_request", reason=_top)
+                # **她的话要有人看见**（2026-11-23）：同一句也投到 Axo 的信箱。
+                if int(getattr(args, "bridge", 0)) > 0:
+                    try:
+                        from scripts.axo_bridge import say as _say
+
+                        _line = (_wish.strip() or "（无话）")
+                        _say(args.bridge_root, f"{_top} @ {absep}：{_line}", epoch=absep, kind="note")
+                    except Exception:
+                        pass
             except Exception as _e:
                 print(f"  宿主申请写失败（{type(_e).__name__}: {_e}）")
         # ---- **L5 回执**（2026-11-21）：她写的申请**有人看** ----
@@ -6653,6 +6706,7 @@ def main() -> int:
             "world_lib": world_lib,  # 图书馆排程的读数（id/start/bytes/sha256）；W-0 要求
             "library_read": _lib_rec,  # 她自己挑的那一段（id/start/bytes/sha256）；None=没读
             "rest_request": _rest_rec,
+            "msgs_in": _msg_rec,
             "read_decision": (
                 {"read": bool(_lib_pending), "why": _read_why} if _read_mode == 2 else None
             ),
@@ -7018,6 +7072,7 @@ def main() -> int:
         "library_log": library_log[-20:],
         "library_decisions": library_decisions[-20:],
         "rest_requests": rest_requests[-20:],
+        "msgs_in": msgs_in[-20:],
         "kb_reads": kb_reads,
         "net_seed": net_seed,
         "birth_commitment": birth_commit,
