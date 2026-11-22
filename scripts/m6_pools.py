@@ -146,6 +146,9 @@ def run_spont(
     drive_noise: int = 0,  # 1 = 白噪驱动（负对照）
     drive_signal: torch.Tensor | None = None,  # 任意外部驱动序列（逐步电流偏移）；None ⇒ 旧行为
     cur_add: torch.Tensor | None = None,
+    # **逐步变化的外置驱动**（AMEND-29 / 真 PSK 对照）：(B, N, T) 或可广播。
+    # 用于给**实值**基线一个正交的第二通道；默认 None ⇒ 逐位不变。
+    cur_add_seq: torch.Tensor | None = None,
     basins: float = 1.0,
     basin_depth: float = 0.0,
     g_field: float = G_FIELD,
@@ -525,6 +528,8 @@ def run_spont(
             cur = cur - pool_own * phk[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if cur_add_seq is not None:
+            cur = cur + cur_add_seq[:, :, t]
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
@@ -836,6 +841,8 @@ def run_spont(
             cur = cur - pool_own * phk[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
+        if cur_add_seq is not None:
+            cur = cur + cur_add_seq[:, :, step]
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
