@@ -86,12 +86,14 @@ def real_states(paths: list[str]) -> list[tuple[float, float, float, float]]:
             if not isinstance(x, dict):
                 continue
             try:
+                # **`telo_frac` 是"已磨损比例"不是"剩余"**（源码注释与实测都确认）：
+                # 用剩余比例 = 1 − 已磨损。第一版用反了，模型学会"0.99 = 已经很旧"。
                 out.append(
                     (
                         float(x["D"]),
                         float(x["firing"]),
                         float(x["E"]),
-                        float(x.get("telo_frac", 1.0)),
+                        1.0 - float(x.get("telo_frac", 0.0)),
                     )
                 )
             except Exception:
@@ -107,6 +109,11 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=20261123)
     ap.add_argument("--mix", default="", help="混入人格数据（保住宿主身份，P-4）")
     ap.add_argument("--mix-n", type=int, default=4000)
+    ap.add_argument(
+        "--mix-family",
+        default="identity,refusal,short",
+        help="排练只取这些 family（默认身份/边界/短句；混 chitchat/daily 会把人格带偏）",
+    )
     a = ap.parse_args()
     rng = random.Random(a.seed)
     states = real_states(sorted(glob.glob("sweep_results/full/FULL1*/result.json")))
@@ -143,10 +150,14 @@ def main() -> int:
     if a.mix:
         # **保身份（P-4）**：只训"读数→句子"会把人格冲掉（实测 8/8 → 2/8）。
         # 混入人格数据做排练；身份题用**没进训练**的 6 条改写来测。
+        fams = {x.strip() for x in str(a.mix_family).split(",") if x.strip()}
         rows2 = []
         for ln in pathlib.Path(a.mix).read_text(encoding="utf-8").splitlines():
-            if ln.strip():
-                rows2.append(json.loads(ln))
+            if not ln.strip():
+                continue
+            r = json.loads(ln)
+            if not fams or r.get("family") in fams:
+                rows2.append(r)
         rng.shuffle(rows2)
         train = train + rows2[: int(a.mix_n)]
         rng.shuffle(train)

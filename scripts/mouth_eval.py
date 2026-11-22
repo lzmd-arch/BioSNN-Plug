@@ -5,11 +5,19 @@ from __future__ import annotations
 import argparse
 import difflib
 import itertools
+import pathlib
 import re
+import sys
 
 import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+sys_path_root = str(pathlib.Path(__file__).resolve().parents[1])
+if sys_path_root not in sys.path:
+    sys.path.insert(0, sys_path_root)
+
+from scripts.mouth_verify import verify  # noqa: E402
 
 GLOSSARY = (
     "下面是你身体的读数，只能使用它们说话，不许编造别的事实：\n"
@@ -106,6 +114,17 @@ def main() -> int:
             if not nums or nums <= allowed:
                 got += 1
     print(f"Q-2 数字合规：{got}/{total}")
+    # Q-3 幻觉检查（用户要求：任何模型都不许编）
+    ok3, fails = 0, []
+    for i, (d, f, e, t) in enumerate(READINGS):
+        for s in outs[i]:
+            good, why = verify({"d": d, "firing": f, "energy": e, "telo": t}, s)
+            ok3 += int(good)
+            if not good:
+                fails.append((s, why))
+    print(f"Q-3 无幻觉：{ok3}/{total}")
+    for s, why in fails[:6]:
+        print("   ✗", s, "｜", "; ".join(why))
     return 0
 
 
