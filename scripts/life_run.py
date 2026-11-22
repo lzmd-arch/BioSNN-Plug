@@ -1221,9 +1221,15 @@ def main() -> int:
     ap.add_argument("--sleeve-every", type=int, default=10, help="每 K 纪元连接一次外置机体")
     ap.add_argument(
         "--world",
-        choices=("families", "pink", "text"),
+        choices=("families", "pink", "text", "library"),
         default="families",
-        help="世界：families=8 个合成族（默认）；pink=1/f 宽带；text=原生文本（skypile）",
+        help="世界：families=8 个合成族（默认）；pink=1/f 宽带；text=原生文本（skypile）；"
+        "library=她的图书馆（E:/library，外生排程）",
+    )
+    ap.add_argument(
+        "--library-root",
+        default="E:/library",
+        help="--world library 的根（由 scripts/library_build.py 建；排程与她的状态无关）",
     )
     ap.add_argument(
         "--text-path",
@@ -2746,6 +2752,7 @@ def main() -> int:
     world_text = None
     world_text_off = None
     world_source = "corpus"  # K-12：世界 token 的来源（每纪元重置，见 AMEND-2）
+    world_lib = None
     world_base = "families"  # AMEND-2：这一纪元的基础输入来源（corpus / pink / families）
     tool_app = 0.0
     tool_trust = 0.5  # 器 50：对工具输出的信任（决定注入多少）
@@ -3708,6 +3715,21 @@ def main() -> int:
         if args.world == "pink":
             # **F-3**：把世界换成 1/f 宽带（同一张网、同一个基因组）。
             toks = _pink_hist(net_seed * NET_STRIDE + absep * SEED_STRIDE, T_HIST, PER_FAM, dev)
+        elif args.world == "library":
+            # **她的图书馆**（2026-11-23）：外生排程，每纪元读哪一段由 schedule.json 定，
+            # 与她的状态无关；读数（id/字节/sha256）进纪元记录，供事后判读。
+            try:
+                from scripts.library_world import read as _libread
+
+                _ltoks, _linfo = _libread(
+                    absep, _pathlib.Path(args.library_root), vocab=64, need=T_HIST, rows=PER_FAM
+                )
+                toks = torch.tensor(_ltoks, dtype=torch.long, device=dev)
+                world_lib = _linfo  # 标签由下面的 `world_base` 统一给出
+            except Exception as _le:
+                print(f"  图书馆读取失败（{type(_le).__name__}: {_le}）⇒ 本纪元无输入")
+                toks = torch.zeros_like(toks)
+                world_lib = {"error": f"{type(_le).__name__}: {_le}"}
         elif args.world == "text":
             # **7.1 原生世界**：真实文本（skypile），每行一个随机窗口，取模到 64 词表
             if world_text is None:
@@ -3921,7 +3943,12 @@ def main() -> int:
                 )
         # **每纪元都要重置世界标签**（AMEND-2）：`world_source` 原来是粘性的——
         # 只在分支里改写、从不重置 ⇒ 记的是"最后一次是谁改的"，不是这一纪元的输入。
-        world_base = {"text": "corpus", "pink": "pink"}.get(str(args.world), "families")
+        world_base = (
+            f"library:{world_lib.get('id', 'ERR')}"
+            if (world_lib is not None and str(args.world) == "library")
+            else {"text": "corpus", "pink": "pink"}.get(str(args.world), "families")
+        )
+        # **`world_lib` 不在这一行重置**：它由上面的 library 分支赋值，重置会把读数抹掉（踩过一次）
         world_source = "none"
         # ---- **无音区（天空海，2026-11-20）**：外部信号切断 ----
         _silent_now = bool(args.silence or world_pick["silent"])
@@ -6470,6 +6497,7 @@ def main() -> int:
             # `world_source` 是这一纪元被谁改过（none / silence / echo / llm-*）。
             "world_base": world_base,
             "world_source": world_source,  # K-12：世界 token 的来源
+            "world_lib": world_lib,  # 图书馆排程的读数（id/start/bytes/sha256）；W-0 要求
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
