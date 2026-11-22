@@ -200,6 +200,9 @@ def run_spont(
     # **第三个旋钮**（AMEND-21）：阈值。它改的是"多大的膜电位算发放"，
     # 不碰输入、也不碰递推——这是拆开"σ 的账"与"工作点的账"唯一干净的办法。
     theta: float = 0.5,
+    # **相位感知的场**（AMEND-23）：0=现状（标量场只压 x）；
+    # 1=复数共模（共模相量，实部进 x、虚部进 y）；2=复数局部场。
+    field_phase: int = 0,
     inverse_phase: int = 0,
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
@@ -288,6 +291,7 @@ def run_spont(
     # 而不是被全网络的标量压住。全局标量只允许一个活动水平 ⇒ 状态必然低维。
     fmat = None
     near_idx = None
+    _fmat_c = None  # AMEND-23：局部场的复值副本（只在 field_phase=2 时建，避免每步转换）
     if field_radius < L:
         if N > 4096:
             # **大 N 走索引**：稠密 fmat 是 N×N，12K 神经元要 576 MB、构造临时量翻三倍。
@@ -316,6 +320,8 @@ def run_spont(
             _ax = 1.0 + max(0.0, float(aniso))
             near = (torch.sqrt((dx / _ax) ** 2 + dy * dy) <= float(field_radius)).float()
             fmat = near / near.sum(1, keepdim=True).clamp(min=1.0)
+            if int(field_phase) == 2:
+                _fmat_c = fmat.to(torch.complex64)
 
     # **底噪（抗原）**（2026-11-20，Z-6）：以膜电位的绝对单位注入。
     # 调用方用**她自己的 `v_std`** 定标（Z-5：零点不可借）。默认 0 = 旧行为逐位不变。
@@ -345,6 +351,8 @@ def run_spont(
     # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
     # **守卫写在分支外面**：写在 `if omega is not None:` 里面时 `_cwx` 已被赋值，
     # 条件恒假——这个 bug 是反例测试抓出来的（tests/test_complex_guards.py）。
+    if int(field_phase) and omega is None:
+        raise SystemExit("[field_phase] 需要 omega——实值引擎没有相位可取")
     if float(theta) <= 0.0:
         raise SystemExit("[theta] 必须 > 0（发放判据里要除以它）")
     if int(inverse_phase) and omega is None:
@@ -559,6 +567,24 @@ def run_spont(
                 - pxs * float(reset_coupling)
                 + _inp * (_gpx - 1.0)
             )
+            # **相位感知的场**（AMEND-23）：只把**虚部**加进 y。
+            # 实部已经在 `cur` 的标量场里以 `mean|p|` 的形式存在；
+            # 这里隔离的是"共同相位/相位梯度"这一个自由度，正好对应 P1/P2。
+            if int(field_phase) == 1:
+                _pm = torch.complex(pxs, pys).mean()
+                nw = nw - float(g_field) * _pm.imag
+            elif int(field_phase) == 2:
+                _pcx = torch.complex(pxs, pys)
+                _lc = (
+                    _pcx.mean()
+                    if fmat is None
+                    else (
+                        _pcx[:, near_idx].mean(2)
+                        if near_idx is not None
+                        else _pcx @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx.dtype))
+                    )
+                )
+                nw = nw - float(g_local) * _lc.imag
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。
@@ -841,6 +867,24 @@ def run_spont(
                 - pxs * float(reset_coupling)
                 + _inp * (_gpx - 1.0)
             )
+            # **相位感知的场**（AMEND-23）：只把**虚部**加进 y。
+            # 实部已经在 `cur` 的标量场里以 `mean|p|` 的形式存在；
+            # 这里隔离的是"共同相位/相位梯度"这一个自由度，正好对应 P1/P2。
+            if int(field_phase) == 1:
+                _pm = torch.complex(pxs, pys).mean()
+                nw = nw - float(g_field) * _pm.imag
+            elif int(field_phase) == 2:
+                _pcx = torch.complex(pxs, pys)
+                _lc = (
+                    _pcx.mean()
+                    if fmat is None
+                    else (
+                        _pcx[:, near_idx].mean(2)
+                        if near_idx is not None
+                        else _pcx @ (_fmat_c if _fmat_c is not None else fmat.to(_pcx.dtype))
+                    )
+                )
+                nw = nw - float(g_local) * _lc.imag
         if law:
             # **她的更新律项**（`--dyn-law 1`）：`nv += Σ αᵢ·gᵢ(v, cur)`。
             # 默认 `law=None` 时**这一整块不执行** ⇒ 旧路径逐位相同。

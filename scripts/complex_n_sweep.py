@@ -34,7 +34,7 @@ def _eff(z: torch.Tensor) -> float:
     return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
 
 
-def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="scale"):
+def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="scale", fp=0, gl=0.0):
     """返回 (发放中位, D, D_phase, |w| 末)。"""
     net = build_pools(seed, dev, 4, 0.0)
     # **AMEND-19**：`scale` 走 run_spont 的 scale 参数（乘 W_in）；`wrec` 乘递推。
@@ -58,7 +58,8 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="s
         seed, 0.5, 0, _scale, 0.02, dev, 4,
         t_hist=t, t_spont=t, record_len=min(128, t),
         hist_in=hist, net=net, omega=om, w_out=wbox, theta=_theta,
-        g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
+        field_phase=int(fp),
+        g_field=1.0, field_radius=8.0, inh_frac=0.0,
         hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
         slow_frac=0.0, eta_gain=-1.0, **target_kw,
     )
@@ -82,6 +83,8 @@ def main() -> int:
         "--knob", type=str, default="scale", choices=("scale", "wrec", "theta"),
         help="二分哪个量：scale=外部驱动（引擎里 W_in*scale）；wrec=递推（AMEND-19）",
     )
+    ap.add_argument("--field-phase", type=int, default=0)
+    ap.add_argument("--g-local", type=float, default=0.0)
     ap.add_argument("--g-lo", type=float, default=0.2)
     ap.add_argument("--g-hi", type=float, default=8.0)
     ap.add_argument("--out", type=pathlib.Path, default=None)
@@ -93,7 +96,8 @@ def main() -> int:
     def ev(gain):
         if gain not in got:
             got[gain] = _measure(
-                a.seed, dev, gain, a.omega_sigma, a.families, a.t, a.conc, {}, a.knob
+                a.seed, dev, gain, a.omega_sigma, a.families, a.t, a.conc,
+                {"g_local": float(a.g_local)}, a.knob, int(a.field_phase), float(a.g_local)
             )
         return got[gain]
 
