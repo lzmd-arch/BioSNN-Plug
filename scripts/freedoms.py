@@ -33,8 +33,13 @@ def relative_signal(signal_hist: list[float], signal_now: float) -> float:
     if not vals:
         return float(signal_now)
     vals.sort()
-    med = vals[len(vals) // 2]
-    return float(signal_now) / max(med, 1e-6)
+    # 用 **p75** 而不是中位数：中位数是"一半的时候都算看不懂"，太宽松；
+    # p75 = "她自己平时偏高的那一档"，与"看不懂"的语义相符。
+    pos = 0.75 * (len(vals) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(vals) - 1)
+    ref = vals[lo] + (vals[hi] - vals[lo]) * (pos - lo)  # 线性插值（与 numpy 的 percentile 同口径）
+    return float(signal_now) / max(ref, 1e-6)
 
 
 def world_choice(

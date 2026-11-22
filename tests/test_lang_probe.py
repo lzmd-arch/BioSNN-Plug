@@ -37,9 +37,8 @@ def test_relative_signal_is_scale_free():
     """world-choice 的阈值是 [1.0, 2.5]；信号必须换成"我自己典型值的倍数"。"""
     from scripts.freedoms import relative_signal
 
-    hist = [20.0, 21.0, 19.0, 22.0, 20.5, 19.5, 20.2, 21.3, 19.8, 20.1]
-    # 她自己典型值约 20 ⇒ 信号 20 是 1.0 倍、40 是 2.0 倍
-    assert abs(relative_signal(hist, 20.0) - 1.0) < 0.05
-    assert abs(relative_signal(hist, 40.0) - 2.0) < 0.05
+    hist = [10.0, 20.0, 30.0, 40.0, 40.0]  # p75 = 40
+    assert abs(relative_signal(hist, 40.0) - 1.0) < 0.02
+    assert abs(relative_signal(hist, 80.0) - 2.0) < 0.02
     # 空历史不做归一（退回原值），调用方另有烧入期
     assert relative_signal([], 7.0) == 7.0

@@ -3903,7 +3903,9 @@ def main() -> int:
                 float(_rel(signal_hist, float(prev_signal))),
                 bool(world_pick["silent"]),
                 th_val=float(free7["world_val"]) if free7 else -0.2,
-                th_sig=float(free7["world_sig"]) if free7 else 1.5,
+                # **下限 1.25**（2026-11-23）：信号归一化之后，阈值恰好落在 1.0 附近时，
+                # 一个几乎恒定的信号会让"高于自己"变成掷硬币（实测若干个体 100% 静默）。
+                th_sig=max(1.25, float(free7["world_sig"]) if free7 else 1.5),
             )
             if bool(_want) != bool(world_pick["silent"]):
                 world_pick["silent"] = bool(_want)
