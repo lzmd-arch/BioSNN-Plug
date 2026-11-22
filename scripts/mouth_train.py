@@ -28,8 +28,10 @@ def load_rows(path: str) -> list[dict]:
 
 
 def to_ids(tok, msgs: list[dict], max_len: int) -> tuple[torch.Tensor, torch.Tensor]:
-    prompt = tok.apply_chat_template(msgs[:2], tokenize=False, add_generation_prompt=True)
-    answer = msgs[2]["content"] + (tok.eos_token or "")
+    # 两种行都要吃：`[system, user, assistant]`（读数）与 `[user, assistant]`（人格排练）
+    prompt_msgs, answer_msg = (msgs[:2], msgs[2]) if len(msgs) >= 3 else (msgs[:1], msgs[1])
+    prompt = tok.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True)
+    answer = answer_msg["content"] + (tok.eos_token or "")
     p = tok(prompt, add_special_tokens=False)["input_ids"]
     a = tok(answer, add_special_tokens=False)["input_ids"]
     ids = (p + a)[:max_len]

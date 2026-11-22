@@ -105,6 +105,8 @@ def main() -> int:
     ap.add_argument("--out", default="sweep_results/mouth/data.jsonl")
     ap.add_argument("--val", type=int, default=100)
     ap.add_argument("--seed", type=int, default=20261123)
+    ap.add_argument("--mix", default="", help="混入人格数据（保住宿主身份，P-4）")
+    ap.add_argument("--mix-n", type=int, default=4000)
     a = ap.parse_args()
     rng = random.Random(a.seed)
     states = real_states(sorted(glob.glob("sweep_results/full/FULL1*/result.json")))
@@ -138,10 +140,22 @@ def main() -> int:
         encoding="utf-8",
         newline="\n",
     )
+    if a.mix:
+        # **保身份（P-4）**：只训"读数→句子"会把人格冲掉（实测 8/8 → 2/8）。
+        # 混入人格数据做排练；身份题用**没进训练**的 6 条改写来测。
+        rows2 = []
+        for ln in pathlib.Path(a.mix).read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                rows2.append(json.loads(ln))
+        rng.shuffle(rows2)
+        train = train + rows2[: int(a.mix_n)]
+        rng.shuffle(train)
+        payload = "\n".join(json.dumps(r, ensure_ascii=False) for r in train) + "\n"
+        (out.parent / "train_mix.jsonl").write_text(payload, encoding="utf-8", newline="\n")
+        print(f"混入人格 {min(len(rows2), int(a.mix_n))} 条 → train_mix.jsonl（共 {len(train)}）")
     print(f"训练 {len(train)} 条，验证 {len(val)} 条 → {out.parent}")
     for r in train[:3]:
-        print(" 读数:", r["messages"][1]["content"])
-        print(" 句子:", r["messages"][2]["content"])
+        print(" 轮次:", [m["role"] for m in r["messages"]])
     return 0
 
 
