@@ -984,6 +984,12 @@ def main() -> int:
     )
     ap.add_argument("--gate-tau", type=float, default=0.0, help="门控的慢变量时间常数")
     ap.add_argument(
+        "--allow-fixed-metab",
+        type=int,
+        default=0,
+        help="**固定代谢平衡点的锁**：--metab-f-eq > 0 时必须显式传 1（见 amend3）",
+    )
+    ap.add_argument(
         "--phase-dim-log",
         type=int,
         default=0,
@@ -1841,6 +1847,18 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    # **固定代谢平衡点的锁**（prereg-full14-ab-matrix-amend3.md）——
+    # 放在**最早**的位置：不通过就不该走任何出生流程。
+    # 实测两次被钉死在一端：FULL13 发放 0.07 < 0.08 ⇒ E 钉 1.0；
+    # A1 发放 0.25 > 0.05 ⇒ E 钉 0.050（第 20 纪元起）。
+    # 平衡点必须是她**自己的**发放（`--metab-f-eq 0` = 自适应，Z-5）。
+    if float(getattr(args, "metab_f_eq", 0.0)) > 0.0 and not int(
+        getattr(args, "allow_fixed_metab", 0)
+    ):
+        raise SystemExit(
+            f"[metab] --metab-f-eq={float(args.metab_f_eq)} 是固定平衡点，会把能量账本钉死在一端。"
+            " 用 --metab-f-eq 0（自适应），或显式传 --allow-fixed-metab 1。"
+        )
 
     # **结束标记**的状态（ED-1）：必须早于任何检查点写盘（`_checkpoint_arc` 会读它）
     from scripts import end_mark as _em
