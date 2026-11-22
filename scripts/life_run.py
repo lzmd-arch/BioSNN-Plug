@@ -4124,7 +4124,9 @@ def main() -> int:
                     print(f"  休眠请求读取失败（{type(_e).__name__}）")
             _sleeping = absep < _sleep_until
             if _sleeping:
-                toks = torch.zeros_like(toks)
+                # **真休眠**（2026-11-22 修）：不只是把输入置零——把历史与自发窗都压到极小，
+                # 这样她的进程近似空转，**把卡让给别人**。
+                toks = toks[:, :2].clone()
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
             _out = run_spont(
@@ -4193,7 +4195,7 @@ def main() -> int:
                 ),
                 basins=basins_n,
                 basin_depth=basin_depth,
-                t_spont=(T_SPONT if args.t_spont < 0 else int(args.t_spont)),
+                t_spont=(4 if _sleeping else (T_SPONT if args.t_spont < 0 else int(args.t_spont))),
                 v_init=args.v_init,
                 v_start=carry_v,
                 record_phase=args.record_phase,

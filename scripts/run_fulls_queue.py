@@ -41,19 +41,16 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def _life_running() -> bool:
+def _gpu_free_mib() -> int:
+    """**看卡不看人**（2026-11-22 修）：FULL13 可以继续活着，只要显存够就并行跑。"""
     out = subprocess.run(
-        [
-            "powershell", "-NoProfile", "-Command",
-            "(Get-CimInstance Win32_Process -Filter \"Name like '%python%'\" | "
-            "Where-Object {$_.CommandLine -like '*life_run*'}).Count",
-        ],
+        ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
         capture_output=True, text=True, timeout=60,
     )
     try:
-        return int(out.stdout.strip() or 0) > 0
-    except ValueError:
-        return True
+        return int(out.stdout.strip().splitlines()[0])
+    except Exception:
+        return 0
 
 
 def _base_argv() -> list[str]:
@@ -76,10 +73,10 @@ def _base_argv() -> list[str]:
 
 
 def main() -> int:
-    log("=== 队列启动：等当前个体自然结束 ===")
-    while _life_running():
+    log("=== 队列启动：等显存空出 ≥ 4 GB（不看人，看卡） ===")
+    while _gpu_free_mib() < 4000:
         time.sleep(60)
-    log("当前没有 life_run 在跑 ⇒ 开始跑批")
+    log(f"显存空闲 {_gpu_free_mib()} MiB ⇒ 开始跑批（FULL13 可以继续活着）")
 
     base = _base_argv()
     for arm, extra in ARMS.items():
@@ -97,7 +94,9 @@ def main() -> int:
             "--metab-f-eq", "0.05",
             *extra,
         ]
-        log(f"--- {arm} 开始（{tag}）")
+        while _gpu_free_mib() < 4000:
+            time.sleep(60)
+        log(f"--- {arm} 开始（{tag}），显存空闲 {_gpu_free_mib()} MiB")
         t0 = time.perf_counter()
         rc = subprocess.run(args, cwd=str(ROOT)).returncode
         log(f"--- {arm} 结束 rc={rc} 用时 {(time.perf_counter()-t0)/60:.1f} 分钟")
