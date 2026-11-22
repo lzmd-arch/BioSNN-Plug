@@ -112,6 +112,13 @@ def main() -> int:
         # 先用幂律猜一个点（发放对增益次线性）
         _r = a.target / max(fire, 1e-9) if _inc else max(fire, 1e-9) / a.target
         g2 = min(max(gain * _r**0.6, lo), hi)
+        # **求解器的洞**：初值落在边界时，`g2` 被夹回 `gain` 本身 ⇒ 缓存命中 ⇒
+        # 一次评测都做不了、却报出一个像结论的数。这里强制往区间内部走一步。
+        if g2 == gain:
+            g2 = 0.5 * (lo + hi) if lo < gain < hi else min(max(gain + (hi - lo) * 0.1, lo), hi)
+            if g2 == gain:
+                g2 = gain + (hi - lo) * 0.25 if gain <= lo else gain - (hi - lo) * 0.25
+                g2 = min(max(g2, lo), hi)
         f2 = ev(g2)[0]
         if (f2 < a.target) == _inc:
             lo = g2
