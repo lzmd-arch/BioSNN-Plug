@@ -201,6 +201,7 @@ def run_spont(
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
+    phasor_snaps: list | None = None,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     if net is None:
@@ -949,6 +950,10 @@ def run_spont(
             rates += z
         if record_phase == "spont" and step >= t_spont - record_len:
             snaps.append(z)  # 默认 T_LATE；M9–M12 要更长的记录就调 `record_len`
+            # **逐时刻的复相量**（AMEND-16）：奇偶拆分是给二相锁定用的间接办法，
+            # 复值引擎的相位本来就在 (v,w) 里。只在调用方要的时候收。
+            if phasor_snaps is not None and pxs is not None:
+                phasor_snaps.append(torch.complex(pxs.detach(), pys.detach()))
     del w_in, pre, wrec, hist
     torch.cuda.empty_cache()
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）
