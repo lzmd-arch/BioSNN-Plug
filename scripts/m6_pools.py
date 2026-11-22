@@ -209,6 +209,9 @@ def run_spont(
     # **相位写进输入**（AMEND-25）：给 (B,T) 的相位序列时，输入变成 |I|·e^{iθ}。
     # 默认 None ⇒ 逐位不变。**注意**：与引擎原有的 `drive_phase`（外源驱动的相位）不是一回事。
     input_phase: torch.Tensor | None = None,
+    # **相量归一化的分母**（AMEND-34）：0 = |z|（现行，逐位不变）；1 = |x|。
+    # 用来检验"相位是否只是通过 |z| 调了有效增益"。
+    phasor_norm: int = 0,
     inverse_phase: int = 0,
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
@@ -664,7 +667,11 @@ def run_spont(
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if _cwx is not None:
-            _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+            _mag = (
+                torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+                if int(phasor_norm) == 0
+                else nv.abs().clamp(min=1e-9)
+            )
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:
@@ -977,7 +984,11 @@ def run_spont(
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if _cwx is not None:
-            _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+            _mag = (
+                torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+                if int(phasor_norm) == 0
+                else nv.abs().clamp(min=1e-9)
+            )
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:

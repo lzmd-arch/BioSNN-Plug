@@ -42,6 +42,7 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--target-fire", type=float, default=None, help="二分 θ 把平均发放钉到它")
     ap.add_argument("--tol", type=float, default=0.005)
+    ap.add_argument("--phasor-norm", type=int, default=0, help="0=|z|（现行）；1=|x|（AMEND-34）")
     ap.add_argument("--omega-zero-frac", type=float, default=0.0,
                     help="组合引擎：这个比例的神经元 ω=0（AMEND-33）")
     ap.add_argument("--drive-gain", type=float, default=None,
@@ -72,6 +73,7 @@ def main() -> int:
                     inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
                     field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0,
                     omega=om, input_phase=th.unsqueeze(0).expand(4, T).contiguous(),
+                    phasor_norm=int(a.phasor_norm),
                 )
             else:
                 half = N // 2
@@ -119,7 +121,7 @@ def main() -> int:
         th_used, dg_used = (a.theta, cur_v) if a.drive_gain is not None else (cur_v, 1.0)
 
     print(
-        f"{a.arm:>8}  f={a.omega_zero_frac:.2f}  N={N}  θ={th_used:.3f} dg={dg_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
+        f"{a.arm:>8}  pn={a.phasor_norm} f={a.omega_zero_frac:.2f}  N={N}  θ={th_used:.3f} dg={dg_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
         f"发放 {min(fires):.4f}-{max(fires):.4f}（均 {sum(fires) / len(fires):.4f}）"
     )
     return 0
