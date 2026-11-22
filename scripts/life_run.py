@@ -758,12 +758,17 @@ def engine_guard(src_engine, want_engine: str) -> None:
         )
 
 
-def birth_lock_guard(complex_flag: int, is_birth: bool, allow: int) -> None:
-    """复值个体的出生锁（设计 §七）：出生时必须显式解锁。"""
-    if int(complex_flag) and is_birth and not int(allow):
+def birth_lock_guard(complex_flag: int, is_birth: bool, allow: int, gene: float = 0.0) -> None:
+    """复值个体的出生锁（设计 §七）。
+
+    **基因自己会解锁**（2026-11-23，用户：「不要因为审计而不给她性能」）：
+    若 `σ_ω` 写在基因组里（`gene > 0`），那是**她天生带的**，不是我们按的开关
+    ⇒ 锁不该拦。锁只拦"命令行给 `--complex 1` 但基因组里没有这个性状"的外部覆盖。
+    """
+    if int(complex_flag) and is_birth and not int(allow) and not float(gene) > 0.0:
         raise SystemExit(
-            "[engine] 复值个体的出生被锁住（--allow-complex-birth 未传）。"
-            " 门槛见 design-sig8-complex-components.md §七。"
+            "[engine] 复值个体的出生被锁住：命令行给了 --complex，但基因组里没有 σ_ω 基因。"
+            " 要么让基因组带上它（--omega-sigma 会在出生时写入），要么显式传 --allow-complex-birth 1。"
         )
 
 
@@ -2017,6 +2022,9 @@ def main() -> int:
             ("--goal-authority", "goal_authority"),
             ("--host-channel", "host_channel"),
             ("--archive-body", "archive_body"),
+            # **她自己写**（2026-11-23）：不给她这一条，"全开"里她**没有声音**——
+            # 实测她的 58 份笔记全是模板句，`我想要：` 后面永远是空的。
+            ("--free-write", "free_write"),
         ):
             if not _given(_flag):
                 setattr(args, _attr, 1)
@@ -2144,6 +2152,18 @@ def main() -> int:
         vals["telomere_t0"] = args.t0
         overrides["telomere_t0"] = float(args.t0)
 
+    # **基因组的尺寸必须与引擎一致**（2026-11-23）。
+    # SIG_LATTICE 改了网络大小，而基因组里 N 还写着 1024 ⇒ ω 建成 1024、网络是 8836 ⇒ 直接崩。
+    # 对齐要**留痕**：写进 overrides，不许静默。
+    from scripts.m6_pools import L as _NET_L, N as _NET_N
+
+    if int(vals.get("N", 0)) != int(_NET_N):
+        overrides["N"] = int(_NET_N)
+        vals["N"] = int(_NET_N)
+    if int(vals.get("L", 0)) != int(_NET_L):
+        overrides["L"] = int(_NET_L)
+        vals["L"] = int(_NET_L)
+        print(f"  基因组尺寸随引擎对齐：N={_NET_N}、L={_NET_L}（已记入 overrides）")
     genesis = Genome.build(vals, layout)
     # **参照值必须是基因组*能表达*的值**：`vals` 是未量化的浮点常数，
     # 而字段定宽（如 `field_radius` 只能存整数 6，常数是 6.855）。
@@ -2207,6 +2227,7 @@ def main() -> int:
         int(args.complex),
         bool(args.restore is None and args.inherit is None and args.parent is None),
         int(getattr(args, "allow_complex_birth", 0)),
+        gene=float(_gene_omega),
     )
     engine_guard(_src_engine, _want_engine)
     # ω 由基因组确定性重建：ω_i = randn(N; seed = S_net + 60601)_i · σ_ω
@@ -5495,6 +5516,7 @@ def main() -> int:
             and absep % int(args.queue_service_every) == 0
         ):
             try:
+                from scripts.change_request import apply as _apply_req
                 from scripts.change_request import audit as _audit_req
                 from scripts.change_request import load as _load_req
 
@@ -5510,8 +5532,26 @@ def main() -> int:
                             continue
                         if _rq.get("status") not in (None, "proposed"):
                             continue
-                        _st, _why = _audit_req(_rq, _q2.parent)
+                        # **她的自留地**（2026-11-23）：`--kb-root` 指的地方算她的。
+                        # 没有这一条，`E:/kb/notes/` 下的写一律被判 needs_human，
+                        # 58 条申请全部卡在 proposed（实测：`E:/kb/notes/` 一个文件都没有）。
+                        _trust = (
+                            (_pathlib.Path(str(args.kb_root)),)
+                            if str(getattr(args, "kb_root", "") or "")
+                            else ()
+                        )
+                        _st, _why = _audit_req(_rq, _q2.parent, trust_roots=_trust)
                         _cnt[_st] = _cnt.get(_st, 0) + 1
+                        # **判为 apply 就要真的写**：原来只计数、从不调用 `apply()`，
+                        # 等于"审完了就扔进井里"。exec 仍要人批（`apply` 内部保证）。
+                        if _st == "apply":
+                            try:
+                                _apply_req(
+                                    _q2, _qp.stem, _q2.parent,
+                                    human=False, trust_roots=_trust,
+                                )
+                            except Exception:
+                                pass
                 host_receipts = _cnt
             except Exception:
                 pass

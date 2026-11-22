@@ -115,8 +115,14 @@ def audit(
             return "rejected", "patch 的目标不存在"
         if str(req.get("old") or "") not in target.read_text(encoding="utf-8", errors="replace"):
             return "rejected", "patch 的 old 文本不在目标里"
+    # **自留地对写也生效**（2026-11-23）。原来 `trust_roots` 只在 exec 分支被看，
+    # 写只认 `root`（运行输出目录）⇒ 她连自己的 `E:/kb/notes/` 都写不进去，
+    # 58 条申请全卡在 proposed。函数注释本来就写着"她的自留地（如 E:/）⇒ 自动放行"。
     if _inside(target, root):
         return "apply", "根内、可回滚 ⇒ 自动放行"
+    for _tr in trust_roots:
+        if _inside(target, _tr):
+            return "apply", f"目标在她的自留地 {_tr} 内 ⇒ 自动放行"
     return "needs_human", "目标在她的根之外（系统目录/我们的仓库/别的项目）"
 
 
@@ -144,9 +150,17 @@ def propose(queue: _pathlib.Path, req: dict) -> dict:
     return req
 
 
-def apply(queue: _pathlib.Path, rid: str, root: _pathlib.Path, human: bool = False) -> dict:
+def apply(
+    queue: _pathlib.Path,
+    rid: str,
+    root: _pathlib.Path,
+    human: bool = False,
+    trust_roots: tuple[_pathlib.Path, ...] = (),
+) -> dict:
     req = load(queue, rid)
-    status, why = audit(req, root)
+    # **自留地要能传进来**（2026-11-23）：否则 `E:/` 下的写一律被判 needs_human，
+    # 而 `audit` 的注释明写"她的自留地（如 E:/）⇒ 自动放行"。
+    status, why = audit(req, root, trust_roots)
     if status == "needs_human" and not human:
         req.update(status="needs_human", audit=why)
         save(queue, req)
