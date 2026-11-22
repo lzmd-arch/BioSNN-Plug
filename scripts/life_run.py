@@ -1051,7 +1051,7 @@ def main() -> int:
     ap.add_argument(
         "--phase-dim-log",
         type=int,
-        default=0,
+        default=1,  # **2026-11-23 改为默认开**：纪元平均对周期锁定是瞎的（坍缩分类学 §一/§九）
         help="1 = 额外记录相位分辨的 D（D_phase），**不参与任何控制**（AMEND-14）",
     )
     ap.add_argument("--gate-hyst", type=float, default=0.0, help="门控阈值随 λ 的移动量（迟滞）")
