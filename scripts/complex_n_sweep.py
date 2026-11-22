@@ -38,9 +38,14 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="s
     """返回 (发放中位, D, D_phase, |w| 末)。"""
     net = build_pools(seed, dev, 4, 0.0)
     # **AMEND-19**：`scale` 走 run_spont 的 scale 参数（乘 W_in）；`wrec` 乘递推。
+    _theta = 0.5
     if knob == "wrec":
         net = (net[0], net[1], net[2] * float(gain), net[3])
         _scale = 1.0
+    elif knob == "theta":
+        # **AMEND-21**：第三个旋钮——改兴奋性，不碰输入也不碰递推。
+        _scale = 1.0
+        _theta = float(gain)
     else:
         _scale = float(gain)
     # 种子必须与 life_run 同一条规则（S_net+60601），否则标定搬不过去
@@ -52,7 +57,7 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="s
     rates, snaps, _ = run_spont(
         seed, 0.5, 0, _scale, 0.02, dev, 4,
         t_hist=t, t_spont=t, record_len=min(128, t),
-        hist_in=hist, net=net, omega=om, w_out=wbox,
+        hist_in=hist, net=net, omega=om, w_out=wbox, theta=_theta,
         g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
         hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
         slow_frac=0.0, eta_gain=-1.0, **target_kw,
@@ -74,7 +79,7 @@ def main() -> int:
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--conc", type=float, default=0.7)
     ap.add_argument(
-        "--knob", type=str, default="scale", choices=("scale", "wrec"),
+        "--knob", type=str, default="scale", choices=("scale", "wrec", "theta"),
         help="二分哪个量：scale=外部驱动（引擎里 W_in*scale）；wrec=递推（AMEND-19）",
     )
     ap.add_argument("--g-lo", type=float, default=0.2)
@@ -93,14 +98,18 @@ def main() -> int:
         return got[gain]
 
     lo, hi = float(a.g_lo), float(a.g_hi)
-    gain = 1.0
+    # **`theta` 的方向是反的**：阈值越大、发放越少。二分必须知道这一点，
+    # 否则会朝错误的方向收（AMEND-21）。
+    _inc = a.knob != "theta"
+    gain = float(a.g_lo if a.knob == "theta" else 1.0)
     fire, dh, dp, wm = ev(gain)
     hit = abs(fire - a.target) <= a.tol
     if not hit:
         # 先用幂律猜一个点（发放对增益次线性）
-        g2 = min(max(gain * (a.target / max(fire, 1e-9)) ** 0.6, lo), hi)
+        _r = a.target / max(fire, 1e-9) if _inc else max(fire, 1e-9) / a.target
+        g2 = min(max(gain * _r**0.6, lo), hi)
         f2 = ev(g2)[0]
-        if f2 < a.target:
+        if (f2 < a.target) == _inc:
             lo = g2
         else:
             hi = g2
@@ -110,7 +119,7 @@ def main() -> int:
             if abs(fire - a.target) <= a.tol:
                 hit = True
                 break
-            if fire < a.target:
+            if (fire < a.target) == _inc:
                 lo = gain
             else:
                 hi = gain

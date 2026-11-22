@@ -197,6 +197,9 @@ def run_spont(
     # **合并在状态更新处分叉**（2026-11-22，design-merge-engines.md）：
     # omega=None（默认）⇒ 执行原来那一行，**逐位不变**；给定 ⇒ 复值路径。
     omega: torch.Tensor | None = None,
+    # **第三个旋钮**（AMEND-21）：阈值。它改的是"多大的膜电位算发放"，
+    # 不碰输入、也不碰递推——这是拆开"σ 的账"与"工作点的账"唯一干净的办法。
+    theta: float = 0.5,
     inverse_phase: int = 0,
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
@@ -342,6 +345,8 @@ def run_spont(
     # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
     # **守卫写在分支外面**：写在 `if omega is not None:` 里面时 `_cwx` 已被赋值，
     # 条件恒假——这个 bug 是反例测试抓出来的（tests/test_complex_guards.py）。
+    if float(theta) <= 0.0:
+        raise SystemExit("[theta] 必须 > 0（发放判据里要除以它）")
     if int(inverse_phase) and omega is None:
         raise SystemExit("[complex] inverse_phase 需要 omega——实值引擎没有相位可逆")
     _cwx = _swx = w = pxs = pys = None
@@ -605,9 +610,9 @@ def run_spont(
             nv = nv - float(delay_gain) * _z_hist[-int(delay)]
         # **RPLIF 式**（ref_mode=1）：发放后抬高阈值、按 thr_decay 回落——连续且依赖活动。
         fresh = (
-            (nv > (0.5 + _thr_x)).float()
+            (nv > (float(theta) + _thr_x)).float()
             if ref_mode == 1
-            else ((nv - 0.5) / 0.5 > 0).float()
+            else ((nv - float(theta)) / float(theta) > 0).float()
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if _cwx is not None:
@@ -887,9 +892,9 @@ def run_spont(
             nv = nv - float(delay_gain) * _z_hist[-int(delay)]
         # **RPLIF 式**（ref_mode=1）：发放后抬高阈值、按 thr_decay 回落——连续且依赖活动。
         fresh = (
-            (nv > (0.5 + _thr_x)).float()
+            (nv > (float(theta) + _thr_x)).float()
             if ref_mode == 1
-            else ((nv - 0.5) / 0.5 > 0).float()
+            else ((nv - float(theta)) / float(theta) > 0).float()
         )
         nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh) * alive
         if _cwx is not None:
