@@ -1,0 +1,148 @@
+{
+ "net_seed": 613,
+ "work": {
+  "net_seed": 613,
+  "arc": null,
+  "arms": "U8,L8,U16,L16,U32,L32,U64,L64,M64",
+  "families": 8,
+  "t": 512,
+  "t_hist": 512,
+  "conc": 1.0,
+  "scale": 1.0,
+  "g_local": 1.0,
+  "g_field": null,
+  "lyap_t": 64,
+  "lyap_dirs": 4,
+  "no_lyap": true,
+  "out": "sweep_results\\fly_topology\\arms_seed613.json"
+ },
+ "rows": [
+  {
+   "arm": "U8",
+   "cfg": {
+    "deg": 8,
+    "dist": "uniform"
+   },
+   "rank": 2.4549472332000732,
+   "lam": NaN,
+   "fire_med": 0.0634002685546875,
+   "fire_min": 0.058685302734375,
+   "fire_max": 0.0684051513671875,
+   "wrec_cv": 0.5846788287162781,
+   "note": ""
+  },
+  {
+   "arm": "L8",
+   "cfg": {
+    "deg": 8,
+    "dist": "lognormal"
+   },
+   "rank": 1.8060182332992554,
+   "lam": NaN,
+   "fire_med": 0.069580078125,
+   "fire_min": 0.0673980712890625,
+   "fire_max": 0.0710296630859375,
+   "wrec_cv": 0.7513216733932495,
+   "note": ""
+  },
+  {
+   "arm": "U16",
+   "cfg": {
+    "deg": 16,
+    "dist": "uniform"
+   },
+   "rank": 1.7892749309539795,
+   "lam": NaN,
+   "fire_med": 0.04473876953125,
+   "fire_min": 0.042022705078125,
+   "fire_max": 0.0483245849609375,
+   "wrec_cv": 0.5829355120658875,
+   "note": ""
+  },
+  {
+   "arm": "L16",
+   "cfg": {
+    "deg": 16,
+    "dist": "lognormal"
+   },
+   "rank": 1.7491755485534668,
+   "lam": NaN,
+   "fire_med": 0.047210693359375,
+   "fire_min": 0.041656494140625,
+   "fire_max": 0.0546417236328125,
+   "wrec_cv": 0.8230607509613037,
+   "note": ""
+  },
+  {
+   "arm": "U32",
+   "cfg": {
+    "deg": 32,
+    "dist": "uniform"
+   },
+   "rank": 1.000883936882019,
+   "lam": NaN,
+   "fire_med": 0.0222930908203125,
+   "fire_min": 0.0218505859375,
+   "fire_max": 0.0224761962890625,
+   "wrec_cv": 0.5786547660827637,
+   "note": ""
+  },
+  {
+   "arm": "L32",
+   "cfg": {
+    "deg": 32,
+    "dist": "lognormal"
+   },
+   "rank": 1.0006299018859863,
+   "lam": NaN,
+   "fire_med": 0.025970458984375,
+   "fire_min": 0.0258636474609375,
+   "fire_max": 0.026092529296875,
+   "wrec_cv": 0.8623839020729065,
+   "note": ""
+  },
+  {
+   "arm": "U64",
+   "cfg": {
+    "deg": 64,
+    "dist": "uniform"
+   },
+   "rank": 1.0001673698425293,
+   "lam": NaN,
+   "fire_med": 0.013031005859375,
+   "fire_min": 0.0129547119140625,
+   "fire_max": 0.0130767822265625,
+   "wrec_cv": 0.5779444575309753,
+   "note": ""
+  },
+  {
+   "arm": "L64",
+   "cfg": {
+    "deg": 64,
+    "dist": "lognormal"
+   },
+   "rank": 1.0005348920822144,
+   "lam": NaN,
+   "fire_med": 0.0145111083984375,
+   "fire_min": 0.014434814453125,
+   "fire_max": 0.014556884765625,
+   "wrec_cv": 0.8842830657958984,
+   "note": ""
+  },
+  {
+   "arm": "M64",
+   "cfg": {
+    "deg": 64,
+    "dist": "lognormal",
+    "mix": true
+   },
+   "rank": 1.8340996503829956,
+   "lam": NaN,
+   "fire_med": 0.06317138671875,
+   "fire_min": 0.054656982421875,
+   "fire_max": 0.06591796875,
+   "wrec_cv": 3.6254758834838867,
+   "note": ""
+  }
+ ]
+}
