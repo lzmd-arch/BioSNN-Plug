@@ -42,6 +42,8 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--target-fire", type=float, default=None, help="二分 θ 把平均发放钉到它")
     ap.add_argument("--tol", type=float, default=0.005)
+    ap.add_argument("--drive-gain", type=float, default=None,
+                    help="给定则用它当驱动幅度（双臂通用；与 --target-fire 连用时二分它）")
     a = ap.parse_args()
     dev = "cpu"
     net = build_pools(a.seed, dev, 4, 0.0)
@@ -50,14 +52,14 @@ def main() -> int:
     v = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 4242)) / (N**0.5)
     om = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 60601)) * 0.02
 
-    def run_all(theta_val: float):
+    def run_all(theta_val: float, dg: float = 1.0):
         feats, fires = [], []
         for k in range(4):
             th = 2 * math.pi * a.f * tt + k * math.pi / 2
             if a.arm == "complex":
                 hist = torch.zeros((4, T), dtype=torch.long)
                 r, s, _ = run_spont(
-                    a.seed, 0.5, 0, 1.0, 0.02, dev, 4,
+                    a.seed, 0.5, 0, dg, 0.02, dev, 4,
                     t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
                     theta=theta_val, g_local=a.g_local, g_field=1.0, field_radius=8.0,
                     inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
@@ -67,8 +69,8 @@ def main() -> int:
             else:
                 half = N // 2
                 seq = torch.zeros((4, N, T), dtype=torch.float32)
-                seq[:, :half, :] = torch.outer(v[:half], torch.cos(th)).unsqueeze(0)
-                seq[:, half:, :] = torch.outer(v[half:], torch.sin(th)).unsqueeze(0)
+                seq[:, :half, :] = torch.outer(v[:half] * dg, torch.cos(th)).unsqueeze(0)
+                seq[:, half:, :] = torch.outer(v[half:] * dg, torch.sin(th)).unsqueeze(0)
                 hist = torch.zeros((4, T), dtype=torch.long)
                 r, s, _ = run_spont(
                     a.seed, 0.5, 0, 0.0, 0.02, dev, 4,
@@ -82,28 +84,35 @@ def main() -> int:
         return feats, fires
 
     if a.target_fire is None:
-        feats, fires = run_all(a.theta)
+        feats, fires = run_all(a.theta, a.drive_gain or 1.0)
         th_used = a.theta
+        dg_used = a.drive_gain or 1.0
     else:
-        lo, hi, th_used = 0.02, 4.0, a.theta
+        # **AMEND-32**：给 --drive-gain 时二分它（驱动幅度），否则二分 θ
+        lo, hi = 0.05, 8.0
+        cur_v = a.drive_gain if a.drive_gain is not None else 1.0
         best = None
-        for _ in range(10):
-            feats, fires = run_all(th_used)
+        for _ in range(9):
+            if a.drive_gain is not None:
+                feats, fires = run_all(a.theta, cur_v)
+            else:
+                feats, fires = run_all(cur_v, 1.0)
             mf = sum(fires) / len(fires)
+            cand = (mf, cur_v, feats, fires)
             if best is None or abs(mf - a.target_fire) < abs(best[0] - a.target_fire):
-                best = (mf, th_used, feats, fires)
+                best = cand
             if abs(mf - a.target_fire) <= a.tol:
                 break
-            # θ 越大发放越少
-            if mf > a.target_fire:
-                lo = th_used
+            if mf < a.target_fire:
+                lo = cur_v
             else:
-                hi = th_used
-            th_used = 0.5 * (lo + hi)
-        _, th_used, feats, fires = best
+                hi = cur_v
+            cur_v = 0.5 * (lo + hi)
+        _, cur_v, feats, fires = best
+        th_used, dg_used = (a.theta, cur_v) if a.drive_gain is not None else (cur_v, 1.0)
 
     print(
-        f"{a.arm:>8}  N={N}  θ={th_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
+        f"{a.arm:>8}  N={N}  θ={th_used:.3f} dg={dg_used:.3f}  φ-秩 {_eff(torch.stack(feats)):.2f}  "
         f"发放 {min(fires):.4f}-{max(fires):.4f}（均 {sum(fires) / len(fires):.4f}）"
     )
     return 0
