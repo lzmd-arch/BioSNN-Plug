@@ -2575,7 +2575,8 @@ def main() -> int:
     # **7.1 原生世界 / 3.1 工具通道**的状态
     world_text = None
     world_text_off = None
-    world_source = "corpus"  # K-12：世界 token 的来源（corpus / llm-append / llm-long / echo）
+    world_source = "corpus"  # K-12：世界 token 的来源（每纪元重置，见 AMEND-2）
+    world_base = "families"  # AMEND-2：这一纪元的基础输入来源（corpus / pink / families）
     tool_app = 0.0
     tool_trust = 0.5  # 器 50：对工具输出的信任（决定注入多少）
     memory_gain = 0.5  # 器 52：记忆注入的强度
@@ -3703,6 +3704,10 @@ def main() -> int:
                         "signal": round(float(prev_signal), 3),
                     }
                 )
+        # **每纪元都要重置世界标签**（AMEND-2）：`world_source` 原来是粘性的——
+        # 只在分支里改写、从不重置 ⇒ 记的是"最后一次是谁改的"，不是这一纪元的输入。
+        world_base = {"text": "corpus", "pink": "pink"}.get(str(args.world), "families")
+        world_source = "none"
         # ---- **无音区（天空海，2026-11-20）**：外部信号切断 ----
         _silent_now = bool(args.silence or world_pick["silent"])
         if _silent_now:
@@ -6186,6 +6191,9 @@ def main() -> int:
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
+            # **AMEND-2**：`world_base` 是这一纪元的基础输入来源（每纪元重置），
+            # `world_source` 是这一纪元被谁改过（none / silence / echo / llm-*）。
+            "world_base": world_base,
             "world_source": world_source,  # K-12：世界 token 的来源
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)

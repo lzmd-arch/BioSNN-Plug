@@ -68,9 +68,11 @@
 
 ## 五、两条必须写进下一轮前置条件的失败
 
-1. **`--world text` 这条通路是死的**：B 的 `world_source` 全程
-   `silence` 479 / `llm-long` 121 / **`corpus` 0**。
-   ⇒ **FT-4 在任何带这个开关的臂上都无意义**，接世界之前必须先验证 `corpus` 真的出现。
+1. **FT-4 的口径是错的（已更正）**：`world_source` 是**粘性标签**（只在分支里改、从不重置），
+   而 `--world text` 每纪元都从语料 memmap 重新取输入。
+   ⇒ B 的 `corpus 0%` 是**标签**造成的，不是世界没送到；**B 的 FT-4 判决作废**。
+   已加 `world_base`（每纪元重置）与 **FT-4′**（`world_base=="corpus"` ≥ 90%）。
+   详见 [`research/sel/prereg-full14-ab-matrix-amend2.md`](../../research/sel/prereg-full14-ab-matrix-amend2.md)。
 2. **A1 的 E 钉死在 0.050**：`--metab-f-eq 0.05` 对一个发放 0.25 的个体是错的平衡点。
    ⇒ 代谢平衡点必须按**她自己最近的发放**自适应，不能给固定值。
 
