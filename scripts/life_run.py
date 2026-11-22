@@ -983,6 +983,12 @@ def main() -> int:
         help="施密特门控宽度：>0 时启用阈值随 λ 自移动的交替；0 = 关（旧行为）",
     )
     ap.add_argument("--gate-tau", type=float, default=0.0, help="门控的慢变量时间常数")
+    ap.add_argument(
+        "--phase-dim-log",
+        type=int,
+        default=0,
+        help="1 = 额外记录相位分辨的 D（D_phase），**不参与任何控制**（AMEND-14）",
+    )
     ap.add_argument("--gate-hyst", type=float, default=0.0, help="门控阈值随 λ 的移动量（迟滞）")
     ap.add_argument("--stoch-hold", type=int, default=0, help=">0 时门控每 K 步按 Born 规则重采样")
     ap.add_argument("--hormone-tau", type=float, default=0.0, help="激素层时间常数（三层里最慢）")
@@ -994,7 +1000,7 @@ def main() -> int:
         type=int,
         default=0,
         help="**主动休眠**（C-1）：1 = 认她写的 sleep/<epoch>.json。"
-        "睡眠期世界不进输入、端粒消耗降到 30%。0 = 旧行为逐位不变",
+        "睡眠期世界不进输入、端粒消耗降到 30%%。0 = 旧行为逐位不变",
     )
     ap.add_argument(
         "--world-marks",
@@ -1802,9 +1808,10 @@ def main() -> int:
     )
     ap.add_argument(
         "--dim-mode",
-        choices=("hist", "time", "cross"),
+        choices=("hist", "time", "cross", "phase"),
         default="hist",
-        help="D 的系综：hist=同族 8 条；time=历史×时刻；cross=8 族拼 64 样本（m6bz 口径）",
+        help="D 的系综：hist=同族 8 条；time=历史×时刻；cross=8 族拼 64 样本（m6bz 口径）；"
+        "phase=偶相/奇相各算一个样本（2026-11-22，整窗平均会吃掉周期 2 锁相里的信息）",
     )
     ap.add_argument(
         "--fam-order",
@@ -4530,14 +4537,33 @@ def main() -> int:
                         h.mark_event("merge", reason=f"pool {_weak} absorbed")
                 dom_streak = 0
         fam_buf[fam] = rates.detach().cpu()
+        d_phase = None  # 相位分辨 D：只有 --phase-dim-log 1 时才有值（AMEND-14）
         if args.dim_mode == "time":
             d_now = expand_dim_time(snaps)
+        elif args.dim_mode == "phase":
+            # **相位分辨口径**（2026-11-22，预注册 AMEND-14）：整窗平均会把
+            # 周期 2 锁相压成秩 1（见 sweep_results/phase_readout/）。
+            # 每个历史的偶相均值与奇相均值各算一个样本 ⇒ 样本数 2×PER_FAM。
+            # 默认不开；dim_mode 不是 phase 时逐位不变。
+            _s = snaps.float()
+            _ev = _s[:, :, 0::2].mean(dim=2)
+            _od = _s[:, :, 1::2].mean(dim=2)
+            d_now = expand_dim(torch.cat([_ev, _od], dim=0))
         elif args.dim_mode == "cross" and len(fam_buf) >= N_FAMILIES:
             # **m6bz 的口径**：8 个族各一份响应，拼成 64 个样本。
             # 只和同口径的数比——`D` 依赖样本数，跨口径比较作废。
             d_now = expand_dim(torch.cat([fam_buf[k] for k in sorted(fam_buf)]))
         else:
             d_now = expand_dim(rates)
+            if getattr(args, "phase_dim_log", 0):
+                # **只记录、不参与控制**（AMEND-14）：目标 / 病理 / 三态仍读 `d_now`。
+                # 先攒对照数据，免得量纲从 ~2.5 跳到 ~7 就让她一直判越界。
+                _s = snaps.float()
+                d_phase = expand_dim(
+                    torch.cat(
+                        [_s[:, :, 0::2].mean(dim=2), _s[:, :, 1::2].mean(dim=2)], dim=0
+                    )
+                )
         last_d = float(d_now)
         # **早读第二读出**（KRL-1）：与 `--dim-mode time` 同口径（同一条 expand_dim_time），
         # **只差窗口**——一个是末段 REC 步，一个是输入撤去后前 K 步。
@@ -6054,6 +6080,7 @@ def main() -> int:
             "D_split": round(dim_split(z_rc), 6)
             if args.rank_coherence
             else 0.0,  # law=instrument 数值守卫
+            "D_phase": (None if d_phase is None else round(float(d_phase), 6)),
             "T": dtheta,
             "firing": last_firing,
             # **逐神经元与临界性**（2026-11-21）：群体均值会把反相活动抵消成"平"；
