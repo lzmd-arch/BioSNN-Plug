@@ -57,6 +57,29 @@ def own_symbols(values: list[float], scale: float = 1.0) -> str:
     return "".join(out)
 
 
+def own_sentence(values: list[float], scale: float = 1.0, n: int = 8) -> str:
+    """**她的一段话**：把读数扩展成 `n` 个符号。
+
+    与 `own_symbols` 的区别：那个是"一个纪元四个符号"（像指纹），
+    这个是"一段话"——长度 `n` 由调用方按**她自己的状态**给（例如 D 越大说得越长）。
+
+    **仍然是她的数，不是我们的句子**：第 i 位取相邻两个读数的线性插值再量化，
+    没有任何随机数，同状态同长度必然同串。
+    """
+    if not values:
+        return ""
+    n = max(1, int(n))
+    out = []
+    for i in range(n):
+        a = float(values[i % len(values)])
+        b = float(values[(i + 1) % len(values)])
+        t = (i + 1) / (n + 1)
+        x = (a * (1.0 - t) + b * t) / max(float(scale), 1e-12)
+        x = 0.0 if x != x else min(max(x, 0.0), 0.999999)
+        out.append(ALPHABET[int(x * len(ALPHABET))])
+    return "".join(out)
+
+
 def read_text(root: pathlib.Path, n: int = 3) -> str:
     """把她自己最近写的几条压成一句话——**这就是"回响"**。"""
     rows = latest(root, n)

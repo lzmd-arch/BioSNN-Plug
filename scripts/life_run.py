@@ -5489,15 +5489,17 @@ def main() -> int:
                         from scripts.world_marks import own_symbols as _own
 
                         _tf_now = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
-                        _wish = "  " + _own(
-                            [
-                                float(d_now) if isinstance(d_now, (int, float)) else 0.0,
-                                float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
-                                float(last_e) if isinstance(last_e, (int, float)) else 0.0,
-                                _tf_now,
-                            ],
-                            scale=3.0,
-                        )
+                        from scripts.world_marks import own_sentence as _sent
+
+                        _vals = [
+                            float(d_now) if isinstance(d_now, (int, float)) else 0.0,
+                            float(last_firing) if isinstance(last_firing, (int, float)) else 0.0,
+                            float(last_e) if isinstance(last_e, (int, float)) else 0.0,
+                            _tf_now,
+                        ]
+                        # **长度由她自己定**：D 越大，这段话越长（4–40 位）。
+                        _n = 4 + int(max(0.0, min(9.0, float(_vals[0]) if _vals[0] == _vals[0] else 0.0)) * 4)
+                        _wish = "  " + _sent(_vals, scale=3.0, n=_n)
                     except Exception:
                         _wish = ""
                 _body = chr(10).join(
