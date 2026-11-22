@@ -119,6 +119,7 @@ def collect(
     conc: float,
     dev: str,
     verbose: bool = True,
+    adapt_base: float = 0.0,
 ):
     """跑一条延迟曲线的一个点；返回特征、标签、知觉。"""
     net = build_pools(seed, dev, 4, 0.0)
@@ -157,6 +158,7 @@ def collect(
             # **C 臂用 `v_start`（输入期的初值），不是 `v0`**（输入期之后的覆盖）。
             # `v0` 会把本纪元的输入整个丢掉——第一次跑就是那么错的（见 AMEND-3）。
             v_start=(v if arm.startswith("C") else None),
+            adapt_base=float(adapt_base),
             return_state=True,
         )
         r, _s, _early, v_new = out
@@ -194,6 +196,9 @@ def main() -> int:
     ap.add_argument("--delays", type=str, default="64,256,512,1024,2048")
     ap.add_argument("--arms", type=str, default="C,R", help="C=携带末态，R=每纪元重置")
     ap.add_argument("--perm", type=int, default=100)
+    ap.add_argument(
+        "--adapt-base", type=float, default=0.0, help="自适应基线的 κ（B 方案）；0 = 关"
+    )
     ap.add_argument("--quick", action="store_true", help="2 纪元 × 1 档，只验管线")
     ap.add_argument("--out", type=str, default="sweep_results/lang_probe")
     a = ap.parse_args()
@@ -208,7 +213,9 @@ def main() -> int:
     for arm in arms:
         for delay in delays:
             print(f"[{arm}] t_spont={delay}")
-            X6, XN, Per, Y, fire, secs = collect(delay, arm, a.seed, a.epochs, a.batch, a.conc, dev)
+            X6, XN, Per, Y, fire, secs = collect(
+                delay, arm, a.seed, a.epochs, a.batch, a.conc, dev, adapt_base=a.adapt_base
+            )
             # ---- LP-0 仪器自检：知觉必须解得出，随机特征必须在瞎猜 ----
             acc_per = fit_acc(Per, Y)
             g = np.random.default_rng(a.seed + 5)
@@ -219,6 +226,7 @@ def main() -> int:
             accN = fit_acc(XN, Y)
             row = {
                 "arm": arm,
+                "adapt_base": a.adapt_base,
                 "delay": delay,
                 "n": len(Y),
                 "fire": round(fire, 5),

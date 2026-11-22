@@ -173,6 +173,9 @@ def run_spont(
     stdp_trace_tau: float = 0.0,
     stdp_in: float = 0.0,
     v_init: str = "zeros",
+    # **自适应基线（B 方案，2026-11-23）**：每个神经元减掉自己**输入驱动**的慢均值，
+    # 让驱动只保留相对近期水平的变化（"输入永远是新的"）。0 = 关 ⇒ 旧路径逐位不变。
+    adapt_base: float = 0.0,
     v_start: torch.Tensor | None = None,
     record_phase: str = "spont",
     early_out: list | None = None,  # 早读旁路：调用方给的 list，收前 early_len 步的快照
@@ -357,6 +360,7 @@ def run_spont(
     else:
         v = torch.zeros((B, N), device=dev)
     z = torch.zeros((B, N), device=dev)
+    _abase = None  # 自适应基线的慢均值（B 方案）；`adapt_base=0` 时恒为 None
     # 复值路径的第二个分量；omega=None 时全是 None，下面每个分支都不会进。
     # **守卫写在分支外面**：写在 `if omega is not None:` 里面时 `_cwx` 已被赋值，
     # 条件恒假——这个 bug 是反例测试抓出来的（tests/test_complex_guards.py）。
@@ -581,6 +585,14 @@ def run_spont(
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
             # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
             cur = cur - cur.mean(dim=1, keepdim=True)
+        if adapt_base > 0.0:
+            # **B 方案**：驱动减慢均值 ⇒ 常数驱动不产生持续电流，输入只以"变化"的形式进入。
+            # 首次以当前 cur 为基线（否则第一步会看到一个巨大的负跳变）。
+            if _abase is None:
+                _abase = cur.detach().clone()
+            else:
+                _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
+            cur = cur - _abase
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
@@ -898,6 +910,14 @@ def run_spont(
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
             # 这一项就是对着它来的：参考锚在她自己的群体活动上，不是外物。
             cur = cur - cur.mean(dim=1, keepdim=True)
+        if adapt_base > 0.0:
+            # **B 方案**：驱动减慢均值 ⇒ 常数驱动不产生持续电流，输入只以"变化"的形式进入。
+            # 首次以当前 cur 为基线（否则第一步会看到一个巨大的负跳变）。
+            if _abase is None:
+                _abase = cur.detach().clone()
+            else:
+                _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
+            cur = cur - _abase
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
