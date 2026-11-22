@@ -108,6 +108,7 @@ BOOKS = [
     },
     {
         "id": "rustbook",
+        "kind": "开放许可",
         "title": "Rust 程序设计语言（中文版）",
         "author": "Steve Klabnik / Carol Nichols；中文翻译社区",
         "era": "当代",
@@ -119,6 +120,7 @@ BOOKS = [
     },
     {
         "id": "pytutorial",
+        "kind": "开放许可",
         "title": "Python 教程（官方文档中文版）",
         "author": "Python Software Foundation",
         "era": "当代",
@@ -264,11 +266,13 @@ def fetch_page(title: str, retries: int = 6) -> str:
 
 
 def fetch_raw(title: str, retries: int = 6) -> str:
+    # **必须是 `index.php?action=raw`**：`api.php?action=raw` 会回一整页 HTML（实测踩到）
     q = urllib.parse.urlencode({"title": title, "action": "raw"})
+    raw_base = "https://zh.wikisource.org/w/index.php"
     last: Exception | None = None
     for i in range(retries):
         try:
-            req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": UA})
+            req = urllib.request.Request(f"{raw_base}?{q}", headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read().decode("utf-8", errors="replace")
         except Exception as e:
@@ -280,10 +284,16 @@ def fetch_raw(title: str, retries: int = 6) -> str:
 def list_subpages(title: str) -> list[str]:
     """维基文库的索引页：把 `[[标题/子页]]` 收进来（按出现顺序、去重）。"""
     raw = fetch_raw(title)
-    pat = re.compile(r"\[\[(" + re.escape(title) + r"/[^|\]]+)")
+    # 两种写法都要认：`[[标题/子页|字]]` 与**相对链接** `[[/子页|字]]`（天工開物就是后者）
+    pat_abs = re.compile(r"\[\[(" + re.escape(title) + r"/[^|\]]+)")
+    pat_rel = re.compile(r"\[\[/([^|\]]+)")
     out: list[str] = []
-    for m in pat.finditer(raw):
+    for m in pat_abs.finditer(raw):
         x = m.group(1).strip()
+        if x not in out:
+            out.append(x)
+    for m in pat_rel.finditer(raw):
+        x = f"{title}/{m.group(1).strip()}"
         if x not in out:
             out.append(x)
     return out
@@ -366,8 +376,10 @@ def build(root: pathlib.Path, check: bool = False, reuse: bool = False) -> int:
     for b in BOOKS:
         p = root / "books" / f"{b['id']}.txt"
         src_kind = str(b.get("source", "wikisource"))
+        _loaded = False
         if check or (reuse and p.exists() and p.stat().st_size > 0):
             text = p.read_text(encoding="utf-8")
+            _loaded = True
         elif src_kind == "github_md":
             text = github_book(str(b["repo"]), str(b.get("path", "src")))
         elif src_kind == "html":
@@ -376,6 +388,9 @@ def build(root: pathlib.Path, check: bool = False, reuse: bool = False) -> int:
             text = "\n\n".join(clean_html(fetch_page(x)) for x in list_subpages(b["pages"][0]))
         else:
             text = "\n\n".join(clean_html(fetch_page(x)) for x in b["pages"])
+        # **写盘只在这里**（2026-11-23 踩过）：写盘原来只挂在最后一个 `else` 分支里，
+        # 结果 github/html/索引三种来源的文字算出来却没写文件，目录里却记着字数。
+        if not check and not _loaded and text:
             p.write_text(text, encoding="utf-8", newline="\n")
         cat.append(
             {
@@ -383,12 +398,12 @@ def build(root: pathlib.Path, check: bool = False, reuse: bool = False) -> int:
                 "title": b["title"],
                 "author": b["author"],
                 "era": b["era"],
-                "kind": "公有领域古籍",
+                "kind": b.get("kind", "公有领域古籍"),
                 "license": b["license"],
                 "file": f"books/{b['id']}.txt",
                 "chars": len(text),
                 "sha256": sha(text),
-                "wikisource_pages": b["pages"],
+                "wikisource_pages": b.get("pages", []),
                 "fetched": None if check else now,
             }
         )
