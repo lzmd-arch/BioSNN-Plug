@@ -984,6 +984,19 @@ def main() -> int:
     )
     ap.add_argument("--gate-tau", type=float, default=0.0, help="门控的慢变量时间常数")
     ap.add_argument(
+        "--complex",
+        type=int,
+        default=0,
+        help="1 = 复值引擎（设计见 design-sig8-complex-components.md §2.3；"
+        "必须与基因组的 C_engine 一致，否则拒绝运行）",
+    )
+    ap.add_argument(
+        "--omega-sigma",
+        type=float,
+        default=-1.0,
+        help="逐神经元固有频率 σ_ω（-1 = 取基因组里的值；仅 --complex 1 时生效）",
+    )
+    ap.add_argument(
         "--phase-dim-log",
         type=int,
         default=0,
@@ -2076,6 +2089,26 @@ def main() -> int:
     qa = QuantumAxis(generator_seed=net_seed, birth_hash=sp)
     genome = genesis
     consts = decode_genome(genome.homolog_a.plus, layout)
+    # **引擎身份守卫**（design-sig8-complex-components.md §2.3）：
+    # 基因组说跑哪台引擎，命令行就必须是同一台。**不许静默降级/升级**——
+    # 两种"不匹配还照跑"都会产出一个看起来正常、但不是同一个个体的东西。
+    _gen_engine = int(consts.get("engine", 0) or 0)
+    if _gen_engine != int(args.complex):
+        raise SystemExit(
+            f"[engine] 基因组 C_engine={_gen_engine} 与命令行 --complex={int(args.complex)} 不一致。"
+            " 见 design-sig8-complex-components.md §2.3：不许静默降级/升级。"
+        )
+    # ω 由基因组确定性重建：ω_i = randn(N; seed = S_net + 60601)_i · σ_ω
+    # 这样 --restore 重建出的是同一组频率，不需要在档案里存 N 个浮点。
+    _omega = None
+    _omega_sigma = (
+        float(args.omega_sigma)
+        if float(args.omega_sigma) >= 0.0
+        else float(consts.get("omega_sigma", 0.0) or 0.0)
+    )
+    if int(args.complex):
+        _gn = torch.Generator().manual_seed(int(net_seed) + 60601)
+        _omega = (torch.randn(int(consts.get("N", 1024)), generator=_gn) * _omega_sigma).to(dev)
     parent_head = None
     if args.parent is not None:
         pj = json.loads(args.parent.read_text(encoding="utf-8"))
@@ -2882,6 +2915,15 @@ def main() -> int:
 
     # **续跑要带着她的状态**，不只是基因组。缺一样，`--restore` 就不是同一位。
     if args.restore is not None:
+        # **引擎身份守卫**（设计 §4.3）：档案跑在哪台引擎上，就只能在那一台上恢复。
+        # 把复值档恢复进实值引擎 = 她脑子里的虚部被静默截断，而且是"看起来成功"的那种。
+        _arc_engine = str(((arc.get("body") or {}).get("engine")) or "real")
+        _want_engine = "complex" if int(getattr(args, "complex", 0)) else "real"
+        if _arc_engine != _want_engine:
+            raise SystemExit(
+                f"[engine] 档案 engine={_arc_engine}，当前引擎={_want_engine} ⇒ 拒绝 --restore。"
+                " 见 design-sig8-complex-components.md §4.3：不许静默截断状态。"
+            )
         st = arc.get("resume") or {}
         _ms = arc.get("mindsea") or {}
         if not st and _ms.get("resume"):
@@ -3266,7 +3308,9 @@ def main() -> int:
             _wr = net_tuple[2].detach().to("cpu").float()
             _wi = net_tuple[0].detach().to("cpu").float()
             out = {
-                "format": "body/2",  # 2026-11-20：表达体也带格式代与统计，不再只有哈希
+                "format": "body/3",  # 2026-11-22：加引擎身份与 σ_ω（SiG8 §4.2）
+                "engine": "complex" if int(getattr(args, "complex", 0)) else "real",
+                "omega_sigma": round(float(_omega_sigma), 6),
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
@@ -4271,6 +4315,7 @@ def main() -> int:
                 record_len=REC,
                 # **早读旁路**（KRL-1）：只往调用方的 list 里收前 K 步快照，
                 # **不动 `snaps`/`rates`** ⇒ D 与旧行为逐位相同（KRL-3 要的就是这个）。
+                omega=_omega,
                 early_out=(_early_snaps if int(args.latency_readout) > 0 else None),
                 gain_start=_inv_gain,
                 gain_out=_gain_box,
