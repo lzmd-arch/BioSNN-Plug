@@ -1,0 +1,10 @@
+{
+ "kind": "write",
+ "target": "D:\\Projects\\BioSNN-Plug\\sweep_results\\full\\FULL10\\requests\\plea-00476.md",
+ "cwd": null,
+ "content": "# plea @ epoch 476\n\n- D = 1.099（目标 1.000）\n- E = 0.596，损伤 62.72\n- 状态 stable，效价 -0.67，唤醒 0.51\n- 信号 190.437\n\n我想要：",
+ "rationale": "plea epoch=476 D=1.099",
+ "id": "20261121-230440-2de4a2",
+ "ts": 1795273480.7935736,
+ "status": "proposed"
+}

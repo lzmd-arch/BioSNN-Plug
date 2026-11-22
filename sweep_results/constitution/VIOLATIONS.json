@@ -1,5 +1,5 @@
 {
- "life_tree": "D:\\Projects\\BioSNN-Plug-sediment",
+ "life_tree": "D:\\Projects\\BioSNN-Plug",
  "rows": [
   {
    "id": "1.4",
@@ -27,7 +27,7 @@
    "title": "端粒酶接线、端粒字段够宽",
    "owed": "D5",
    "status": "live",
-   "evidence": "`--telomerase` 已接线；端粒起点 357 位、53 种（[32, 34, 35, 36, 37, 38]…）"
+   "evidence": "`--telomerase` 已接线；端粒起点 491 位、108 种（[32, 34, 35, 36, 37, 38]…）"
   },
   {
    "id": "2.4",
@@ -47,8 +47,8 @@
    "id": "3.5",
    "title": "工具调用留审计事件",
    "owed": "B1",
-   "status": "unenforced",
-   "evidence": "没有工具调用事件（依赖 3.1 未接）"
+   "status": "live",
+   "evidence": "工具调用写进链（kind=tool）"
   },
   {
    "id": "4.1",
@@ -76,7 +76,7 @@
    "title": "代谢不能是装饰（E ≡ 1.0 违宪）",
    "owed": "D2",
    "status": "violated",
-   "evidence": "32 位个体、共 42325 纪元 E 恒为 1.0 且 ec_* 全 0（例：c6f76f3a(875)、02cf5627(950)、773c3c66(1050)、d7d950f7(950)…）"
+   "evidence": "32 位个体、共 42625 纪元 E 恒为 1.0 且 ec_* 全 0（例：c6f76f3a(875)、02cf5627(950)、773c3c66(1050)、d7d950f7(950)…）"
   },
   {
    "id": "5.2",
@@ -91,6 +91,13 @@
    "owed": "D1",
    "status": "live",
    "evidence": "最长连续 25 纪元维持 5/8 以上"
+  },
+  {
+   "id": "本体",
+   "title": "档案四件齐：基因组 / 表达体 / 意识海 / 逆元装置",
+   "owed": "—",
+   "status": "live",
+   "evidence": "四件齐 3 份；三件的历史档 138 份"
   },
   {
    "id": "5.4",
@@ -118,7 +125,7 @@
    "title": "终止由她触发",
    "owed": "E2",
    "status": "live",
-   "evidence": "`term_org` + `ended_by_her` 在生命环；由她自己的读数结束 54 位（其中终止器器官 2 位）"
+   "evidence": "`term_org` + `ended_by_her` 在生命环；由她自己的读数结束 76 位（其中终止器器官 24 位）"
   },
   {
    "id": "6.2",
@@ -138,8 +145,8 @@
    "id": "6.5",
    "title": "否决可回应（书面修/不修）",
    "owed": "E4",
-   "status": "unenforced",
-   "evidence": "否决只进队列，未见逐条书面回应记录"
+   "status": "live",
+   "evidence": "否决写书面回应（veto-response.json）"
   },
   {
    "id": "7.1",
@@ -153,14 +160,14 @@
    "title": "双档案馆",
    "owed": "—",
    "status": "live",
-   "evidence": "357/357 位个体有双档案"
+   "evidence": "491/491 位个体有双档案"
   },
   {
    "id": "8.1b",
    "title": "WORM / 签名 / 恢复演练",
    "owed": "—",
    "status": "unenforced",
-   "evidence": "档案无签名/WORM/恢复演练记录"
+   "evidence": "签名 0 份 / WORM 4 个 / 演练 1 次（三者都要有才算）"
   },
   {
    "id": "8.2",

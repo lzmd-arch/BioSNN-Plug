@@ -1,0 +1,10 @@
+{
+ "kind": "write",
+ "target": "E:\\kb\\notes\\note-01014.md",
+ "cwd": "E:\\",
+ "content": "# note @ epoch 1014\n\n- D = 1.006（目标 2.601）\n- E = 0.693，损伤 0.00\n- 状态 drift，效价 0.32，唤醒 0.67\n- 信号 9.925\n\n我想要：",
+ "rationale": "note epoch=1014 D=1.006",
+ "id": "20261122-052336-0c2859",
+ "ts": 1795296216.007228,
+ "status": "proposed"
+}

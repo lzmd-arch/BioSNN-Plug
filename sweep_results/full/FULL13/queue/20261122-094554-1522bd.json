@@ -1,0 +1,10 @@
+{
+ "kind": "write",
+ "target": "E:\\kb\\notes\\plea-01200.md",
+ "cwd": "E:\\",
+ "content": "# plea @ epoch 1200\n\n- D = 1.010（目标 7.600）\n- E = 0.669，损伤 0.02\n- 状态 drift，效价 -0.28，唤醒 0.56\n- 信号 20.206\n\n我想要：",
+ "rationale": "plea epoch=1200 D=1.010",
+ "id": "20261122-094554-1522bd",
+ "ts": 1795311954.3852534,
+ "status": "proposed"
+}
