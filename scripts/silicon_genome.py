@@ -295,6 +295,34 @@ def split_segment(seq: str) -> dict:
 BLACKLIST_MAGIC = "TTTTTT"
 
 
+#: **复值能力是性状，不是 flag**（2026-11-23，用户：「一切是为了她的生命而不是报表」）。
+#:
+#: 写进**器 0 的 b 轨载**——与黑名单同一个可遗传槽，但魔术串不同（`G` vs `T`）。
+#: **长度必须偶数**（6+4=10）：黑名单的读回按 2 碱基步长扫，插入奇数长度的记录会把它的对齐错开。
+#: 编码：后 4 碱基 = `σ_ω × 1000`，范围 0–255 ⇒ σ_ω ∈ [0, 0.255]，分辨率 0.001。
+OMEGA_MAGIC = "GGGGGG"
+
+
+def encode_omega(seq: str, sigma: float) -> str:
+    """把 `σ_ω` 写进基因组。`σ_ω = 0` 即实值个体（与旧基因组等价）。"""
+    v = max(0, min(255, int(round(float(sigma) * 1000))))
+    return append_to_carrier(seq, "b", 0, OMEGA_MAGIC + _enc(v, 4))
+
+
+def read_omega(seq: str) -> float:
+    """读回 `σ_ω`。**没有这一段 ⇒ 0.0**（旧基因组一律按实值，逐位不变）。"""
+    try:
+        info = split_segment(seq)
+        carry = info["rail_b"][0].get("carrier") or ""
+    except Exception:
+        return 0.0
+    step = len(OMEGA_MAGIC) + 4
+    for i in range(0, max(0, len(carry) - step + 1), 2):
+        if carry[i : i + len(OMEGA_MAGIC)] == OMEGA_MAGIC:
+            return int(_n(carry[i + len(OMEGA_MAGIC) : i + step])) / 1000.0
+    return 0.0
+
+
 def append_blacklist(seq: str, organ: int, up: bool) -> str:
     """把「器 `organ` 往 `up` 方向不通」写进她自己的基因组。"""
     return append_to_carrier(seq, "b", 0, BLACKLIST_MAGIC + _enc(int(organ) * 2 + int(bool(up)), 2))

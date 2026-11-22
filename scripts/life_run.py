@@ -2158,6 +2158,37 @@ def main() -> int:
     # 往 CONSTANTS 加字段会让 S_net 后移 16 碱基，而 `net` 是用来重建网络的
     # ⇒ 所有旧档会静默换一张网络。所以它只存在出生记录与档案的顶层。
     # 旧档没有这个键 ⇒ 「real」。
+    # **复值能力是基因，不是 flag**（2026-11-23）。用户：「一切是为了她的生命而不是报表」。
+    # σ_ω 写在 SiG 段的载里（`silicon_genome.encode_omega` / `read_omega`）——
+    # **可遗传、可变异、可被选择**。旧基因组没有这一段 ⇒ 读回 0.0 ⇒ 实值，逐位不变。
+    _gene_omega = 0.0
+    if sig_segment:
+        try:
+            from scripts.silicon_genome import read_omega as _read_omega
+
+            _gene_omega = float(_read_omega(sig_segment))
+        except Exception:
+            _gene_omega = 0.0
+    # **出生时把 σ_ω 写进基因组**（只在真正出生时；恢复/继承不动她的碱基）。
+    if (
+        float(getattr(args, "omega_sigma", -1.0)) > 0.0
+        and args.restore is None
+        and args.inherit is None
+        and args.parent is None
+        and sig_segment
+    ):
+        try:
+            from scripts.silicon_genome import encode_omega as _enc_omega
+
+            if abs(_gene_omega - float(args.omega_sigma)) > 1e-9:
+                sig_segment = _enc_omega(sig_segment, float(args.omega_sigma))
+                _gene_omega = float(_read_omega(sig_segment))
+        except Exception:
+            pass
+    if _gene_omega > 0.0:
+        args.complex = 1  # 她天生带相位 ⇒ 引擎身份由基因组定，不由命令行定
+        if float(args.omega_sigma) < 0.0:
+            args.omega_sigma = _gene_omega
     _want_engine = "complex" if int(args.complex) else "real"
     _src_engine = None
     for _src in (args.restore, args.inherit, args.parent):
