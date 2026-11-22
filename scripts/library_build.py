@@ -79,6 +79,70 @@ BOOKS = [
         "license": "公有领域（作者逝世逾 1400 年；维基文库转录）",
         "pages": ["千字文"],
     },
+    {
+        "id": "tiangong",
+        "title": "天工開物",
+        "author": "宋應星",
+        "era": "明（1637）",
+        "source": "wikisource_index",
+        "license": "公有领域（作者逝世逾 380 年；维基文库转录）",
+        "pages": ["天工開物"],
+    },
+    {
+        "id": "jiuzhang",
+        "title": "九章算術",
+        "author": "佚名（漢代）",
+        "era": "漢",
+        "source": "wikisource",
+        "license": "公有领域（作者不可考，逾 1800 年；维基文库转录）",
+        "pages": ["九章算術"],
+    },
+    {
+        "id": "mengxi",
+        "title": "夢溪筆談",
+        "author": "沈括",
+        "era": "北宋",
+        "source": "wikisource_index",
+        "license": "公有领域（作者逝世逾 900 年；维基文库转录）",
+        "pages": ["夢溪筆談"],
+    },
+    {
+        "id": "rustbook",
+        "title": "Rust 程序设计语言（中文版）",
+        "author": "Steve Klabnik / Carol Nichols；中文翻译社区",
+        "era": "当代",
+        "source": "github_md",
+        "repo": "rust-lang-cn/book-cn",
+        "path": "src",
+        "license": "MIT OR Apache-2.0（原文，中译同许可）",
+        "url": "https://github.com/rust-lang-cn/book-cn",
+    },
+    {
+        "id": "pytutorial",
+        "title": "Python 教程（官方文档中文版）",
+        "author": "Python Software Foundation",
+        "era": "当代",
+        "source": "html",
+        "license": "Python Software Foundation License（可附版权声明转载）",
+        "url": "https://docs.python.org/zh-cn/3/tutorial/",
+        "pages": [
+            "appetite",
+            "interpreter",
+            "introduction",
+            "controlflow",
+            "datastructures",
+            "modules",
+            "inputoutput",
+            "errors",
+            "classes",
+            "stdlib",
+            "stdlib2",
+            "venv",
+            "whatnow",
+            "interactive",
+            "floatingpoint",
+        ],
+    },
 ]
 
 #: 我们自写的条目（**不是引文**）。每条都写明"自写"，可在仓里核对。
@@ -187,14 +251,93 @@ def fetch_page(title: str, retries: int = 6) -> str:
     last: Exception | None = None
     for i in range(retries):
         try:
+            time.sleep(2.0)  # 维基文库限流很严：实测 20 个快速请求就 429
             req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=60) as r:
                 d = json.loads(r.read().decode("utf-8"))
             return str(d["parse"]["text"])
-        except Exception as e:  # 网络抖动 / TLS 断流
+        except Exception as e:  # 网络抖动 / TLS 断流 / 429
+            last = e
+            code = getattr(e, "code", 0)
+            time.sleep(30 + 10 * i if code == 429 else 2 + 3 * i)
+    raise RuntimeError(f"抓取失败 {title}: {last}")
+
+
+def fetch_raw(title: str, retries: int = 6) -> str:
+    q = urllib.parse.urlencode({"title": title, "action": "raw"})
+    last: Exception | None = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read().decode("utf-8", errors="replace")
+        except Exception as e:
             last = e
             time.sleep(2 + 3 * i)
-    raise RuntimeError(f"抓取失败 {title}: {last}")
+    raise RuntimeError(f"抓取失败(raw) {title}: {last}")
+
+
+def list_subpages(title: str) -> list[str]:
+    """维基文库的索引页：把 `[[标题/子页]]` 收进来（按出现顺序、去重）。"""
+    raw = fetch_raw(title)
+    pat = re.compile(r"\[\[(" + re.escape(title) + r"/[^|\]]+)")
+    out: list[str] = []
+    for m in pat.finditer(raw):
+        x = m.group(1).strip()
+        if x not in out:
+            out.append(x)
+    return out
+
+
+def fetch_url(url: str, retries: int = 6) -> str:
+    last: Exception | None = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read().decode("utf-8", errors="replace")
+        except Exception as e:
+            last = e
+            time.sleep(2 + 3 * i)
+    raise RuntimeError(f"抓取失败(url) {url}: {last}")
+
+
+def clean_md(s: str) -> str:
+    s = s.replace("\r\n", "\n")
+    s = re.sub(r"^\[[^\]]*\]:.*$", "", s, flags=re.M)  # 引用式链接定义
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)  # 图片
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)  # 行内链接 → 文字
+    s = re.sub(r"^#{1,6}\s*", "", s, flags=re.M)  # 标题标记
+    s = re.sub(r"`{1,3}", "", s)  # 代码围栏/行内代码标记
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip() + "\n"
+
+
+def github_book(repo: str, sub: str) -> str:
+    """GitHub 上的 Markdown 书：从 SUMMARY.md 读章节目录，逐章抓。"""
+    summ = fetch_url(f"https://raw.githubusercontent.com/{repo}/master/{sub}/SUMMARY.md")
+    files = re.findall(r"\]\(([^)]+\.md)\)", summ)
+    out, seen = [], set()
+    for f in files:
+        if f in seen:
+            continue
+        seen.add(f)
+        try:
+            out.append(
+                clean_md(fetch_url(f"https://raw.githubusercontent.com/{repo}/master/{sub}/{f}"))
+            )
+        except Exception as e:
+            print(f"    ⚠ 跳过 {f}: {e}")
+    return "\n\n".join(out)
+
+
+def html_main(url: str) -> str:
+    """网页正文：取第一处 `<section id=` 到最后一个 `</section>`（去掉导航与页脚）。"""
+    h = fetch_url(url)
+    i, j = h.find("<section id="), h.rfind("</section>")
+    if i >= 0 and j > i:
+        h = h[i : j + len("</section>")]
+    return clean_html(h)
 
 
 def sha(s: str) -> str:
@@ -214,7 +357,7 @@ def build_schedule(cat: list[dict], written: list[dict], epochs: int = 600, span
     return rows
 
 
-def build(root: pathlib.Path, check: bool = False) -> int:
+def build(root: pathlib.Path, check: bool = False, reuse: bool = False) -> int:
     (root / "books").mkdir(parents=True, exist_ok=True)
     (root / "written").mkdir(parents=True, exist_ok=True)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -222,8 +365,15 @@ def build(root: pathlib.Path, check: bool = False) -> int:
     src = ["# 来源账", "", "每一本的出处、许可、抓取时间与 sha256。", ""]
     for b in BOOKS:
         p = root / "books" / f"{b['id']}.txt"
-        if check:
+        src_kind = str(b.get("source", "wikisource"))
+        if check or (reuse and p.exists() and p.stat().st_size > 0):
             text = p.read_text(encoding="utf-8")
+        elif src_kind == "github_md":
+            text = github_book(str(b["repo"]), str(b.get("path", "src")))
+        elif src_kind == "html":
+            text = "\n\n".join(html_main(f"{b['url']}{x}.html") for x in b["pages"])
+        elif src_kind == "wikisource_index":
+            text = "\n\n".join(clean_html(fetch_page(x)) for x in list_subpages(b["pages"][0]))
         else:
             text = "\n\n".join(clean_html(fetch_page(x)) for x in b["pages"])
             p.write_text(text, encoding="utf-8", newline="\n")
@@ -249,10 +399,15 @@ def build(root: pathlib.Path, check: bool = False) -> int:
             f"- 许可：{b['license']}",
             f"- sha256：`{sha(text)}`",
         ]
-        src += [
-            f"- 页面：https://zh.wikisource.org/wiki/{urllib.parse.quote(x.replace(' ', '_'))}"
-            for x in b["pages"]
-        ]
+        if b.get("url"):
+            src.append(f"- 来源：{b['url']}")
+        elif b.get("repo"):
+            src.append(f"- 来源：https://github.com/{b['repo']}")
+        else:
+            src += [
+                f"- 页面：https://zh.wikisource.org/wiki/{urllib.parse.quote(x.replace(' ', '_'))}"
+                for x in b["pages"]
+            ]
         src.append("")
 
     written = []
@@ -341,8 +496,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="E:/library")
     ap.add_argument("--check", action="store_true", help="只校验（不抓网络）")
+    ap.add_argument(
+        "--reuse", action="store_true", help="已有的书直接读文件，只补缺失的（增量重建）"
+    )
     a = ap.parse_args()
-    return build(pathlib.Path(a.root), a.check)
+    return build(pathlib.Path(a.root), a.check, a.reuse)
 
 
 if __name__ == "__main__":
