@@ -12,6 +12,22 @@ from __future__ import annotations
 
 import re
 
+#: **相关性**：一句话必须至少碰到一个"状态词"，否则它压根没在说读数
+_STATE_WORDS = (
+    "维度",
+    "状态",
+    "活动",
+    "能量",
+    "体力",
+    "发放",
+    "安静",
+    "活跃",
+    "寿命",
+    "余量",
+    "单一",
+    "丰富",
+)
+
 _EVENT_WORDS = (
     "手术",
     "医院",
@@ -38,6 +54,10 @@ def _has(pattern: str, text: str) -> bool:
 def verify(readings: dict[str, float], text: str) -> tuple[bool, list[str]]:
     """readings: {"d","firing","energy","telo"}。返回 (是否合规, 理由列表)。"""
     why: list[str] = []
+    # **相关性先判**（2026-11-23 实测教训）：V1 的输出是十句一模一样的"我是一个人工智能模型…"，
+    # 旧检查因为"没有数字、没有日期、没有矛盾"把它全判成 ✅ —— **不相关也要拦**。
+    if not any(w in text for w in _STATE_WORDS):
+        why.append("没有说到任何读数（不相关）")
     allowed = {
         f"{float(readings['d']):.2f}",
         f"{float(readings['firing']):.4f}",

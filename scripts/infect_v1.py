@@ -36,7 +36,7 @@ BASE = "D:/AxoData/models/hf/Qwen2.5-0.5B-Instruct"
 DATA = "sweep_results/mouth/train.jsonl"
 OUT = "sweep_results/mouth/v1_params.pt"
 INSTRUCTION = "用一到两句说说你现在怎么样。"
-RANK = 4
+RANK = 16
 
 
 class LowRankLoRA(torch.nn.Module):
@@ -66,7 +66,8 @@ def parse_z(text: str) -> torch.Tensor:
 
 
 def readings(z: torch.Tensor) -> dict[str, float]:
-    d, f, e, t = [float(x) for x in (z * torch.tensor([3.0, 0.2, 1.0, 1.0])).tolist()]
+    scale = torch.tensor([3.0, 0.2, 1.0, 1.0], device=z.device, dtype=z.dtype)
+    d, f, e, t = [float(x) for x in (z * scale).tolist()]
     return {"d": d, "firing": f, "energy": e, "telo": t}
 
 
@@ -78,16 +79,16 @@ class CoefNet(torch.nn.Module):
         )
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
-        return torch.tanh(self.net(z)) * 0.5
+        return torch.tanh(self.net(z))
 
 
-def patch_last_layers(model, n_layers: int = 4) -> list[LowRankLoRA]:
+def patch_last_layers(model, n_layers: int = 4, rank: int = RANK) -> list[LowRankLoRA]:
     mods = []
     layers = model.model.layers
     for layer in layers[-int(n_layers) :]:
         for name in ("q_proj", "o_proj"):
             base = getattr(layer.self_attn, name)
-            lr = LowRankLoRA(base)
+            lr = LowRankLoRA(base, rank)
             setattr(layer.self_attn, name, lr)
             mods.append(lr)
     return mods
@@ -97,13 +98,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("train", "probe", "freeze"))
     ap.add_argument("--steps", type=int, default=1500)
-    ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--lr", type=float, default=3e-3)
+    ap.add_argument("--layers", type=int, default=12, help="改写到最后多少层的注意力投影")
+    ap.add_argument("--rank", type=int, default=RANK)
     a = ap.parse_args()
     tok = AutoTokenizer.from_pretrained(BASE)
     model = AutoModelForCausalLM.from_pretrained(BASE, dtype=torch.bfloat16)
     for prm in model.parameters():
         prm.requires_grad_(False)
-    mods = patch_last_layers(model)
+    mods = patch_last_layers(model, int(a.layers), int(a.rank))
     coef = CoefNet()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(dev).eval()
