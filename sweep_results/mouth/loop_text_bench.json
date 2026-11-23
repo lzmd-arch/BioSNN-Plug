@@ -1,0 +1,282 @@
+[
+ {
+  "arm": "loop",
+  "epoch": 0,
+  "D": 2.0135,
+  "firing": 0.19564,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 1,
+  "D": 1.8954,
+  "firing": 0.24745,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 2,
+  "D": 1.9144,
+  "firing": 0.26666,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 3,
+  "D": 1.9073,
+  "firing": 0.27747,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 4,
+  "D": 1.8879,
+  "firing": 0.28197,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 5,
+  "D": 1.8802,
+  "firing": 0.28377,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 6,
+  "D": 1.887,
+  "firing": 0.28424,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 7,
+  "D": 1.8906,
+  "firing": 0.28515,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 8,
+  "D": 1.8967,
+  "firing": 0.2858,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 9,
+  "D": 1.9027,
+  "firing": 0.2863,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 10,
+  "D": 1.9054,
+  "firing": 0.28655,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 11,
+  "D": 1.9055,
+  "firing": 0.28647,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 12,
+  "D": 1.9068,
+  "firing": 0.28651,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 13,
+  "D": 1.9055,
+  "firing": 0.28728,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 14,
+  "D": 1.9071,
+  "firing": 0.28754,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 15,
+  "D": 1.9072,
+  "firing": 0.28755,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 16,
+  "D": 1.9077,
+  "firing": 0.28751,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 17,
+  "D": 1.9073,
+  "firing": 0.28749,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 18,
+  "D": 1.9083,
+  "firing": 0.28743,
+  "said": 15
+ },
+ {
+  "arm": "loop",
+  "epoch": 19,
+  "D": 1.9084,
+  "firing": 0.28744,
+  "said": 15
+ },
+ {
+  "arm": "fixed",
+  "epoch": 0,
+  "D": 2.0135,
+  "firing": 0.19564,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 1,
+  "D": 1.8936,
+  "firing": 0.24772,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 2,
+  "D": 1.9156,
+  "firing": 0.26667,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 3,
+  "D": 1.903,
+  "firing": 0.27784,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 4,
+  "D": 1.8841,
+  "firing": 0.28296,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 5,
+  "D": 1.8753,
+  "firing": 0.28495,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 6,
+  "D": 1.8791,
+  "firing": 0.28514,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 7,
+  "D": 1.8803,
+  "firing": 0.28629,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 8,
+  "D": 1.8862,
+  "firing": 0.28711,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 9,
+  "D": 1.8941,
+  "firing": 0.2875,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 10,
+  "D": 1.8959,
+  "firing": 0.28767,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 11,
+  "D": 1.8946,
+  "firing": 0.28779,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 12,
+  "D": 1.8956,
+  "firing": 0.28771,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 13,
+  "D": 1.8962,
+  "firing": 0.28764,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 14,
+  "D": 1.8961,
+  "firing": 0.28774,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 15,
+  "D": 1.8954,
+  "firing": 0.28809,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 16,
+  "D": 1.8997,
+  "firing": 0.28869,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 17,
+  "D": 1.8985,
+  "firing": 0.28878,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 18,
+  "D": 1.898,
+  "firing": 0.28881,
+  "said": 14
+ },
+ {
+  "arm": "fixed",
+  "epoch": 19,
+  "D": 1.8983,
+  "firing": 0.28873,
+  "said": 14
+ }
+]
