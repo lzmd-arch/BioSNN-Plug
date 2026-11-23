@@ -56,6 +56,7 @@ static W_IN: &[u8] = include_bytes!("../individual/w_in.f32");
 static W_REC: &[u8] = include_bytes!("../individual/w_rec.f32");
 static PRE: &[u8] = include_bytes!("../individual/pre_index.i32");
 static POOL: &[u8] = include_bytes!("../individual/pool.i32");
+static WORLD: &[u8] = include_bytes!("../assets/world.bin");
 
 fn f32_at(buf: &[u8], i: usize) -> f32 {
     let b = &buf[i * 4..i * 4 + 4];
@@ -162,6 +163,28 @@ impl Engine {
 }
 
 
+
+/// 世界地图页：240×135 单色位图（Natural Earth）+ 她的家（南昌，像素 197,45）
+fn draw_map(dsp: &mut impl DrawTarget<Color = Rgb565>) {
+    use embedded_graphics::Pixel;
+    let land = Rgb565::new(6, 20, 8);
+    let sea = Rgb565::new(0, 2, 6);
+    let _ = dsp.draw_iter((0..135).flat_map(|py| {
+        (0..240).map(move |px| {
+            let idx = py * 240 + px;
+            let on = WORLD[idx >> 3] & (0x80 >> (idx & 7)) != 0;
+            Pixel(Point::new(px as i32, py as i32), if on { land } else { sea })
+        })
+    }));
+    // 十字标记（南昌）
+    let (hx, hy) = (197_i32, 45_i32);
+    let red = Rgb565::RED;
+    for d in -4..=4 {
+        let _ = embedded_graphics::Pixel(Point::new(hx + d, hy), red).draw(dsp);
+        let _ = embedded_graphics::Pixel(Point::new(hx, hy + d), red).draw(dsp);
+    }
+}
+
 /// 无堆的格式化缓冲（`Text::new` 只吃 `&str`）
 struct FmtBuf<'a> {
     b: &'a mut [u8],
@@ -215,6 +238,7 @@ fn main() -> ! {
     let mut display = Builder::new(ST7789, di)
         .invert_colors(ColorInversion::Inverted)
         .display_size(135, 240)
+        .display_offset(52, 40)
         .orientation(Orientation::new().rotate(Rotation::Deg90))
         .reset_pin(rst)
         .init(&mut delay)
@@ -266,10 +290,13 @@ fn main() -> ! {
             } else {
                 0
             };
-            // 画脸（每 10 个纪元一次，SPI 别太频繁）
+            // 画脸（每 10 个纪元一次，SPI 别太频繁）；每 40 个纪元切到地图页
             if tick % 10 == 0 {
                 if let Some(dsp) = display.as_mut() {
                     let _ = dsp.clear(Rgb565::new(1, 2, 4));
+                    if (tick / 40) % 2 == 1 {
+                        draw_map(dsp);
+                    } else {
                     let white = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
                     let small = MonoTextStyle::new(&FONT_6X10, Rgb565::new(24, 48, 56));
                     let _ = Text::new("Qiansui", Point::new(6, 18), white).draw(dsp);
@@ -301,6 +328,7 @@ fn main() -> ! {
                     };
                     bar(dsp, 112, ((d - 1.0) / 2.0).clamp(0.0, 1.0), Rgb565::CYAN);
                     bar(dsp, 124, (fire / 0.3).clamp(0.0, 1.0), Rgb565::new(31, 40, 0));
+                    }
                 }
             }
             if d > 1.5 {
