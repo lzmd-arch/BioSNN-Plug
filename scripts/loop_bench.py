@@ -41,6 +41,7 @@ def main() -> int:
     ap.add_argument("--gs", default="0,0.02,0.05,0.1")
     ap.add_argument("--seed", type=int, default=9)
     ap.add_argument("--redraw", type=int, default=0, help="1 = 每纪元重抽投影（打破环的不动点）")
+    ap.add_argument("--duty", type=int, default=1, help="每 K 个纪元回流一次（1=每纪元；稀疏门控）")
     ap.add_argument(
         "--zero-mean",
         type=int,
@@ -128,7 +129,11 @@ def main() -> int:
                     generator=torch.Generator().manual_seed(a.seed * 1000 + ep),
                 ).to(dev)
                 proj = proj / proj.norm(dim=0, keepdim=True).clamp(min=1e-9) * 2.0
-            fb = g * (proj.T @ h)
+            # **稀疏门控**：只在 ep % duty == 0 的纪元回流，其余纪元回流为 0
+            if int(a.duty) > 1 and (ep % int(a.duty)) != 0:
+                fb = torch.zeros(N, device=dev)
+            else:
+                fb = g * (proj.T @ h)
             if int(a.zero_mean) > 0:
                 fb = fb - fb.mean()
             fb = fb.clamp(-5.0, 5.0)
