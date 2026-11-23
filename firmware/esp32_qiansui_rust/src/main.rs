@@ -218,31 +218,39 @@ macro_rules! rd_adc {
 /// **直接读 SENS 的 TSENS 寄存器**（esp-hal 1.2 不把 S3 的 tsens 开放出来）。
 /// 返回原始码；温度换算需要 efuse 校准，**未经标定的数值要当作相对量看**。
 fn tsens_raw(delay: &mut Delay) -> u16 {
+    // 照 IDF v5.0 的 temperature_sensor_ll（esp32s3）逐句搬：
+    //   clk_enable → power_up_force → xpd_force → power_up → dump_out → 等 ready → 读 out
     let sens = unsafe { &*esp32s3::SENS::ptr() };
     unsafe {
-        sens.sar_tsens_ctrl()
-            .modify(|_, w| w.sar_tsens_clk_div().bits(6));
-        sens.sar_tsens_ctrl2()
-            .modify(|_, w| w.sar_tsens_xpd_wait().bits(100));
+        sens.sar_peri_clk_gate_conf()
+            .modify(|_, w| w.tsens_clk_en().set_bit());
     }
-    sens.sar_tsens_ctrl().modify(|_, w| {
-        w.sar_tsens_power_up_force().set_bit();
-        w.sar_tsens_power_up().set_bit()
-    });
-    delay.delay_millis(1);
+    sens.sar_tsens_ctrl()
+        .modify(|_, w| w.sar_tsens_power_up_force().set_bit());
+    unsafe {
+        sens.sar_tsens_ctrl2()
+            .modify(|_, w| w.sar_tsens_xpd_force().bits(1));
+    }
+    sens.sar_tsens_ctrl()
+        .modify(|_, w| w.sar_tsens_power_up().set_bit());
+    delay.delay_millis(5);
     sens.sar_tsens_ctrl()
         .modify(|_, w| w.sar_tsens_dump_out().set_bit());
-    for _ in 0..2000 {
+    let mut ready = false;
+    for _ in 0..100_000 {
         if sens.sar_tsens_ctrl().read().sar_tsens_ready().bit_is_set() {
+            ready = true;
             break;
         }
     }
-    let raw = sens.sar_tsens_ctrl().read().sar_tsens_out().bits();
-    sens.sar_tsens_ctrl().modify(|_, w| {
-        w.sar_tsens_dump_out().clear_bit();
-        w.sar_tsens_power_up().clear_bit()
-    });
-    raw as u16
+    let raw = if ready {
+        sens.sar_tsens_ctrl().read().sar_tsens_out().bits() as u16
+    } else {
+        0xFFFF
+    };
+    sens.sar_tsens_ctrl()
+        .modify(|_, w| w.sar_tsens_dump_out().clear_bit());
+    raw
 }
 
 /// 世界地图页：240×135 单色位图（Natural Earth）+ 她的家（南昌，像素 197,45）
@@ -582,6 +590,12 @@ fn main() -> ! {
                     let _ = write!(bfb, "a4 {} a5 {} a7 {}", cands[0], cands[1], cands[3]);
                     let bline = core::str::from_utf8(&bfb.b[..bfb.n]).unwrap_or("");
                     let _ = Text::new(bline, Point::new(6, 34), small).draw(dsp);
+                    // 温度原始码（未标定，只作相对量看）
+                    let mut tb3 = [0u8; 24];
+                    let mut tfb3 = FmtBuf { b: &mut tb3, n: 0 };
+                    let _ = write!(tfb3, "t {}", ts_boot);
+                    let tline = core::str::from_utf8(&tfb3.b[..tfb3.n]).unwrap_or("");
+                    let _ = Text::new(tline, Point::new(170, 34), small).draw(dsp);
                     // 两根条
                     let bar = |dsp: &mut _, y: i32, v: f32, c: Rgb565| {
                         let w = (v.clamp(0.0, 1.0) * 200.0) as u32;
