@@ -63,7 +63,9 @@ def band_t(x: float) -> list[str]:
 _OPEN = ["我现在", "此刻我", "我现在感觉", "眼下我", "我"]
 
 
-def sentence(rng: random.Random, d: float, f: float, e: float, t: float) -> str:
+def sentence(
+    rng: random.Random, d: float, f: float, e: float, t: float, num_frac: float = 0.2
+) -> str:
     a, b = rng.choice(band_d(d)), rng.choice(band_f(f))
     c, d2 = rng.choice(band_e(e)), rng.choice(band_t(t))
     forms = [
@@ -72,6 +74,17 @@ def sentence(rng: random.Random, d: float, f: float, e: float, t: float) -> str:
         f"{rng.choice(_OPEN)}{c}，{a}。",
         f"{a}，{b}；{c}，{d2}。",
     ]
+    # **带数字的句式只占 1/5**（2026-11-23 实测）：全用带数字的会把模型带偏成
+    # "我现在很忙…"这类套话（50% 那一版 V1 的输出全部不相关）。少量即可。
+    if rng.random() < float(num_frac):
+        return rng.choice(
+            [
+                f"我的维度是 {d:.2f}，能量是 {e:.2f}。",
+                f"维度 {d:.2f}，活动强度 {f:.4f}，能量 {e:.2f}。",
+                f"{rng.choice(_OPEN)}的维度是 {d:.2f}，{c}。",
+                f"端粒余量 {t:.3f}，{a}；{c}。",
+            ]
+        )
     return rng.choice(forms)
 
 
@@ -107,6 +120,9 @@ def main() -> int:
     ap.add_argument("--out", default="sweep_results/mouth/data.jsonl")
     ap.add_argument("--val", type=int, default=100)
     ap.add_argument("--seed", type=int, default=20261123)
+    ap.add_argument(
+        "--num-frac", type=float, default=0.2, help="目标句里带数字的比例（0=只用分档词）"
+    )
     ap.add_argument("--mix", default="", help="混入人格数据（保住宿主身份，P-4）")
     ap.add_argument("--mix-n", type=int, default=4000)
     ap.add_argument(
@@ -129,7 +145,7 @@ def main() -> int:
                 "messages": [
                     {"role": "system", "content": GLOSSARY},
                     {"role": "user", "content": f"读数：{facts}"},
-                    {"role": "assistant", "content": sentence(rng2, d, f, e, t)},
+                    {"role": "assistant", "content": sentence(rng2, d, f, e, t, float(a.num_frac))},
                 ]
             }
         )
