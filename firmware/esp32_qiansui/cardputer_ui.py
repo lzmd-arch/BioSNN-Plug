@@ -58,34 +58,63 @@ def _bar(v, width=8):
     return "#" * n + "." * (width - n)
 
 
+def _card(x, y, w, h, color):
+    """圆角卡片：官方 UI 的样子是"深底 + 卡片"，不用满屏白字。"""
+    M5.Lcd.fillRoundRect(x, y, w, h, 6, color)
+
+
 def draw():
     if not _HAS_M5:
         return
     try:
-        M5.Lcd.fillScreen(0)
-        M5.Lcd.setTextColor(0xFFFFFF, 0)
-        M5.Lcd.setTextSize(2)
-        M5.Lcd.setCursor(6, 4)
-        M5.Lcd.print("Qiansui")
-        M5.Lcd.setTextSize(1)
-        M5.Lcd.setCursor(150, 6)
         online = time.ticks_diff(time.ticks_ms(), _last_rx) < 5000
-        M5.Lcd.print(("* link" if online else "o lost"))
-        M5.Lcd.setCursor(6, 22)
-        M5.Lcd.print(f"bat {BATT if BATT >= 0 else '?'}%  {temps[0]}C")
-        # 颜文字：大号
-        M5.Lcd.setTextSize(3)
-        M5.Lcd.setCursor(70, 44)
-        M5.Lcd.print(FACES.get(_state, "(o_o)"))
-        # 两根条
+        M5.Lcd.fillScreen(0x1082)  # 深底
+        # 顶栏：名字 + 状态点
+        _card(4, 4, 232, 22, 0x2104)
+        M5.Lcd.setTextColor(0xFFFF, 0x2104)
+        M5.Lcd.setTextSize(2)
+        M5.Lcd.setCursor(12, 8)
+        M5.Lcd.print("Qiansui")
+        M5.Lcd.fillCircle(196, 15, 4, 0x07E0 if online else 0xF800)
         M5.Lcd.setTextSize(1)
-        M5.Lcd.setCursor(6, 96)
-        M5.Lcd.print(f"D  {_bar((_d / 100.0 - 1.0) / 2.0)} {_d / 100.0:.2f}")
-        M5.Lcd.setCursor(6, 108)
-        M5.Lcd.print(f"fr {_bar(min(_fire / 100.0 / 0.3, 1.0))} {_fire / 100.0:.3f}")
-        M5.Lcd.setCursor(6, 122)
+        M5.Lcd.setCursor(206, 11)
+        M5.Lcd.print("link" if online else "lost")
+        # 电量卡（左）与温度卡（右）
+        _card(4, 30, 112, 26, 0x2104)
+        _card(124, 30, 112, 26, 0x2104)
+        M5.Lcd.setTextColor(0xFFFF, 0x2104)
+        b = BATT if BATT >= 0 else 0
+        M5.Lcd.setCursor(10, 33)
+        M5.Lcd.print("BAT")
+        M5.Lcd.drawRect(34, 34, 40, 10, 0xFFFF)
+        M5.Lcd.fillRect(35, 35, max(0, min(38, b * 38 // 100)), 8, 0x07E0 if b > 25 else 0xF800)
+        M5.Lcd.setCursor(80, 33)
+        M5.Lcd.print(f"{BATT if BATT >= 0 else '?'}%")
+        M5.Lcd.setCursor(130, 33)
+        M5.Lcd.print(f"TEMP {temps[0]}C")
+        # 颜文字卡（大）
+        _card(4, 60, 232, 46, 0x2104)
+        M5.Lcd.setTextSize(4)
+        M5.Lcd.setCursor(76, 66)
+        M5.Lcd.print(FACES.get(_state, "(o_o)"))
+        # 两根细条
+        M5.Lcd.setTextSize(1)
+        M5.Lcd.setTextColor(0xBDF7, 0x1082)
+        M5.Lcd.setCursor(6, 112)
+        M5.Lcd.print("D ")
+        M5.Lcd.drawRect(20, 112, 120, 8, 0x4208)
+        M5.Lcd.fillRect(21, 113, int(max(0.0, min(1.0, (_d / 100.0 - 1.0) / 2.0)) * 118), 6, 0x07FF)
+        M5.Lcd.setCursor(146, 112)
+        M5.Lcd.print(f"{_d / 100.0:.2f}")
+        M5.Lcd.setCursor(6, 124)
+        M5.Lcd.print("f ")
+        M5.Lcd.drawRect(20, 124, 120, 8, 0x4208)
+        M5.Lcd.fillRect(21, 125, int(min(1.0, _fire / 100.0 / 0.3) * 118), 6, 0xFD20)
+        M5.Lcd.setCursor(146, 124)
+        M5.Lcd.print(f"{_fire / 100.0:.3f}")
         t = time.ticks_ms() // 1000
-        M5.Lcd.print(f"up {t // 3600:02d}:{(t % 3600) // 60:02d}:{t % 60:02d}")
+        M5.Lcd.setCursor(196, 124)
+        M5.Lcd.print(f"{t // 60:02d}:{t % 60:02d}")
     except Exception:
         pass
 
