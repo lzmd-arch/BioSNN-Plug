@@ -22,7 +22,22 @@ use esp_hal::{
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
     main,
-    time::Instant,
+    spi::master::{Config as SpiConfig, Spi},
+    spi::Mode,
+    time::{Instant, Rate},
+};
+
+use embedded_graphics::{
+    mono_font::{ascii::FONT_6X10, ascii::FONT_10X20, MonoTextStyle},
+    pixelcolor::Rgb565,
+    prelude::*,
+    primitives::{PrimitiveStyle, Rectangle},
+    text::Text,
+};
+use mipidsi::{
+    models::ST7789,
+    options::{ColorInversion, Orientation, Rotation},
+    Builder,
 };
 
 const N: usize = 256;
@@ -146,6 +161,23 @@ impl Engine {
     }
 }
 
+
+/// 无堆的格式化缓冲（`Text::new` 只吃 `&str`）
+struct FmtBuf<'a> {
+    b: &'a mut [u8],
+    n: usize,
+}
+impl core::fmt::Write for FmtBuf<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        let space = self.b.len().saturating_sub(self.n);
+        let k = core::cmp::min(space, bytes.len());
+        self.b[self.n..self.n + k].copy_from_slice(&bytes[..k]);
+        self.n += k;
+        Ok(())
+    }
+}
+
 #[main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
@@ -159,6 +191,35 @@ fn main() -> ! {
     let mut pin_b = adc_cfg.enable_pin(peripherals.GPIO3, Attenuation::_11dB);
     let mut adc = Adc::new(peripherals.ADC1, adc_cfg);
     let mut tick = 0u32;
+
+    // **她的脸**：Cardputer 的 ST7789（240×135，横屏）。引脚按 M5Stack 资料：
+    // MOSI 35 / SCLK 36 / CS 37 / DC 34 / RST 33 / BL 38。不亮就改这几条。
+    let spi = Spi::new(
+        peripherals.SPI2,
+        SpiConfig::default()
+            .with_frequency(Rate::from_mhz(40))
+            .with_mode(Mode::_0),
+    )
+    .unwrap()
+    .with_sck(peripherals.GPIO36)
+    .with_mosi(peripherals.GPIO35);
+    let dc = Output::new(peripherals.GPIO34, Level::Low, OutputConfig::default());
+    let rst = Output::new(peripherals.GPIO33, Level::Low, OutputConfig::default());
+    let mut bl = Output::new(peripherals.GPIO38, Level::Low, OutputConfig::default());
+    let mut delay = Delay::new();
+    let cs = Output::new(peripherals.GPIO37, Level::High, OutputConfig::default());
+    let spi_dev =
+        embedded_hal_bus::spi::ExclusiveDevice::new(spi, cs, Delay::new()).unwrap();
+    let mut lcd_buf = [0u8; 512];
+    let di = mipidsi::interface::SpiInterface::new(spi_dev, dc, &mut lcd_buf);
+    let mut display = Builder::new(ST7789, di)
+        .invert_colors(ColorInversion::Inverted)
+        .display_size(135, 240)
+        .orientation(Orientation::new().rotate(Rotation::Deg90))
+        .reset_pin(rst)
+        .init(&mut delay)
+        .ok();
+    bl.set_high();
     let mut t_last = Instant::now();
     esp_println::println!("H qiansui-rust-engine v1");
 
@@ -205,6 +266,43 @@ fn main() -> ! {
             } else {
                 0
             };
+            // 画脸（每 10 个纪元一次，SPI 别太频繁）
+            if tick % 10 == 0 {
+                if let Some(dsp) = display.as_mut() {
+                    let _ = dsp.clear(Rgb565::new(1, 2, 4));
+                    let white = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
+                    let small = MonoTextStyle::new(&FONT_6X10, Rgb565::new(24, 48, 56));
+                    let _ = Text::new("Qiansui", Point::new(6, 18), white).draw(dsp);
+                    let face = match state {
+                        5 => "(z_z)",
+                        4 => "(*_*)",
+                        3 => "(T_T)",
+                        2 => "(-_-)",
+                        1 => "(o_o)",
+                        _ => "(^_^)",
+                    };
+                    let big = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
+                    let _ = Text::new(face, Point::new(70, 70), big).draw(dsp);
+                    let mut tmp = [0u8; 40];
+                    let mut fb = FmtBuf { b: &mut tmp, n: 0 };
+                    use core::fmt::Write as _;
+                    let _ = write!(fb, "D {:.2}  fr {:.3}", d, fire);
+                    let txt = core::str::from_utf8(&fb.b[..fb.n]).unwrap_or("");
+                    let _ = Text::new(txt, Point::new(6, 104), small).draw(dsp);
+                    // 两根条
+                    let bar = |dsp: &mut _, y: i32, v: f32, c: Rgb565| {
+                        let w = (v.clamp(0.0, 1.0) * 200.0) as u32;
+                        let _ = Rectangle::new(Point::new(6, y), Size::new(200, 6))
+                            .into_styled(PrimitiveStyle::with_stroke(c, 1))
+                            .draw(dsp);
+                        let _ = Rectangle::new(Point::new(7, y + 1), Size::new(w, 4))
+                            .into_styled(PrimitiveStyle::with_fill(c))
+                            .draw(dsp);
+                    };
+                    bar(dsp, 112, ((d - 1.0) / 2.0).clamp(0.0, 1.0), Rgb565::CYAN);
+                    bar(dsp, 124, (fire / 0.3).clamp(0.0, 1.0), Rgb565::new(31, 40, 0));
+                }
+            }
             if d > 1.5 {
                 led.set_high();
             } else {
