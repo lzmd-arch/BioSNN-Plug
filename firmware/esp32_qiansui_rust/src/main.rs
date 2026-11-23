@@ -13,13 +13,15 @@
 #![no_std]
 #![no_main]
 
+
+
+mod desc;
 use esp_backtrace as _;
 use esp_hal::{
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
     main,
     time::Instant,
-    usb_serial_jtag::UsbSerialJtag,
 };
 
 const N: usize = 256;
@@ -147,25 +149,13 @@ impl Engine {
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
     let delay = Delay::new();
-    let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
     let mut led = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
     let mut engine = Engine::new();
     let mut token = 1usize;
     let mut t_last = Instant::now();
-    writeln!(serial, "H qiansui-rust-engine v1").ok();
+    esp_println::println!("H qiansui-rust-engine v1");
 
     loop {
-        while let Ok(Some(b)) = serial.read_byte() {
-            match b {
-                b'?' => {
-                    writeln!(serial, "H engine N=256 steps=256").ok();
-                }
-                b'R' => {
-                    writeln!(serial, "A R").ok();
-                }
-                _ => {}
-            }
-        }
         if t_last.elapsed().as_millis() >= 50 {
             t_last = Instant::now();
             let (d, fire) = engine.epoch(token);
@@ -186,7 +176,7 @@ fn main() -> ! {
             } else {
                 led.set_low();
             }
-            writeln!(serial, "S {} {} {}", state, (d * 100.0) as u32, (fire * 1000.0) as u32).ok();
+            esp_println::println!("S {} {} {}", state, (d * 100.0) as u32, (fire * 1000.0) as u32);
             delay.delay_millis(20);
         }
     }
