@@ -34,6 +34,7 @@ use embedded_graphics::{
     primitives::{PrimitiveStyle, Rectangle},
     text::Text,
 };
+use embedded_sdmmc::{Mode as FileMode, SdCard, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use mipidsi::{
     models::ST7789,
     options::{ColorInversion, Orientation, Rotation},
@@ -164,6 +165,38 @@ impl Engine {
 
 
 
+
+struct DummyTime;
+impl TimeSource for DummyTime {
+    fn get_timestamp(&self) -> Timestamp {
+        Timestamp {
+            year_since_1970: 56,
+            zero_indexed_month: 0,
+            zero_indexed_day: 0,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+        }
+    }
+}
+
+/// 构造 SD 的卷管理器；卡不在/格式不对返回 None（她照样活着）。
+macro_rules! make_sd {
+    ($spi:expr, $cs:expr, $delay:expr) => {{
+        let card = SdCard::new($spi, $delay);
+        match card.num_bytes() {
+            Ok(n) => {
+                esp_println::println!("H sd {} MB", n / 1024 / 1024);
+                Some(VolumeManager::new(card, DummyTime))
+            }
+            Err(_) => {
+                esp_println::println!("E sd card");
+                None
+            }
+        }
+    }};
+}
+
 /// 世界地图页：240×135 单色位图（Natural Earth）+ 她的家（南昌，像素 197,45）
 fn draw_map(dsp: &mut impl DrawTarget<Color = Rgb565>) {
     use embedded_graphics::Pixel;
@@ -244,6 +277,19 @@ fn main() -> ! {
         .init(&mut delay)
         .ok();
     bl.set_high();
+    // **SD 卡**（Cardputer microSD：SCK 40 / MOSI 14 / MISO 39 / CS 12）
+    let sd_spi = Spi::new(
+        peripherals.SPI3,
+        SpiConfig::default().with_frequency(Rate::from_khz(400)).with_mode(Mode::_0),
+    )
+    .unwrap()
+    .with_sck(peripherals.GPIO40)
+    .with_mosi(peripherals.GPIO14)
+    .with_miso(peripherals.GPIO39);
+    let sd_cs = Output::new(peripherals.GPIO12, Level::High, OutputConfig::default());
+    let sd_dev = embedded_hal_bus::spi::ExclusiveDevice::new(sd_spi, sd_cs, Delay::new()).unwrap();
+    let mut sd_delay = Delay::new();
+    let mut sd = make_sd!(sd_dev, (), &mut sd_delay);
     let mut t_last = Instant::now();
     esp_println::println!("H qiansui-rust-engine v1");
 
@@ -279,6 +325,29 @@ fn main() -> ! {
             if tick % 20 == 0 {
                 esp_println::println!("Q {} {} {} {}", tick, a0, a1, token);
             }
+            // **板上的记事**：每 40 个纪元往 SD 追加一行（只追加，不改写）
+            if tick % 40 == 0 {
+                if let Some(vg) = sd.as_mut() {
+                    let opened = vg.open_volume(VolumeIdx(0));
+                    if let Ok(mut vol) = opened {
+                        if let Ok(mut root) = vol.open_root_dir() {
+                            if let Ok(mut f) =
+                                root.open_file_in_dir("qiansui.log", FileMode::ReadWriteCreateOrAppend)
+                            {
+                                let mut tmp = [0u8; 96];
+                                let mut fb = FmtBuf { b: &mut tmp, n: 0 };
+                                use core::fmt::Write as _;
+                                let _ = write!(fb, "tick={} D={:.3} f={:.4} tok={}
+", tick, d, fire, token);
+                                match f.write(&fb.b[..fb.n]) {
+                                    Ok(_) => esp_println::println!("L ok"),
+                                    Err(_) => esp_println::println!("L err"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let state = if fire < 0.002 {
                 5
             } else if d >= 2.6 {
@@ -294,9 +363,12 @@ fn main() -> ! {
             if tick % 10 == 0 {
                 if let Some(dsp) = display.as_mut() {
                     let _ = dsp.clear(Rgb565::new(1, 2, 4));
-                    if (tick / 40) % 2 == 1 {
+                    let page = (tick / 15) % 2;
+                    if page == 1 {
                         draw_map(dsp);
+                        esp_println::println!("P map {}", tick);
                     } else {
+                        esp_println::println!("P status {}", tick);
                     let white = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
                     let small = MonoTextStyle::new(&FONT_6X10, Rgb565::new(24, 48, 56));
                     let _ = Text::new("Qiansui", Point::new(6, 18), white).draw(dsp);
