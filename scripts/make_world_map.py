@@ -44,6 +44,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--geojson", default="_scratch/ne_110m_land.geojson")
     ap.add_argument("--out", default="firmware/esp32_qiansui_rust/assets")
+    ap.add_argument(
+        "--home", default="115.86,28.68,Nanchang", help="她在地图上的家：经度,纬度,名字"
+    )
     a = ap.parse_args()
     geo = json.loads(pathlib.Path(a.geojson).read_text(encoding="utf-8"))
     rings = []
@@ -79,22 +82,32 @@ def main() -> int:
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "world.bin").write_bytes(bytes(buf))
+    hlon, hlat, hname = ([*a.home.split(","), "", ""])[:3]
+    home_lon, home_lat = float(hlon), float(hlat)
+    hx = int((home_lon + 180.0) / 360.0 * W)
+    hy = int((90.0 - home_lat) / 180.0 * H)
+    hidx = hy * W + hx
+    home_land = bool(buf[hidx >> 3] & (0x80 >> (hidx & 7)))
+    payload = {
+        "w": W,
+        "h": H,
+        "projection": "equirectangular",
+        "lon": [-180, 180],
+        "lat": [90, -90],
+        "source": "Natural Earth 1:110m land (public domain)",
+        "home": {
+            "name": hname,
+            "lon": home_lon,
+            "lat": home_lat,
+            "px": hx,
+            "py": hy,
+            "on_land": home_land,
+        },
+    }
     (out / "world.json").write_text(
-        json.dumps(
-            {
-                "w": W,
-                "h": H,
-                "projection": "equirectangular",
-                "lon": [-180, 180],
-                "lat": [90, -90],
-                "source": "Natural Earth 1:110m land (public domain)",
-            },
-            ensure_ascii=False,
-            indent=1,
-        )
-        + "\n",
+        json.dumps(payload, ensure_ascii=False, indent=1) + chr(10),
         encoding="utf-8",
-        newline="\n",
+        newline=chr(10),
     )
     # PGM 预览
     pgm = bytearray(f"P5\n{W} {H}\n255\n".encode())
