@@ -197,6 +197,23 @@ macro_rules! make_sd {
     }};
 }
 
+macro_rules! rd_adc {
+    ($adc:expr, $pin:expr) => {{
+        let mut v = 0u16;
+        for _ in 0..200 {
+            match $adc.read_oneshot(&mut $pin) {
+                Ok(x) => {
+                    v = x;
+                    break;
+                }
+                Err(nb::Error::WouldBlock) => {}
+                Err(_) => break,
+            }
+        }
+        v
+    }};
+}
+
 /// 世界地图页：240×135 单色位图（Natural Earth）+ 她的家（南昌，像素 197,45）
 fn draw_map(dsp: &mut impl DrawTarget<Color = Rgb565>) {
     use embedded_graphics::Pixel;
@@ -292,6 +309,13 @@ fn main() -> ! {
     let mut adc_cfg = AdcConfig::new();
     let mut pin_a = adc_cfg.enable_pin(peripherals.GPIO1, Attenuation::_11dB);
     let mut pin_b = adc_cfg.enable_pin(peripherals.GPIO3, Attenuation::_11dB);
+    let mut pin_b4 = adc_cfg.enable_pin(peripherals.GPIO4, Attenuation::_11dB);
+    let mut pin_b5 = adc_cfg.enable_pin(peripherals.GPIO5, Attenuation::_11dB);
+    let mut pin_b6 = adc_cfg.enable_pin(peripherals.GPIO6, Attenuation::_11dB);
+    let mut pin_b7 = adc_cfg.enable_pin(peripherals.GPIO7, Attenuation::_11dB);
+    let mut pin_b8 = adc_cfg.enable_pin(peripherals.GPIO8, Attenuation::_11dB);
+    let mut pin_b9 = adc_cfg.enable_pin(peripherals.GPIO9, Attenuation::_11dB);
+    let mut pin_b10 = adc_cfg.enable_pin(peripherals.GPIO10, Attenuation::_11dB);
     let mut adc = Adc::new(peripherals.ADC1, adc_cfg);
     let mut tick = 0u32;
 
@@ -370,6 +394,16 @@ fn main() -> ! {
         }
     }
     esp_println::println!("H telomere {} epochs", epochs_total);
+    let cands = [
+        rd_adc!(adc, pin_b4),
+        rd_adc!(adc, pin_b5),
+        rd_adc!(adc, pin_b6),
+        rd_adc!(adc, pin_b7),
+        rd_adc!(adc, pin_b8),
+        rd_adc!(adc, pin_b9),
+        rd_adc!(adc, pin_b10),
+    ];
+    esp_println::println!("H adc 4..10 {:?}", cands);
     esp_println::println!("H qiansui-rust-engine v1");
 
     loop {
@@ -505,6 +539,12 @@ fn main() -> ! {
                     let _ = write!(tfb2, "age {}", epochs_total);
                     let age = core::str::from_utf8(&tfb2.b[..tfb2.n]).unwrap_or("");
                     let _ = Text::new(age, Point::new(170, 18), small).draw(dsp);
+                    // 电池候选脚（USB 插着/拔掉对比，哪个掉得多哪个是电池）
+                    let mut bb = [0u8; 48];
+                    let mut bfb = FmtBuf { b: &mut bb, n: 0 };
+                    let _ = write!(bfb, "a4 {} a5 {} a7 {}", cands[0], cands[1], cands[3]);
+                    let bline = core::str::from_utf8(&bfb.b[..bfb.n]).unwrap_or("");
+                    let _ = Text::new(bline, Point::new(6, 34), small).draw(dsp);
                     // 两根条
                     let bar = |dsp: &mut _, y: i32, v: f32, c: Rgb565| {
                         let w = (v.clamp(0.0, 1.0) * 200.0) as u32;
