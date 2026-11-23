@@ -8,6 +8,7 @@ build = "build.rs"
 [dependencies]
 esp-hal = { version = "1.0", features = ["esp32s3", "unstable"] }
 esp-backtrace = { version = "0.16", features = ["esp32s3", "panic-handler", "println"] }
+nb = "1.1"
 esp-println = { version = "0.14", default-features = false, features = ["esp32s3", "jtag-serial"] }
 
 [profile.release]

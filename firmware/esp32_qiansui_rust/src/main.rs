@@ -18,6 +18,7 @@
 mod desc;
 use esp_backtrace as _;
 use esp_hal::{
+    analog::adc::{Adc, AdcConfig, Attenuation},
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
     main,
@@ -151,15 +152,48 @@ fn main() -> ! {
     let delay = Delay::new();
     let mut led = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
     let mut engine = Engine::new();
-    let mut token = 1usize;
+    // **她的感官**：两路 ADC（GPIO1/2）。接不接传感器都能跑——悬空时读数是噪声，
+    // 噪声也是世界；接上光敏/热敏之后，token 就随房间变。
+    let mut adc_cfg = AdcConfig::new();
+    let mut pin_a = adc_cfg.enable_pin(peripherals.GPIO1, Attenuation::_11dB);
+    let mut pin_b = adc_cfg.enable_pin(peripherals.GPIO3, Attenuation::_11dB);
+    let mut adc = Adc::new(peripherals.ADC1, adc_cfg);
+    let mut tick = 0u32;
     let mut t_last = Instant::now();
     esp_println::println!("H qiansui-rust-engine v1");
 
     loop {
         if t_last.elapsed().as_millis() >= 50 {
             t_last = Instant::now();
+            let mut a0 = 0u16;
+            let mut a1 = 0u16;
+            for _ in 0..200 {
+                match adc.read_oneshot(&mut pin_a) {
+                    Ok(v) => {
+                        a0 = v;
+                        break;
+                    }
+                    Err(nb::Error::WouldBlock) => {}
+                    Err(_) => break,
+                }
+            }
+            for _ in 0..200 {
+                match adc.read_oneshot(&mut pin_b) {
+                    Ok(v) => {
+                        a1 = v;
+                        break;
+                    }
+                    Err(nb::Error::WouldBlock) => {}
+                    Err(_) => break,
+                }
+            }
+            // token 由两路 ADC 混合而来（低 6 位）；换传感器只换这里
+            let token = (((a0 as u32) ^ ((a1 as u32) << 1)) & (VOCAB as u32 - 1)) as usize;
             let (d, fire) = engine.epoch(token);
-            token = (token + 7) % VOCAB; // 世界：先循环，之后接 ADC
+            tick += 1;
+            if tick % 20 == 0 {
+                esp_println::println!("Q {} {} {} {}", tick, a0, a1, token);
+            }
             let state = if fire < 0.002 {
                 5
             } else if d >= 2.6 {
