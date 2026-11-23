@@ -1,15 +1,14 @@
-//! 千岁的外设节点（**Rust / esp-hal**，ESP32-S3，Cardputer-ADV）。
+//! 千岁的外设节点 + **板载个体**（esp-hal，ESP32-S3，Cardputer-ADV）。
 //!
-//! 与 Arduino / MicroPython 两版**协议一致**（`scripts/esp32_bridge.py` 通用）：
-//!   输出 `Q <ms> <adc0> <adc1> <temp×10>`
-//!   输入 `L <0-255>` / `P <ms>` / `?` / `R`
+//! 个体：`scripts/export_individual_esp32.py` 导出的缩小版（N=256、2 池、fan-in 8），
+//! 先在 PC 上验过稳定（D 1.48、发放 0.19）再嵌进来。
 //!
-//! **为什么可以用 Rust**：这块板子的任务只是"读 ADC、写 PWM、收发几行字"，
-//! `esp-hal` 的 `no_std` 二进制约两百 KB，启动快、无解释器；将来若要把她的
-//! 脉冲动力学搬到板子上，Rust/C 才是必须的那条路。
+//! 每纪元 `STEPS` 步 LIF：漏电、阈值、不应期、递推、池间抑制、全局场。
+//! D 用**时间维度的核秩**（把纪元切成 4 段，每段求每个神经元的均值，再对 4 个样本求参与比），
+//! 与台架上用的口径一致；发放取全纪元均值。
 //!
-//! **注意**：本文件按 esp-hal 1.x 的 API 写；不同小版本的 GPIO/LEDC 命名会变，
-//! 以 `cargo build` 的报错为准。刷机前提见 README（先要能进 ROM 下载模式）。
+//! 方向：**板子是她，宿主只是旁观**——串口发 `S <state> <D×100> <发放×1000>`，
+//! 宿主用 `scripts/esp32_bridge.py --listen` 显示/存档。
 
 #![no_std]
 #![no_main]
@@ -23,92 +22,172 @@ use esp_hal::{
     usb_serial_jtag::UsbSerialJtag,
 };
 
-const ADC_PIN0: u8 = 1;
-const ADC_PIN1: u8 = 2;
-const LED_PIN: u8 = 2;
+const N: usize = 256;
+const FAN_IN: usize = 8;
+const VOCAB: usize = 64;
+const STEPS: usize = 256;
+const BINS: usize = 4;
+const LEAK: f32 = 0.95;
+const THETA: f32 = 0.5;
+const RESET: f32 = 0.5;
+const REFRAC: u8 = 2;
+const G_LOCAL: f32 = 0.3083;
+const G_FIELD: f32 = 0.2524;
+
+static W_IN: &[u8] = include_bytes!("../individual/w_in.f32");
+static W_REC: &[u8] = include_bytes!("../individual/w_rec.f32");
+static PRE: &[u8] = include_bytes!("../individual/pre_index.i32");
+static POOL: &[u8] = include_bytes!("../individual/pool.i32");
+
+fn f32_at(buf: &[u8], i: usize) -> f32 {
+    let b = &buf[i * 4..i * 4 + 4];
+    f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+fn i32_at(buf: &[u8], i: usize) -> i32 {
+    let b = &buf[i * 4..i * 4 + 4];
+    i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+struct Engine {
+    v: [f32; N],
+    z: [f32; N],
+    refr: [u8; N],
+    pool: [i32; N],
+    bins: [[f32; N]; BINS],
+}
+
+impl Engine {
+    fn new() -> Self {
+        let mut pool = [0i32; N];
+        for i in 0..N {
+            pool[i] = i32_at(POOL, i);
+        }
+        Self {
+            v: [0.0; N],
+            z: [0.0; N],
+            refr: [0; N],
+            pool,
+            bins: [[0.0; N]; BINS],
+        }
+    }
+
+    fn epoch(&mut self, token: usize) -> (f32, f32) {
+        self.bins = [[0.0; N]; BINS];
+        let mut fire_sum = 0.0f32;
+        let sub = STEPS / BINS;
+        for t in 0..STEPS {
+            // 全局场与池均值（用上一步的 z）
+            let mut global = 0.0f32;
+            let mut pm = [0.0f32; 2];
+            let mut pc = [0.0f32; 2];
+            for i in 0..N {
+                global += self.z[i];
+                let p = self.pool[i] as usize;
+                pm[p] += self.z[i];
+                pc[p] += 1.0;
+            }
+            global /= N as f32;
+            // 递推
+            let mut new_v = [0f32; N];
+            for i in 0..N {
+                let mut rec = 0.0f32;
+                for k in 0..FAN_IN {
+                    let j = i32_at(PRE, i * FAN_IN + k) as usize;
+                    rec += self.z[j] * f32_at(W_REC, i * FAN_IN + k);
+                }
+                let p = self.pool[i] as usize;
+                let local = pm[p] / pc[p].max(1.0);
+                let cur = f32_at(W_IN, token * N + i);
+                new_v[i] = LEAK * self.v[i] + cur + rec - self.z[i] * RESET
+                    - G_LOCAL * local
+                    - G_FIELD * global;
+            }
+            // 阈值 + 不应期
+            for i in 0..N {
+                let fire = new_v[i] > THETA && self.refr[i] == 0;
+                self.z[i] = if fire { 1.0 } else { 0.0 };
+                if fire {
+                    self.refr[i] = REFRAC;
+                } else if self.refr[i] > 0 {
+                    self.refr[i] -= 1;
+                }
+                self.v[i] = new_v[i];
+                fire_sum += self.z[i];
+                let b = t / sub;
+                self.bins[b][i] += self.z[i];
+            }
+        }
+        let fire = fire_sum / (STEPS * N) as f32;
+        // 时间维度核秩：4 个样本的 Gram 参与比
+        let inv = 1.0 / sub as f32;
+        let mut g = [[0f32; BINS]; BINS];
+        for a in 0..BINS {
+            for b in 0..BINS {
+                let mut s = 0.0f32;
+                for i in 0..N {
+                    s += self.bins[a][i] * self.bins[b][i] * inv * inv;
+                }
+                g[a][b] = s / N as f32;
+            }
+        }
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for a in 0..BINS {
+            s1 += g[a][a];
+            for b in 0..BINS {
+                s2 += g[a][b] * g[b][a];
+            }
+        }
+        let d = if s2 > 1e-12 { (s1 * s1) / s2 } else { 1.0 };
+        (d.min(4.0), fire)
+    }
+}
 
 #[main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
     let delay = Delay::new();
     let mut serial = UsbSerialJtag::new(peripherals.USB_DEVICE);
-    // 她这一侧的"光"：先按数字输出处理；PWM 用 LEDC 时可替换这一行。
     let mut led = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
-    let _ = (ADC_PIN0, ADC_PIN1, LED_PIN); // 占位：ADC 接线按板子改
-
-    let mut line = [0u8; 64];
-    let mut n = 0usize;
+    let mut engine = Engine::new();
+    let mut token = 1usize;
     let mut t_last = Instant::now();
-    writeln!(serial, "H qiansui-rust-node v1").ok();
+    writeln!(serial, "H qiansui-rust-engine v1").ok();
 
     loop {
-        // ---- 命令 ----
         while let Ok(Some(b)) = serial.read_byte() {
-            if b == b'\n' || b == b'\r' {
-                if n > 0 {
-                    match line[0] {
-                        b'L' => {
-                            let v = parse_u32(&line[1..n]).min(255) as u8;
-                            if v > 127 {
-                                led.set_high();
-                            } else {
-                                led.set_low();
-                            }
-                            writeln!(serial, "A L {}", v).ok();
-                        }
-                        b'P' => {
-                            let ms = parse_u32(&line[1..n]).max(1).min(5000);
-                            led.set_high();
-                            delay.delay_millis(ms);
-                            led.set_low();
-                            writeln!(serial, "A P {}", ms).ok();
-                        }
-                        b'S' => {
-                            // **她的状态**：`S <state> <D×100> <发放×1000>`
-                            let mut it = line[1..n].split(|&b| b == b' ');
-                            let st = it.next().map(parse_u32).unwrap_or(0);
-                            let d = it.next().map(parse_u32).unwrap_or(150);
-                            let fr = it.next().map(parse_u32).unwrap_or(20);
-                            writeln!(serial, "A S {} {} {}", st, d, fr).ok();
-                            if st >= 6 {
-                                led.set_low();
-                            } else {
-                                led.set_high();
-                            }
-                        }
-                        b'?' => {
-                            writeln!(serial, "H rust-note=digital-led").ok();
-                        }
-                        b'R' => {
-                            writeln!(serial, "A R").ok();
-                            delay.delay_millis(20);
-                            esp_hal::system::software_reset();
-                        }
-                        _ => {
-                            writeln!(serial, "E unknown").ok();
-                        }
-                    }
-                    n = 0;
+            match b {
+                b'?' => {
+                    writeln!(serial, "H engine N=256 steps=256").ok();
                 }
-            } else if n < line.len() {
-                line[n] = b;
-                n += 1;
+                b'R' => {
+                    writeln!(serial, "A R").ok();
+                }
+                _ => {}
             }
         }
-        // ---- 采样（ADC 接线未定，先只报时间；接好线后换成 Adc::read）----
-        if t_last.elapsed().as_millis() >= 200 {
+        if t_last.elapsed().as_millis() >= 50 {
             t_last = Instant::now();
-            writeln!(serial, "Q {} 0 0 250", Instant::now().elapsed().as_millis()).ok();
+            let (d, fire) = engine.epoch(token);
+            token = (token + 7) % VOCAB; // 世界：先循环，之后接 ADC
+            let state = if fire < 0.002 {
+                5
+            } else if d >= 2.6 {
+                4
+            } else if d >= 1.6 {
+                1
+            } else if fire < 0.01 {
+                2
+            } else {
+                0
+            };
+            if d > 1.5 {
+                led.set_high();
+            } else {
+                led.set_low();
+            }
+            writeln!(serial, "S {} {} {}", state, (d * 100.0) as u32, (fire * 1000.0) as u32).ok();
+            delay.delay_millis(20);
         }
     }
-}
-
-fn parse_u32(bytes: &[u8]) -> u32 {
-    let mut v = 0u32;
-    for &b in bytes {
-        if b.is_ascii_digit() {
-            v = v.saturating_mul(10).saturating_add((b - b'0') as u32);
-        }
-    }
-    v
 }

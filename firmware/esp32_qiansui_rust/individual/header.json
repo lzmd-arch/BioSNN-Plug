@@ -1,0 +1,21 @@
+{
+ "seed": 777,
+ "N": 256,
+ "steps": 256,
+ "K": 2,
+ "theta": 0.5,
+ "leak": 0.95,
+ "g_local": 0.3083,
+ "g_field": 0.2524,
+ "field_radius": 4.0,
+ "refractory": 2.0,
+ "fan_in": 8,
+ "D_range": [
+  1.482,
+  1.482
+ ],
+ "f_range": [
+  0.1924,
+  0.1924
+ ]
+}
