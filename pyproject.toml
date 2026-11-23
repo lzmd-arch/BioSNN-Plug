@@ -130,7 +130,9 @@ target-version = "py310"
 # - .ipynb：notebook 是由 examples/*.py 生成的产物，源脚本已经被 lint 过了。
 #   再 lint 一遍不只是冗余——notebook 的每个单元是独立作用域，ruff 会认为
 #   `# noqa: E402` 多余并删掉它，而生成器下一轮又写回来，两者永远拉锯。
-extend-exclude = [".venv", "build", "dist", "*.md", "*.ipynb"]
+# - firmware/：ESP32 上的 MicroPython 代码（没有 contextlib 等 CPython 设施），
+#   本机 lint 规则对它不适用；它由板子上的解释器检验。
+extend-exclude = [".venv", "build", "dist", "*.md", "*.ipynb", "firmware"]
 
 [tool.ruff.lint]
 select = [
