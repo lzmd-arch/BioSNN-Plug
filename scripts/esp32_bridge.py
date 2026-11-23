@@ -38,22 +38,40 @@ def find_port() -> str | None:
 
 
 def parse_line(line: str) -> dict | None:
-    """`Q <ms> <a0> <a1> <t×10>` → dict；其它行（H/A/E）原样返回。"""
+    """`Q <ms> <a0> <a1> <t×10> [batt%]` → dict；其它行（H/A/E）原样返回。"""
     parts = line.strip().split()
     if not parts:
         return None
     if parts[0] == "Q" and len(parts) >= 5:
         try:
-            return {
+            rec = {
                 "kind": "sample",
                 "ms": int(parts[1]),
                 "adc0": int(parts[2]),
                 "adc1": int(parts[3]),
                 "temp_c": int(parts[4]) / 10.0,
             }
+            if len(parts) >= 6:
+                rec["battery"] = int(parts[5])
+            return rec
         except ValueError:
             return None
     return {"kind": "text", "text": line.strip()}
+
+
+def state_id(d: float, firing: float, energy: float = 1.0, valence: float = 0.0) -> int:
+    """她的状态 → 颜文字编号（与 `cardputer_ui.py` 的 FACES 对应）。"""
+    if firing < 0.002:
+        return 5  # 睡眠/几乎不发
+    if energy < 0.35 or valence < -0.45:
+        return 3  # 难受 / 低能量
+    if d >= 2.2:
+        return 4  # 高维活跃
+    if d >= 1.6:
+        return 1  # 漂移
+    if firing < 0.01:
+        return 2  # 冻结/低活动
+    return 0
 
 
 def to_tokens(s: dict, vocab: int = 64) -> list[int]:
@@ -85,6 +103,9 @@ def main() -> int:
     ap.add_argument("--drive", type=float, default=0.0, help="用合成读数驱动 LED 多少秒")
     ap.add_argument("--log", default="")
     ap.add_argument("--simulate", action="store_true")
+    ap.add_argument("--ui", action="store_true", help="给她屏幕推状态（S 行）+ 收电量")
+    ap.add_argument("--from", dest="src", default="", help="从 result.json 的末纪元取她的状态")
+    ap.add_argument("--interval", type=float, default=2.0, help="--ui 的推送间隔（秒）")
     a = ap.parse_args()
     log = pathlib.Path(a.log) if a.log else None
     if log is not None:
@@ -107,6 +128,27 @@ def main() -> int:
         return 2
     ser = serial.Serial(port, a.baud, timeout=1)
     print(f"打开 {port} @ {a.baud}")
+    # **--ui**：从她的日志里取末纪元状态，隔一会儿推一次 S 行
+    ui_state = None
+    if a.ui:
+        if a.src:
+            rr = json.loads(pathlib.Path(a.src).read_text(encoding="utf-8"))
+            lg = [x for x in rr.get("log", []) if isinstance(x, dict)]
+            if lg:
+                last = lg[-1]
+                ui_state = (
+                    last.get("D", 1.0),
+                    last.get("firing", 0.0),
+                    last.get("E", 1.0),
+                    last.get("valence", 0.0),
+                )
+        if ui_state is None:
+            print("（--ui 没有可用的状态源：给 --from result.json）")
+            ui_state = (1.4, 0.02, 1.0, 0.0)
+        sid = state_id(*ui_state)
+        _s_line = f"S {sid} {int(ui_state[0] * 100)} {int(ui_state[1] * 1000)}" + chr(10)
+        ser.write(_s_line.encode())
+        print(f"推送状态 {sid} D={ui_state[0]:.2f} 发放={ui_state[1]:.3f}")
     t0 = time.time()
     n = 0
     while time.time() - t0 < (a.drive or a.seconds):

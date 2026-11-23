@@ -63,6 +63,19 @@ fn main() -> ! {
                             led.set_low();
                             writeln!(serial, "A P {}", ms).ok();
                         }
+                        b'S' => {
+                            // **她的状态**：`S <state> <D×100> <发放×1000>`
+                            let mut it = line[1..n].split(|&b| b == b' ');
+                            let st = it.next().map(parse_u32).unwrap_or(0);
+                            let d = it.next().map(parse_u32).unwrap_or(150);
+                            let fr = it.next().map(parse_u32).unwrap_or(20);
+                            writeln!(serial, "A S {} {} {}", st, d, fr).ok();
+                            if st >= 6 {
+                                led.set_low();
+                            } else {
+                                led.set_high();
+                            }
+                        }
                         b'?' => {
                             writeln!(serial, "H rust-note=digital-led").ok();
                         }
