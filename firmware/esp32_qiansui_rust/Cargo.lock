@@ -1092,6 +1092,7 @@ dependencies = [
  "esp-backtrace",
  "esp-hal",
  "esp-println",
+ "esp32s3",
  "mipidsi",
  "nb 1.1.0",
 ]

@@ -214,6 +214,37 @@ macro_rules! rd_adc {
     }};
 }
 
+
+/// **直接读 SENS 的 TSENS 寄存器**（esp-hal 1.2 不把 S3 的 tsens 开放出来）。
+/// 返回原始码；温度换算需要 efuse 校准，**未经标定的数值要当作相对量看**。
+fn tsens_raw(delay: &mut Delay) -> u16 {
+    let sens = unsafe { &*esp32s3::SENS::ptr() };
+    unsafe {
+        sens.sar_tsens_ctrl()
+            .modify(|_, w| w.sar_tsens_clk_div().bits(6));
+        sens.sar_tsens_ctrl2()
+            .modify(|_, w| w.sar_tsens_xpd_wait().bits(100));
+    }
+    sens.sar_tsens_ctrl().modify(|_, w| {
+        w.sar_tsens_power_up_force().set_bit();
+        w.sar_tsens_power_up().set_bit()
+    });
+    delay.delay_millis(1);
+    sens.sar_tsens_ctrl()
+        .modify(|_, w| w.sar_tsens_dump_out().set_bit());
+    for _ in 0..2000 {
+        if sens.sar_tsens_ctrl().read().sar_tsens_ready().bit_is_set() {
+            break;
+        }
+    }
+    let raw = sens.sar_tsens_ctrl().read().sar_tsens_out().bits();
+    sens.sar_tsens_ctrl().modify(|_, w| {
+        w.sar_tsens_dump_out().clear_bit();
+        w.sar_tsens_power_up().clear_bit()
+    });
+    raw as u16
+}
+
 /// 世界地图页：240×135 单色位图（Natural Earth）+ 她的家（南昌，像素 197,45）
 fn draw_map(dsp: &mut impl DrawTarget<Color = Rgb565>) {
     use embedded_graphics::Pixel;
@@ -306,6 +337,11 @@ fn main() -> ! {
     let mut engine = Engine::new();
     // **她的感官**：两路 ADC（GPIO1/2）。接不接传感器都能跑——悬空时读数是噪声，
     // 噪声也是世界；接上光敏/热敏之后，token 就随房间变。
+    let mut ts_boot = 0u16;
+    {
+        let mut d0 = Delay::new();
+        ts_boot = tsens_raw(&mut d0);
+    }
     let mut adc_cfg = AdcConfig::new();
     let mut pin_a = adc_cfg.enable_pin(peripherals.GPIO1, Attenuation::_11dB);
     let mut pin_b = adc_cfg.enable_pin(peripherals.GPIO3, Attenuation::_11dB);
@@ -404,6 +440,7 @@ fn main() -> ! {
         rd_adc!(adc, pin_b10),
     ];
     esp_println::println!("H adc 4..10 {:?}", cands);
+    esp_println::println!("H tsens boot {}", ts_boot);
     esp_println::println!("H qiansui-rust-engine v1");
 
     loop {
