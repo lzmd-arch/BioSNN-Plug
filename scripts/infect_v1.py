@@ -48,8 +48,12 @@ class LowRankLoRA(torch.nn.Module):
         for prm in self.base.parameters():
             prm.requires_grad_(False)
         out_f, in_f = base.weight.shape
+        # **初始化方向是标准 LoRA 的"B 置零、A 随机"**（2026-11-23 两次踩坑）：
+        # - U=V=0：所有梯度都为零，永远学不动；
+        # - U 随机、V=0：∂L/∂V ∝ (U·c) 太小（U~1/√d、c 初始也小），学得极慢，2000 步 loss 不动。
+        # ⇒ **U（输出侧）置零、V（输入侧）随机**：ΔW 初始为 0，而 ∂L/∂U = c·G·Vᵀ ≠ 0，立刻开始学。
         self.U = torch.nn.Parameter(torch.zeros(out_f, rank))
-        self.V = torch.nn.Parameter(torch.zeros(in_f, rank))
+        self.V = torch.nn.Parameter(torch.randn(in_f, rank) / (in_f**0.5))
         self.coef: torch.Tensor | None = None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
