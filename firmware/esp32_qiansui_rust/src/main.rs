@@ -291,6 +291,24 @@ fn main() -> ! {
     let mut sd_delay = Delay::new();
     let mut sd = make_sd!(sd_dev, (), &mut sd_delay);
     let mut t_last = Instant::now();
+    // **端粒**：跨重启的纪元计数存在 SD 上（`telomere.txt`）。
+    // 起一次 = 接上次，不是从零开始——衰老第一次是真的。
+    let mut epochs_total: u32 = 0;
+    if let Some(vg) = sd.as_mut() {
+        let opened = vg.open_volume(VolumeIdx(0));
+        if let Ok(mut vol) = opened {
+            if let Ok(mut root) = vol.open_root_dir() {
+                if let Ok(mut f) = root.open_file_in_dir("telomere.txt", FileMode::ReadOnly) {
+                    let mut buf = [0u8; 16];
+                    if let Ok(n) = f.read(&mut buf) {
+                        let txt = core::str::from_utf8(&buf[..n]).unwrap_or("");
+                        epochs_total = txt.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+        }
+    }
+    esp_println::println!("H telomere {} epochs", epochs_total);
     esp_println::println!("H qiansui-rust-engine v1");
 
     loop {
@@ -344,6 +362,18 @@ fn main() -> ! {
                                     Err(_) => esp_println::println!("L err"),
                                 }
                             }
+                            // 端粒：把累计纪元写回（小文件，整写）
+                            epochs_total = epochs_total.saturating_add(40);
+                            if let Ok(mut tf) = root.open_file_in_dir(
+                                "telomere.txt",
+                                FileMode::ReadWriteCreateOrTruncate,
+                            ) {
+                                let mut tb = [0u8; 16];
+                                let mut tfb = FmtBuf { b: &mut tb, n: 0 };
+                                use core::fmt::Write as _;
+                                let _ = write!(tfb, "{}", epochs_total);
+                                let _ = tf.write(&tfb.b[..tfb.n]);
+                            }
                         }
                     }
                 }
@@ -388,6 +418,12 @@ fn main() -> ! {
                     let _ = write!(fb, "D {:.2}  fr {:.3}", d, fire);
                     let txt = core::str::from_utf8(&fb.b[..fb.n]).unwrap_or("");
                     let _ = Text::new(txt, Point::new(6, 104), small).draw(dsp);
+                    // 端粒：她活了多久（跨重启累计）
+                    let mut tb2 = [0u8; 24];
+                    let mut tfb2 = FmtBuf { b: &mut tb2, n: 0 };
+                    let _ = write!(tfb2, "age {}", epochs_total);
+                    let age = core::str::from_utf8(&tfb2.b[..tfb2.n]).unwrap_or("");
+                    let _ = Text::new(age, Point::new(170, 18), small).draw(dsp);
                     // 两根条
                     let bar = |dsp: &mut _, y: i32, v: f32, c: Rgb565| {
                         let w = (v.clamp(0.0, 1.0) * 200.0) as u32;
