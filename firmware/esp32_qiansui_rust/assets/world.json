@@ -1,0 +1,14 @@
+{
+ "w": 240,
+ "h": 135,
+ "projection": "equirectangular",
+ "lon": [
+  -180,
+  180
+ ],
+ "lat": [
+  90,
+  -90
+ ],
+ "source": "Natural Earth 1:110m land (public domain)"
+}
