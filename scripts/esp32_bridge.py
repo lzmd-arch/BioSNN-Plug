@@ -104,6 +104,11 @@ def main() -> int:
     ap.add_argument("--log", default="")
     ap.add_argument("--simulate", action="store_true")
     ap.add_argument("--ui", action="store_true", help="给她屏幕推状态（S 行）+ 收电量")
+    ap.add_argument(
+        "--listen",
+        action="store_true",
+        help="**板子是她**：只收板子发来的 S 行（状态/D/发放），本机显示与存档",
+    )
     ap.add_argument("--from", dest="src", default="", help="从 result.json 的末纪元取她的状态")
     ap.add_argument("--interval", type=float, default=2.0, help="--ui 的推送间隔（秒）")
     a = ap.parse_args()
@@ -149,6 +154,48 @@ def main() -> int:
         _s_line = f"S {sid} {int(ui_state[0] * 100)} {int(ui_state[1] * 1000)}" + chr(10)
         ser.write(_s_line.encode())
         print(f"推送状态 {sid} D={ui_state[0]:.2f} 发放={ui_state[1]:.3f}")
+    if a.listen:
+        # 方向反过来：板子跑个体，本机只旁观
+        faces = {
+            0: "(^_^)",
+            1: "(o_o)",
+            2: "(-_-)",
+            3: "(T_T)",
+            4: "(*_*)",
+            5: "(z_z)",
+            6: "(o_O)?",
+        }
+        t0 = time.time()
+        n = 0
+        while time.time() - t0 < a.seconds:
+            line = ser.readline().decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            if line.startswith("S "):
+                parts = line.split()
+                if len(parts) >= 4:
+                    try:
+                        st, d, fr = int(parts[1]), int(parts[2]) / 100.0, int(parts[3]) / 1000.0
+                    except ValueError:
+                        continue
+                    n += 1
+                    print(f"{faces.get(st, '(o_o)')}  D={d:.2f}  发放={fr:.3f}")
+                    if log is not None:
+                        rec = {
+                            "kind": "state",
+                            "state": st,
+                            "d": d,
+                            "firing": fr,
+                            "ms": int(time.time() * 1000),
+                        }
+                        _rec_line = json.dumps(rec, ensure_ascii=False) + chr(10)
+                        with log.open("a", encoding="utf-8", newline=chr(10)) as fh:
+                            fh.write(_rec_line)
+            elif a.probe:
+                print(line)
+        ser.close()
+        print(f"收到 {n} 行状态 → {log if log else '（未存档）'}")
+        return 0
     t0 = time.time()
     n = 0
     while time.time() - t0 < (a.drive or a.seconds):
