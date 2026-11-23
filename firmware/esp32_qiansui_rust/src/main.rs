@@ -234,6 +234,53 @@ impl core::fmt::Write for FmtBuf<'_> {
     }
 }
 
+
+impl Engine {
+    /// 打包状态：v[256]f32 + z[256]f32 + refr[256]u8 + epochs u32 = 2,308 字节
+    fn pack(&self, epochs: u32, out: &mut [u8]) {
+        let mut o = 0;
+        for i in 0..N {
+            out[o..o + 4].copy_from_slice(&self.v[i].to_le_bytes());
+            o += 4;
+        }
+        for i in 0..N {
+            out[o..o + 4].copy_from_slice(&self.z[i].to_le_bytes());
+            o += 4;
+        }
+        for i in 0..N {
+            out[o] = self.refr[i];
+            o += 1;
+        }
+        out[o..o + 4].copy_from_slice(&epochs.to_le_bytes());
+    }
+
+    fn unpack(&mut self, buf: &[u8]) -> u32 {
+        if buf.len() < N * 9 + 4 {
+            return 0;
+        }
+        let mut o = 0;
+        for i in 0..N {
+            let mut b = [0u8; 4];
+            b.copy_from_slice(&buf[o..o + 4]);
+            self.v[i] = f32::from_le_bytes(b);
+            o += 4;
+        }
+        for i in 0..N {
+            let mut b = [0u8; 4];
+            b.copy_from_slice(&buf[o..o + 4]);
+            self.z[i] = f32::from_le_bytes(b);
+            o += 4;
+        }
+        for i in 0..N {
+            self.refr[i] = buf[o];
+            o += 1;
+        }
+        let mut b = [0u8; 4];
+        b.copy_from_slice(&buf[o..o + 4]);
+        u32::from_le_bytes(b)
+    }
+}
+
 #[main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
@@ -308,6 +355,20 @@ fn main() -> ! {
             }
         }
     }
+    if let Some(vg) = sd.as_mut() {
+        let opened = vg.open_volume(VolumeIdx(0));
+        if let Ok(mut vol) = opened {
+            if let Ok(mut root) = vol.open_root_dir() {
+                if let Ok(mut f) = root.open_file_in_dir("ckpt.bin", FileMode::ReadOnly) {
+                    let mut buf = [0u8; N * 9 + 4];
+                    if let Ok(n) = f.read(&mut buf) {
+                        let age = engine.unpack(&buf[..n]);
+                        esp_println::println!("H ckpt loaded age {}", age);
+                    }
+                }
+            }
+        }
+    }
     esp_println::println!("H telomere {} epochs", epochs_total);
     esp_println::println!("H qiansui-rust-engine v1");
 
@@ -342,6 +403,26 @@ fn main() -> ! {
             tick += 1;
             if tick % 20 == 0 {
                 esp_println::println!("Q {} {} {} {}", tick, a0, a1, token);
+            }
+            // **检查点**：每 120 个纪元把 v/z/refr/年龄 存成 ckpt.bin（醒来还是她）
+            if tick % 120 == 0 && tick > 0 {
+                if let Some(vg) = sd.as_mut() {
+                    let opened = vg.open_volume(VolumeIdx(0));
+                    if let Ok(mut vol) = opened {
+                        if let Ok(mut root) = vol.open_root_dir() {
+                            if let Ok(mut cf) = root
+                                .open_file_in_dir("ckpt.bin", FileMode::ReadWriteCreateOrTruncate)
+                            {
+                                let mut buf = [0u8; N * 9 + 4];
+                                engine.pack(epochs_total, &mut buf);
+                                match cf.write(&buf) {
+                                    Ok(_) => esp_println::println!("K ok age {}", epochs_total),
+                                    Err(_) => esp_println::println!("K err"),
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // **板上的记事**：每 40 个纪元往 SD 追加一行（只追加，不改写）
             if tick % 40 == 0 {
