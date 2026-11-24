@@ -2185,6 +2185,20 @@ def main() -> int:
         "总乘子 0.2–6），把整体发放推向目标。0 = 关（默认）。",
     )
     ap.add_argument(
+        "--theta",
+        type=float,
+        default=0.5,
+        help="发放阈值 θ（run_spont 的默认值就是 0.5）。低于它更容易发。",
+    )
+    ap.add_argument(
+        "--theta-homeostat",
+        type=int,
+        default=0,
+        help="1 = **阈值恒温器**：每纪元按 (发放/目标)^rate 调 θ（限幅 0.85–1.18/纪元，"
+        "总乘子 0.2–2.5）。0 = 关。θ 是「多少膜电位算发放」的那个旋钮，"
+        "比放大输入更干净（不放大噪声）。",
+    )
+    ap.add_argument(
         "--inverse-beta",
         type=float,
         default=0.0,
@@ -4108,6 +4122,7 @@ def main() -> int:
 
     _fire_hs = 1.0  # **水平恒温器**的乘子（1.0 = 不介入）
     _gf_hs = 1.0  # **场恒温器**的乘子：调的是抑制，不是驱动
+    _th_hs = 1.0  # **阈值恒温器**的乘子：调的是"多少膜电位算发放"
     for ep in range(args.epochs):
         _last_wall_s = round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
         _t_epoch = _time.perf_counter()
@@ -5249,6 +5264,7 @@ def main() -> int:
                     pool_fat=float(args.pool_fat),
                     pool_own=float(args.pool_own),
                     pool_fat_rho=float(args.pool_rho),
+
                 # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
                 liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
                 liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
@@ -5259,6 +5275,7 @@ def main() -> int:
                 inverse_every=int(getattr(args, "inverse_every", 8)),
                 inverse_window=int(getattr(args, "inverse_window", 64)),
                 inv_eta=float(getattr(args, "inv_eta", 0.0)),
+                theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                     # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
@@ -5334,6 +5351,10 @@ def main() -> int:
             _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw = (_tgt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
+        if int(getattr(args, "theta_homeostat", 0)):
+            _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _raw3 = (last_firing / _tgt3) ** float(getattr(args, "fire_homeostat_rate", 0.5))
+            _th_hs = min(2.5, max(0.2, float(_th_hs) * min(1.05, max(0.95, _raw3))))
         if int(getattr(args, "field_homeostat", 0)):
             _tgt2 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw2 = (last_firing / _tgt2) ** float(getattr(args, "fire_homeostat_rate", 0.5))
