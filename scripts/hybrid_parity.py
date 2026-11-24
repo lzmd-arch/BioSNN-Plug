@@ -43,11 +43,16 @@ def reference(
     ref_mode=1,
     eta_gain=-1.0,
     gain_log=None,
+    near_idx=None,
     K=4,
 ):
-    """照 `run_spont` 表达式顺序的手工参考（只做前向子集）。"""
+    """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
+    hist_t = hist if torch.is_tensor(hist) else torch.as_tensor(hist)
+    if hist_t.ndim == 1:
+        hist_t = hist_t.unsqueeze(0)
+    b, ti = int(hist_t.shape[0]), int(hist_t.shape[1])
     scale, reset, r, rho, decay, tgain, fat_rho = 0.5, 0.5, 2.0, 1.0, 0.9, 0.3, 0.9
     f_target = 0.08
     w_in = w_in * scale
@@ -56,43 +61,44 @@ def reference(
     counts = torch.bincount(pid, minlength=K).float().clamp(min=1.0)
     onehot = torch.zeros(n, K)
     onehot[torch.arange(n), pid] = 1.0 / counts[pid]
-    v = torch.zeros(n)
-    z = torch.zeros(n)
-    rf = torch.zeros(n)
-    thr = torch.zeros(n)
+    v = torch.zeros(b, n)
+    z = torch.zeros(b, n)
+    rf = torch.zeros(b, n)
+    thr = torch.zeros(b, n)
     gain = torch.ones(n)
     f_i = torch.full((n,), float(f_target))
     f_run = float(f_target)
-    fat = torch.zeros(K)
-    out_in = np.zeros((n, hist.shape[1]), np.uint8)
-    out_sp = np.zeros((n, t_spont), np.uint8)
+    fat = torch.zeros(b, K)
+    out_in = np.zeros((b * n, ti), np.uint8)
+    out_sp = np.zeros((b * n, t_spont), np.uint8)
 
     def step(t, tok):
         nonlocal v, z, rf, thr, gain, f_i, f_run, fat
-        rec = torch.zeros(n)
+        rec = torch.zeros(b, n)
         for j in range(pre.shape[1]):
-            rec = rec + z[pre[:, j]] * wrec[:, j]
+            rec = rec + z[:, pre[:, j]] * wrec[:, j]
         phk = z @ onehot
         if pfat > 0.0 or pcross > 0.0:
             fat = fat_rho * fat + (1.0 - fat_rho) * phk
         phi_g = phk.mean()
-        fld = phk[pid] if (field_scope == "pool" and K > 1) else phi_g
+        loc = phi_g if near_idx is None else z[:, near_idx].mean(2)
+        fld = phk[:, pid] if (field_scope == "pool" and K > 1) else phi_g
         if tok is None:
-            cur = pace - gf * fld - g_local * phi_g
+            cur = pace - gf * fld - g_local * loc
             if eta_gain >= 0.0:
                 cur = cur * gain
         else:
             cur = (
                 w_in[tok] * gain
                 - gf * (f_run / f_target) * fld
-                - g_local * (f_run / f_target) * phi_g
+                - g_local * (f_run / f_target) * loc
             )
         if pfat > 0.0:
-            cur = cur - pfat * fat[pid]
+            cur = cur - pfat * fat[:, pid]
         if pcross > 0.0:
-            cur = cur - pcross * (fat.sum() - fat)[pid]
+            cur = cur - pcross * (fat.sum(1, keepdim=True) - fat)[:, pid]
         if pown > 0.0:
-            cur = cur - pown * phk[pid]
+            cur = cur - pown * phk[:, pid]
         nv = leak * v + cur + rec - z * reset
         fresh = (
             (nv > (theta + thr)).float() if ref_mode == 1 else ((nv - theta) / theta > 0).float()
@@ -103,22 +109,30 @@ def reference(
         rf = torch.clamp(rf + r * nz - rho, 0.0, r)
         v, z = nv, nz
         eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
-        # 本参考只做 B=1 ⇒ `z.mean(0)`（run_spont 里 z 是 (1,N)）就是 z 本身
-        f_i = 0.9 * f_i + 0.1 * z
+        f_i = 0.9 * f_i + 0.1 * z.mean(0)
         if t % 4 == 3:
             gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
             if gain_log is not None:
                 gain_log.append(gain.clone())
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
 
-    for t in range(hist.shape[1]):
-        step(t, hist[0, t])
-        out_in[:, t] = z.numpy().astype(np.uint8)
+    for t in range(ti):
+        step(t, hist_t[:, t])
+        out_in[:, t] = z.reshape(-1).numpy().astype(np.uint8)
     # **增益的时钟每个循环各自从 0 起**（run_spont 的两个 for 各自 `t % 4`）
     for t in range(t_spont):
         step(t, None)
-        out_sp[:, t] = z.numpy().astype(np.uint8)
-    return out_in, out_sp, dict(v=v.numpy(), ref=rf.numpy(), thr=thr.numpy(), f_run=f_run)
+        out_sp[:, t] = z.reshape(-1).numpy().astype(np.uint8)
+    return (
+        out_in,
+        out_sp,
+        dict(
+            v=v.reshape(-1).numpy(),
+            ref=rf.reshape(-1).numpy(),
+            thr=thr.reshape(-1).numpy(),
+            f_run=f_run,
+        ),
+    )
 
 
 def case(
@@ -137,9 +151,11 @@ def case(
     scope="all",
     ref_mode=1,
     eta_gain=-1.0,
+    near_idx=None,
+    B=1,
 ):
     net = M.build_pools(seed, "cpu", K)
-    hist = torch.randint(0, M.V, (1, TI), generator=torch.Generator().manual_seed(7))
+    hist = torch.randint(0, M.V, (B, TI), generator=torch.Generator().manual_seed(7))
     kw = dict(
         hist_in=hist,
         net=net,
@@ -187,8 +203,9 @@ def case(
         record_phase="input",
         **kw,
     )
-    SP = s_sp[0].numpy().astype(np.uint8)
-    IN = s_in[0].numpy().astype(np.uint8)
+    # run_spont 返回 (B,N,T)；内核/参考用 (B*N,T) 的批次主序展平
+    SP = s_sp.numpy().reshape(-1, TS).astype(np.uint8)
+    IN = s_in.numpy().reshape(-1, TI).astype(np.uint8)
     r_in, r_sp, rst = reference(
         net,
         hist,
@@ -204,6 +221,7 @@ def case(
         field_scope=scope,
         ref_mode=ref_mode,
         eta_gain=eta_gain,
+        near_idx=near_idx,
         K=K,
     )
     cfg = dict(
@@ -262,6 +280,8 @@ CASES = [
     ("C9b 标量局部场", dict(g_local=0.4)),
     ("C9c 局部场 + eta=2", dict(g_local=0.4, eta_gain=2.0)),
     ("C10 eta=2 + 池项 + 裂脑", dict(eta_gain=2.0, pown=0.4, pfat=0.3, pcross=0.25, scope="pool")),
+    ("C11 B=2", dict(B=2, eta_gain=2.0)),
+    ("C12 B=8 + 池项", dict(B=8, eta_gain=2.0, pown=0.4, pfat=0.3, pcross=0.25)),
 ]
 
 

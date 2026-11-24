@@ -16,17 +16,19 @@
 ## 输入/输出布局（小端）
 
 ```
-u32 magic(0x51533337) n steps_in steps_sp vocab fan
-f32 gf f_target theta reset r rho decay tgain fat_rho om_fat pown pfat pcross
+u32 magic(0x51533338) n b steps_in steps_sp vocab fan
+f32 gf f_target theta reset r rho decay tgain fat_rho om_fat pown pfat pcross glocal
 f64 f_run0
-u32 scope_pool ref_mode
+u32 scope_pool ref_mode gain_spont nidx_k
 f32 leak[n]
-f32 v[n]  f32 ref[n]  u8 z[n]  f32 thr[n]  f32 gain[n]
-f32 w_in[vocab*n]  u32 hist[steps_in]  f32 pace[n]
+f32 v[b*n]  f32 ref[b*n]  u8 z[b*n]  f32 thr[b*n]  f32 gain[n]
+f32 w_in[vocab*n]  u32 hist[b*steps_in]（批次主序）  f32 pace[n]
 u32 pre[n*fan]  f32 wrec[n*fan]  u32 pid[n]
-u32 nk  f32 fat[nk]
+u32 nk  f32 fat[b*nk]  u32 nidx[n*nidx_k]
 ```
-输出：`u32 len, u8 snaps[(steps_in+steps_sp)*n], f32 v[n], ref[n], thr[n], f64 f_run, u32 nk, f32 fat[nk]`。
+输出：`u32 len, u8 snaps[(steps_in+steps_sp)*b*n], f32 v[b*n], ref[b*n], thr[b*n], f64 f_run, u32 nk, f32 fat[b*nk]`。
+
+`b` 是**批次**（life_run 的历史是 8 条序列）；`gain`/`leak`/`pace` 是逐神经元的 (N,)，各批次共用。
 
 ## 逐位规则（从 P3.2/P3.5 继承，本内核又踩到两条）
 
@@ -38,4 +40,15 @@ u32 nk  f32 fat[nk]
 
 ## 验收
 
-`python scripts/hybrid_parity.py` —— 8 个配置、N=1024，与 `run_spont` **逐位**（spikes/v/ref/thr/f_run）。
+```
+python scripts/hybrid_parity.py       # N=1024：14 个配置（含 B=2、B=8）逐位
+python scripts/hybrid_parity_big.py   # N=8836：3 个配置逐位
+```
+
+life_run 里另有端到端守卫：`--engine-parity N` 让前 N 个纪元两条引擎都跑、`torch.equal` 对拍
+（N=8836、B=8 实测「纪元 0：hybrid 与 py 逐位相同」）。
+
+## 已知的慢
+
+每 4 步起一个子进程 ⇒ **N=8836、B=8、256 步实测 8.64 s，而 `run_spont` 只要 1.02 s**（0.12×）。
+§8.3-2（端到端 ≥3×）在换成常驻内核进程之前不可能过。

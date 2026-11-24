@@ -147,18 +147,23 @@ def unpack_p335_out(blob: bytes, n: int, steps: int):
 # ============================================================
 # v4（步进内核 `rust/step_kernel`）：run_spont 的前向子集
 # ============================================================
-MAGIC_P337 = 0x5153_3337
+MAGIC_P337 = 0x5153_3338
 
 
 def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
     """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。"""
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
+    hist = np.ascontiguousarray(hist, np.uint32)
+    # **B 由状态决定**，不由 hist 决定：自发期的 hist 是空的（B 照样是 8）
+    b = int(np.asarray(state["v"]).size) // max(n, 1)
+    steps_in = int(hist.size) // max(b, 1)
     blob = struct.pack(
-        "<IIIIII",
+        "<IIIIIII",
         MAGIC_P337,
         n,
-        int(hist.size),
+        b,
+        steps_in,
         int(scal["steps_sp"]),
         int(w_in.shape[0]),
         int(pre.shape[1]),
@@ -175,8 +180,14 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
     blob += struct.pack("<ffff", scal["decay"], scal["tgain"], scal["fat_rho"], scal["om_fat"])
     blob += struct.pack("<ffff", scal["pown"], scal["pfat"], scal["pcross"], scal["glocal"])
     blob += struct.pack("<d", float(state["f_run"]))
+    nidx = np.ascontiguousarray(state.get("nidx", np.zeros(0, np.int64)), np.uint32)
+    nidx_k = int(nidx.size // n) if n else 0
     blob += struct.pack(
-        "<III", 1 if scope_pool else 0, int(scal["ref_mode"]), 1 if scal.get("gain_spont", 0) else 0
+        "<IIII",
+        1 if scope_pool else 0,
+        int(scal["ref_mode"]),
+        1 if scal.get("gain_spont", 0) else 0,
+        nidx_k,
     )
     for key, dt in (
         ("leak", np.float32),
@@ -188,28 +199,31 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
     ):
         blob += np.ascontiguousarray(state[key], dt).tobytes()
     blob += np.ascontiguousarray(w_in, np.float32).tobytes()
-    blob += np.ascontiguousarray(hist, np.uint32).tobytes()
+    blob += hist.reshape(-1).tobytes()  # 批次主序：hist[b*steps_in + t]
     blob += np.ascontiguousarray(state["pace"], np.float32).tobytes()
     blob += np.ascontiguousarray(pre, np.uint32).tobytes()
     blob += np.ascontiguousarray(wrec, np.float32).tobytes()
     blob += np.ascontiguousarray(pid, np.uint32).tobytes()
     fat = np.ascontiguousarray(state["fat"], np.float32)
-    blob += struct.pack("<I", int(fat.size))
+    nk = int(fat.size) // max(b, 1)  # fat 是 (B, K)；头部要的是 K
+    blob += struct.pack("<I", nk)
     blob += fat.tobytes()
+    blob += nidx.reshape(-1).tobytes()
     return blob
 
 
-def unpack_p337_out(blob: bytes, n: int, steps: int):
+def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
+    bn = b * n
     ln = struct.unpack("<I", blob[:4])[0]
     o = 4
-    snaps = np.frombuffer(blob[o : o + ln], np.uint8).copy().reshape(steps, n)
+    snaps = np.frombuffer(blob[o : o + ln], np.uint8).copy().reshape(steps, bn)
     o += ln
-    v = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
-    o += n * 4
-    ref = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
-    o += n * 4
-    thr = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
-    o += n * 4
+    v = np.frombuffer(blob[o : o + bn * 4], np.float32).copy()
+    o += bn * 4
+    ref = np.frombuffer(blob[o : o + bn * 4], np.float32).copy()
+    o += bn * 4
+    thr = np.frombuffer(blob[o : o + bn * 4], np.float32).copy()
+    o += bn * 4
     f_run = struct.unpack("<d", blob[o : o + 8])[0]
     o += 8
     nk = struct.unpack("<I", blob[o : o + 4])[0]

@@ -619,8 +619,13 @@ def _hybrid_epoch(
         )
     from scripts.hybrid_engine import make_pace, run_epoch
 
+    # 内核是 CPU 进程：网络与历史必须先落到主机内存（life_run 默认在 cuda 上跑）
+    net = tuple(t.detach().to("cpu") if torch.is_tensor(t) else t for t in net)
+    hist_in = hist_in.detach().to("cpu")
     _, _, _, pid = net
     n = int(pid.numel())
+    b = int(hist_in.shape[0]) if hist_in.dim() == 2 else 1
+    bn = b * n
     t_spont = int(t_spont)
     cfg = {
         "scale": float(scale),
@@ -646,43 +651,51 @@ def _hybrid_epoch(
         "eta_gain": float(eta_gain),
         "field_scope": str(field_scope),
     }
+    if __import__("os").environ.get("QS_HYBRID_DEBUG"):
+        _keys = (
+            "scale", "gf", "g_local", "theta", "reset", "r", "rho", "eta_gain",
+            "f_target", "p_pace", "i_pace", "hetero_tau", "ref_mode", "t_spont",
+            "pown", "pfat", "pcross",
+        )
+        print("[hybrid-debug]", {k: round(cfg[k], 6) for k in _keys}, "n=", n,
+              "hist=", tuple(hist_in.shape), "v_start=", v_start is not None)
     state = None
     if v_start is not None:
         v0 = v_start.detach().to("cpu", torch.float32).reshape(-1).numpy().copy()
-        if v0.size == n:
+        if v0.size == bn:
             from scripts.hybrid_engine import make_leak
 
             cfg["leak"] = make_leak(cfg["seed"], n, cfg["hetero_tau"])
             state = {
                 "v": v0,
-                "ref": np.zeros(n, np.float32),
-                "z": np.zeros(n, np.uint8),
-                "thr": np.zeros(n, np.float32),
+                "ref": np.zeros(bn, np.float32),
+                "z": np.zeros(bn, np.uint8),
+                "thr": np.zeros(bn, np.float32),
                 "gain": np.ones(n, np.float32),
                 "leak": cfg["leak"],
                 "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
                 "f_run": np.float64(cfg["f_target"]),
-                "fat": np.zeros(int(pid.max().item()) + 1, np.float32),
+                "fat": np.zeros(b * (int(pid.max().item()) + 1), np.float32),
             }
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
-    sp = out["snaps_sp"]  # (n, t_spont) uint8
+    sp = out["snaps_sp"]  # (b*n, t_spont) uint8，批次主序
     t_sp = int(sp.shape[1])
-    rates = torch.zeros((1, n), dtype=torch.float32)
+    rates = torch.zeros((b, n), dtype=torch.float32)
     if t_sp > 0:
         tail = sp[:, max(0, t_sp - T_LATE) :].astype(np.float32)
-        rates = torch.from_numpy(tail.sum(axis=1, dtype=np.float32)).reshape(1, n) / float(T_LATE)
+        rates = torch.from_numpy(tail.sum(axis=1, dtype=np.float32)).reshape(b, n) / float(T_LATE)
     early_steps = min(int(record_len), t_sp)
-    early = torch.zeros((1, n), dtype=torch.float32)
+    early = torch.zeros((b, n), dtype=torch.float32)
     if early_steps > 0:
         e = sp[:, :early_steps].astype(np.float32)
-        early = torch.from_numpy(e.sum(axis=1, dtype=np.float32)).reshape(1, n) / float(
+        early = torch.from_numpy(e.sum(axis=1, dtype=np.float32)).reshape(b, n) / float(
             max(int(record_len), 1)
         )
     keep = min(int(record_len), t_sp)
-    snaps = torch.from_numpy(sp[:, t_sp - keep :].astype(np.float32)).reshape(1, n, keep)
+    snaps = torch.from_numpy(sp[:, t_sp - keep :].astype(np.float32)).reshape(b, n, keep)
     trio = (rates, snaps, early)
     if return_state:
-        return (*trio, torch.from_numpy(out["state"]["v"]).reshape(1, n))
+        return (*trio, torch.from_numpy(out["state"]["v"]).reshape(b, n))
     return trio
 
 
@@ -4922,11 +4935,13 @@ def main() -> int:
                         "hormone": float(args.hormone_tau) != 0.0
                         or float(args.hormone_sweep) != 0.0,
                         "inh_frac": float(args.inh_frac) != 0.0,
-                        # 局部场：只有 `radius >= L`（标量场）时内核能等价复刻；
-                        # 真邻域场（`radius < L`）还没进内核 ⇒ 名字里带上数，便于判读。
-                        f"g_local_radius(r={int(radius_eff)}<L={int(L)},"
-                        f"g={float(g_local_eff):.2f})":
-                        float(g_local_eff) != 0.0 and int(radius_eff) < int(L),
+                        # 局部场：`run_spont` 在 `N > 4096` 时 `fmat is None` 短路，
+                        # `near_idx` 那一支不可达 ⇒ 实际是**标量** phi_g（内核支持）。
+                        # 只有小格点（N ≤ 4096）走稠密 `z @ fmat`，那一支没进内核 ⇒ 拒绝。
+                        f"g_local_dense(r={int(radius_eff)}<L={int(L)},N={int(L) ** 2})":
+                        float(g_local_eff) != 0.0
+                        and int(radius_eff) < int(L)
+                        and int(L) * int(L) <= 4096,
                         "v_init": str(args.v_init) != "zeros" and carry_v is None,
                         "record_phase": str(args.record_phase) != "spont",
                         "latency": int(args.latency_readout) != 0,
