@@ -2178,6 +2178,19 @@ def main() -> int:
         "想让能量成为真约束，把它调到**低于**她的实际发放。默认 0.08 = 旧行为逐位不变",
     )
     ap.add_argument(
+        "--fire-homeostat",
+        type=int,
+        default=0,
+        help="1 = **水平恒温器**：每纪元按 `(目标/发放)^rate` 调整输入尺度（限幅 0.85–1.15/纪元，"
+        "总乘子 0.2–6），把整体发放推向目标。0 = 关（默认）。",
+    )
+    ap.add_argument(
+        "--fire-homeostat-target", type=float, default=0.06, help="水平恒温器的目标发放"
+    )
+    ap.add_argument(
+        "--fire-homeostat-rate", type=float, default=0.5, help="水平恒温器的步长指数"
+    )
+    ap.add_argument(
         "--pool-tau-kappa",
         type=float,
         default=0.0,
@@ -4069,6 +4082,7 @@ def main() -> int:
     if _end_energy:
         print("  死法：只留能量与端粒（发作终止器与不可忍受状态已关）")
 
+    _fire_hs = 1.0  # **水平恒温器**的乘子（1.0 = 不介入）
     for ep in range(args.epochs):
         _last_wall_s = round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
         _t_epoch = _time.perf_counter()
@@ -4564,6 +4578,10 @@ def main() -> int:
             )
         else:
             scale_eff = 0.7  # law=rate 最承重的一行（未测量）
+        # **水平恒温器**（2026-11-25）：按上一纪元的发放把输入尺度朝目标推。
+        # 与按池 τ（调均匀性）互补：这一条调**整体水平**。
+        if int(getattr(args, "fire_homeostat", 0)):
+            scale_eff = scale_eff * float(_fire_hs)
         # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
@@ -5277,6 +5295,10 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        if int(getattr(args, "fire_homeostat", 0)):
+            _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _raw = (_tgt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
+            _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
         # **种群感染**（--colony）：池就是实体；最强的那个按剂量改写其余。
         if args.colony and carry_v is not None and absep % max(1, int(args.colony_every)) == 0:
             try:
@@ -7529,7 +7551,12 @@ def main() -> int:
     print(
         f"  L-6 表型环：写回 {applied} 次；末纪元 field_radius={sig_p['field_radius']:.2f}（SiG 器给）"
     )
-    print(f"  L-7 代谢：末纪元 E = {last_e:.3f}（调制 g_field ×{1.0 + (1.0 - last_e):.2f}）")
+    _l7 = (
+        "（场强不随 E 变：--field-e-couple 0）"
+        if int(getattr(args, "field_e_couple", 1)) == 0
+        else f"（调制 g_field ×{1.0 + 2.0 * (1.0 - last_e):.2f}）"
+    )
+    print(f"  L-7 代谢：末纪元 E = {last_e:.3f}{_l7}")
     print(
         f"  L-8 维持得住吗（m6ax 判据 0.01–0.20）：末纪元发放 {last_firing:.4f} "
         f"{'✅ 维持得住' if viable else '⚠️ 维持不住（这是读数，不是判决）'}"
