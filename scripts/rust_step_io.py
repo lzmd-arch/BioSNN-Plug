@@ -168,17 +168,17 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
         int(w_in.shape[0]),
         int(pre.shape[1]),
     )
+    # **f64 的三项**：Python 侧它们是 float（f64），比值与乘积都在 f64 里算完再降型
+    blob += struct.pack("<ddd", float(scal["gf"]), float(scal["f_target"]), float(scal["glocal"]))
     blob += struct.pack(
-        "<ffffff",
-        scal["gf"],
-        scal["f_target"],
+        "<ffff",
         scal["theta"],
         scal["reset"],
         scal["r"],
         scal["rho"],
     )
     blob += struct.pack("<ffff", scal["decay"], scal["tgain"], scal["fat_rho"], scal["om_fat"])
-    blob += struct.pack("<ffff", scal["pown"], scal["pfat"], scal["pcross"], scal["glocal"])
+    blob += struct.pack("<fff", scal["pown"], scal["pfat"], scal["pcross"])
     blob += struct.pack("<d", float(state["f_run"]))
     nidx = np.ascontiguousarray(state.get("nidx", np.zeros(0, np.int64)), np.uint32)
     nidx_k = int(nidx.size // n) if n else 0

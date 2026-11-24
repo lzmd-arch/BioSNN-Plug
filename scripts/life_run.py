@@ -651,6 +651,7 @@ def _hybrid_epoch(
         "eta_gain": float(eta_gain),
         "field_scope": str(field_scope),
     }
+    globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
         _keys = (
             "scale", "gf", "g_local", "theta", "reset", "r", "rho", "eta_gain",
@@ -5063,11 +5064,23 @@ def main() -> int:
                 # **逐位守卫**（§8.3-1）：parity 打开时两条引擎都跑，一位都不能差；
                 # 差了就当场停——继续跑下去只会得到一条没人验证过的轨迹。
                 if _parity:
-                    if len(_out) != len(_out_py) or not all(
-                        torch.equal(a.cpu(), b.cpu()) for a, b in zip(_out, _out_py, strict=False)
+                    _bad = []
+                    for _nm, _a, _b in zip(
+                        ("rates", "snaps", "early", "v"), _out, _out_py, strict=False
                     ):
+                        _aa, _bb = _a.cpu(), _b.cpu()
+                        if _aa.shape != _bb.shape:
+                            _bad.append(f"{_nm}: 形状 {tuple(_aa.shape)} vs {tuple(_bb.shape)}")
+                        elif not torch.equal(_aa, _bb):
+                            _d = (_aa - _bb).abs()
+                            _bad.append(
+                                f"{_nm}: max|Δ|={float(_d.max()):.3e} 不一致 {int((_aa != _bb).sum())}/{_aa.numel()}"
+                            )
+                    if _bad:
                         raise SystemExit(
                             f"[engine-parity] 纪元 {absep}：hybrid 与 py 不是逐位相同 ⇒ 停。"
+                            + " | " + "；".join(_bad)
+                            + " | cfg=" + repr(globals().get("_HYBRID_LAST_CFG"))
                         )
                     print(f"  [engine-parity] 纪元 {absep}：hybrid 与 py 逐位相同")
                 else:

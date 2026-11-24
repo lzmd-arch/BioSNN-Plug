@@ -842,3 +842,38 @@ loc = phi_g if fmat is None else (z[:, near_idx].mean(2) if near_idx is not None
 瓶颈不是算力，是**每 4 步起一个 `cargo run` 子进程**（64 次进程启动 + 每次 ~2.6 MB 的 blob I/O）。
 ⇒ 提速的前置条件变成：**常驻内核进程**（stdin/stdout 帧）或 PyO3，把每段的进程启动消掉。
 在这之前，`--engine-impl` 的默认值不动。
+
+### 内核 v6：常驻会话（1.8×），以及一个**还没消掉的 1-ulp**（2026-11-25）
+
+**协议**：`--stdio` 会话模式。`SETUP`（cmd 1）把静态量（`w_in`/`pre`/`wrec`/`pid`/`leak`/`pace`）
+与初态一次送进内核；之后每个 `TICK`（cmd 2）只送 `steps_in/steps_sp/f_run/gain[n]/hist`，
+内核自己保留 `v/ref/z/thr/fat/f_run`；`QUERY`（cmd 3）取末态。
+每 4 步的往返从 **4.8 MB 降到 ~0.3 MB**。
+
+| 版本 | N=8836、B=8、256 步 | 相对 `run_spont` |
+| :--- | ---: | ---: |
+| `run_spont` | 1.00–1.02 s | 1× |
+| v4/v5（每 4 步一个 `cargo run`） | 8.64 s | 0.12× |
+| v6 常驻进程，整帧 | 1.34 s | 0.75× |
+| **v6 常驻会话（SETUP/TICK）** | **0.56–0.59 s** | **1.8×** |
+
+`target-cpu=native` 没有额外收益（0.57 s），瓶颈是标量内层循环，不是指令集。
+
+**头部改了三处 f32 → f64**（`gf`、`f_target`、`glocal`）：Python 侧它们是 `float`，
+`g_field * (f_run/f_target)` 在 **f64** 里算完才降型；内核按 f32 存再升 f64 会差一个 ulp。
+改完 `scale=0.7`、长输入期（会发放）的用例从"整段崩"变成"只差 1 ulp"。
+
+**未消掉的 1-ulp（明确记录，未解决）**：
+
+```
+C13 scale=0.7 + 长输入期：snaps 相同，v 差 1 ulp（1/8836 个单元，首次出现在第 39 步）
+复现：seed=406、hist 种子 7、B=1、TI=39、scale=0.7、gf=0.333、g_local=2.857、hetero_tau=0.011
+```
+
+- `gain`、`f_run`、`leak`、发放序列**全部逐位相同**，只有 `v` 在"某一步开始有脉冲贡献"后差 1 ulp；
+- 已排除：`phk`（c=2209 实测与 matmul 逐位相同）、标量降型路径（torch 先转 f32）、
+  `f_i`/`gain` 的更新（`torch.exp` 同实现、末态位级相同）；
+- 后果：`life_run` 端到端守卫**间歇通过**（两次里一次逐位、一次 26/9,048,064 个发放翻转）。
+
+⇒ **§8.3-1 目前是 14/16（小 N）+ 3/3（大 N）+ 端到端间歇**，不能签字。
+下一步是把 `v` 的逐步值与参考逐位对齐（在第一步分歧处把 `nv` 的每一项按两种结合顺序各算一遍）。

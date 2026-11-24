@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import os
 import subprocess
 import sys
@@ -29,6 +31,135 @@ KERNEL = Path(
     )
 )
 SEG = 4  # 增益更新的周期；段长必须整除它
+_MODE = os.environ.get("QS_KERNEL_MODE", "proc")  # "proc" = 常驻进程；"file" = 旧的文件往返
+_PROCS: dict[Path, KernelProcess] = {}
+
+
+def _binary(kernel: Path) -> Path:
+    name = "step_kernel.exe" if os.name == "nt" else "step_kernel"
+    return Path(kernel) / "target" / "release" / name
+
+
+class KernelProcess:
+    """常驻内核进程：一次启动，按 `u32 len + blob` 的帧收发。
+
+    每 4 步起一个 `cargo run` 会把提速全部吃掉（实测 0.12× ⇒ 8.6 s/纪元）；
+    常驻之后开销只剩 2 次管道写读。
+    """
+
+    def __init__(self, kernel: Path):
+        self.kernel = Path(kernel)
+        exe = _binary(self.kernel)
+        if not exe.exists():
+            subprocess.run(
+                ["cargo", "build", "--release", "--quiet"],
+                cwd=self.kernel,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+        self.proc = subprocess.Popen(
+            [str(exe), "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+
+    def setup(self, blob: bytes) -> bytes:
+        """cmd 1：建会话并跑第一段；回旧格式（含状态）。"""
+        import struct
+
+        self.n = struct.unpack_from("<I", blob, 4)[0]
+        self.b = struct.unpack_from("<I", blob, 8)[0]
+        self.bn = self.n * self.b
+        return self._call(b"" + blob)
+
+    def tick(self, steps_in: int, steps_sp: int, f_run, gain, hist_u32) -> dict:
+        """cmd 2：只传增益与 token；回 snaps + f_run + fat。"""
+        import struct
+
+        gain = np.ascontiguousarray(gain, np.float32)
+        hist = np.ascontiguousarray(hist_u32, np.uint32).reshape(-1)
+        body = struct.pack("<IId", int(steps_in), int(steps_sp), float(f_run))
+        body += gain.tobytes() + hist.tobytes()
+        raw = self._call(b"" + body)
+        ln = struct.unpack("<I", raw[:4])[0]
+        snaps = np.frombuffer(raw[4 : 4 + ln], np.uint8).copy()
+        o = 4 + ln
+        fr = struct.unpack("<d", raw[o : o + 8])[0]
+        o += 8
+        nk = struct.unpack("<I", raw[o : o + 4])[0]
+        o += 4
+        fat = np.frombuffer(raw[o : o + nk * 4], np.float32).copy()
+        return {"snaps": snaps, "f_run": fr, "fat": fat}
+
+    def query(self) -> dict:
+        """cmd 3：取末态 v/ref/thr/f_run/fat。"""
+        import struct
+
+        raw = self._call(b"")
+        n = int(self.n)
+        bn = int(self.bn)
+        v = np.frombuffer(raw[: bn * 4], np.float32).copy()
+        o = bn * 4
+        ref = np.frombuffer(raw[o : o + bn * 4], np.float32).copy()
+        o += bn * 4
+        thr = np.frombuffer(raw[o : o + bn * 4], np.float32).copy()
+        o += bn * 4
+        fr = struct.unpack("<d", raw[o : o + 8])[0]
+        o += 8
+        nk = struct.unpack("<I", raw[o : o + 4])[0]
+        o += 4
+        fat = np.frombuffer(raw[o : o + nk * 4], np.float32).copy()
+        return {"v": v, "ref": ref, "thr": thr, "f_run": fr, "fat": fat, "n": n, "bn": bn}
+
+    def _call(self, payload: bytes) -> bytes:
+        self.proc.stdin.write(len(payload).to_bytes(4, "little"))
+        self.proc.stdin.write(payload)
+        self.proc.stdin.flush()
+        hdr = self.proc.stdout.read(4)
+        if len(hdr) != 4:
+            raise RuntimeError("[step_kernel] 常驻进程没有回帧（挂了？）")
+        n = int.from_bytes(hdr, "little")
+        data = self.proc.stdout.read(n)
+        if len(data) != n:
+            raise RuntimeError(f"[step_kernel] 帧不完整：{len(data)}/{n}")
+        return data
+
+    def request(self, blob: bytes) -> bytes:
+        self.proc.stdin.write(len(blob).to_bytes(4, "little"))
+        self.proc.stdin.write(blob)
+        self.proc.stdin.flush()
+        hdr = self.proc.stdout.read(4)
+        if len(hdr) != 4:
+            raise RuntimeError("[step_kernel] 常驻进程没有回帧（挂了？）")
+        n = int.from_bytes(hdr, "little")
+        data = self.proc.stdout.read(n)
+        if len(data) != n:
+            raise RuntimeError(f"[step_kernel] 帧不完整：{len(data)}/{n}")
+        return data
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.kill()
+
+
+def kernel_process(kernel: Path = KERNEL) -> KernelProcess:
+    key = Path(kernel)
+    if key not in _PROCS:
+        _PROCS[key] = KernelProcess(key)
+    return _PROCS[key]
+
+
+def close_kernel(kernel: Path | None = None) -> None:
+    keys = [Path(kernel)] if kernel is not None else list(_PROCS)
+    for k in keys:
+        p = _PROCS.pop(k, None)
+        if p is not None:
+            p.close()
+
+
+atexit.register(close_kernel)
 
 
 def make_leak(
@@ -75,14 +206,143 @@ def run_segment(net_s, hist_u32, state, scal, *, scope_pool: bool = False, kerne
     """跑一段（≤4 步），返回新的状态（`fat`/`f_run` 一并带出）。"""
     hist = np.ascontiguousarray(hist_u32, np.uint32)
     blob = pack_p337(net_s, hist, state, scal, scope_pool=scope_pool)
-    (kernel / "in.bin").write_bytes(blob)
-    subprocess.run(
-        ["cargo", "run", "--release", "--quiet"], cwd=kernel, check=True, stdout=subprocess.DEVNULL
-    )
+    if _MODE == "file":
+        (kernel / "in.bin").write_bytes(blob)
+        subprocess.run(
+            ["cargo", "run", "--release", "--quiet"],
+            cwd=kernel,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        raw = (kernel / "out.bin").read_bytes()
+    else:
+        raw = kernel_process(kernel).request(blob)
     n = int(state["leak"].size)
     b = int(np.asarray(state["v"]).size) // max(n, 1)
     steps = int(hist.size) // max(b, 1) + int(scal["steps_sp"])
-    return unpack_p337_out((kernel / "out.bin").read_bytes(), n, steps, b)
+    return unpack_p337_out(raw, n, steps, b)
+
+
+def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) -> dict:
+    """常驻会话版：静态量只进一次，之后每 4 步只传增益 + token。"""
+    w_in, pre, wrec, pid = net
+    n = int(pid.numel())
+    k_pools = int(pid.max().item()) + 1
+    hist_np = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
+    b = int(hist_np.shape[0]) if hist_np.ndim == 2 else 1
+    bn = b * n
+    if "leak" not in cfg:
+        cfg = dict(cfg)
+        cfg["leak"] = make_leak(
+            cfg["seed"],
+            n,
+            cfg.get("hetero_tau", 0.0),
+            cfg.get("n_slow", 0),
+            cfg.get("slow_tau", 500.0),
+        )
+    if state is None:
+        state = {
+            "v": np.zeros(bn, np.float32),
+            "ref": np.zeros(bn, np.float32),
+            "z": np.zeros(bn, np.uint8),
+            "thr": np.zeros(bn, np.float32),
+            "gain": np.ones(n, np.float32),
+            "leak": cfg["leak"],
+            "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
+            "f_run": np.float64(cfg["f_target"]),
+            "fat": np.zeros(b * k_pools, np.float32),
+        }
+    if cfg.get("near_idx") is not None:
+        state["nidx"] = np.ascontiguousarray(cfg["near_idx"], np.uint32)
+    f_target = np.float32(cfg["f_target"])
+    _eta = float(cfg.get("eta_gain", -1.0))
+    eta_hist = 2.0 if _eta < 0.0 else _eta
+    f_target_t = torch.tensor(float(f_target), dtype=torch.float32)
+    f_i = torch.full((n,), float(f_target), dtype=torch.float32)
+    net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
+    hp = {
+        "gf": np.float32(cfg["gf"]),
+        "f_target": f_target,
+        "theta": np.float32(cfg["theta"]),
+        "reset": np.float32(cfg["reset"]),
+        "r": np.float32(cfg["r"]),
+        "rho": np.float32(cfg["rho"]),
+        "decay": np.float32(cfg["decay"]),
+        "tgain": np.float32(cfg["tgain"]),
+        "fat_rho": np.float32(cfg["fat_rho"]),
+        "om_fat": np.float32(1.0 - cfg["fat_rho"]),
+        "pown": np.float32(cfg["pown"]),
+        "pfat": np.float32(cfg["pfat"]),
+        "pcross": np.float32(cfg["pcross"]),
+        "glocal": np.float32(cfg.get("g_local", 0.0)),
+        "ref_mode": int(cfg["ref_mode"]),
+        "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
+        "steps_sp": 0,
+    }
+    scope_pool = str(cfg.get("field_scope", "all")) == "pool"
+    proc = kernel_process(kernel)
+    snaps_in: list[np.ndarray] = []
+    snaps_sp: list[np.ndarray] = []
+    first = True
+    for phase, nsteps, outlist in (
+        ("in", int(hist_np.shape[-1]), snaps_in),
+        ("sp", int(cfg["t_spont"]), snaps_sp),
+    ):
+        t_local = 0
+        s0 = 0
+        while s0 < nsteps:
+            seg = min(SEG, nsteps - s0)
+            scal = dict(hp)
+            scal["steps_sp"] = seg if phase == "sp" else 0
+            steps_in = seg if phase == "in" else 0
+            hseg = (
+                hist_np[..., s0 : s0 + seg].reshape(-1).astype(np.uint32)
+                if phase == "in"
+                else np.zeros(0, np.uint32)
+            )
+            if first:
+                blob = pack_p337(net_s, hseg, state, scal, scope_pool=scope_pool)
+                out = proc.setup(blob)
+                snaps = (
+                    np.frombuffer(out[4:], np.uint8, count=steps_in * bn).reshape(steps_in, bn)
+                    if steps_in
+                    else np.zeros((0, bn), np.uint8)
+                )
+                tail = unpack_p337_out(out, n, steps_in + int(scal["steps_sp"]), b)
+                state.update(
+                    v=tail["v"],
+                    ref=tail["ref"],
+                    thr=tail["thr"],
+                    f_run=tail["f_run"],
+                    fat=tail["fat"],
+                )
+                first = False
+            else:
+                r = proc.tick(steps_in, int(scal["steps_sp"]), state["f_run"], state["gain"], hseg)
+                snaps = r["snaps"].reshape(steps_in + int(scal["steps_sp"]), bn)
+                state["f_run"] = r["f_run"]
+                state["fat"] = r["fat"]
+            for j in range(seg):
+                zj = snaps[j]
+                state["z"] = zj.copy()
+                zj2 = zj.reshape(b, n).astype(np.float32)
+                f_i = 0.9 * f_i + 0.1 * torch.from_numpy(zj2.mean(0))
+                if (t_local + j) % SEG == SEG - 1:
+                    state["gain"] = torch.clamp(
+                        torch.as_tensor(state["gain"], dtype=torch.float32)
+                        * torch.exp(eta_hist * (f_target_t - f_i)),
+                        0.2,
+                        5.0,
+                    )
+                outlist.append(zj.copy())
+            t_local += seg
+            s0 += seg
+    # 收尾：末态以内核为准
+    q = proc.query()
+    state.update(v=q["v"], ref=q["ref"], thr=q["thr"], f_run=q["f_run"], fat=q["fat"])
+    snaps_in_a = np.stack(snaps_in, 1) if snaps_in else np.zeros((bn, 0), np.uint8)
+    snaps_sp_a = np.stack(snaps_sp, 1) if snaps_sp else np.zeros((bn, 0), np.uint8)
+    return {"snaps_in": snaps_in_a, "snaps_sp": snaps_sp_a, "state": state, "f_i": f_i}
 
 
 def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL) -> dict:
@@ -92,6 +352,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
     pcross, f_target, ref_mode, t_spont, seed, p_pace, i_pace, hetero_tau[, n_slow, slow_tau]。
     `net` 是 `(w_in, pre, wrec, pid)`；**`w_in` 在内部乘 `scale`**（与 `run_spont` 同处）。
     """
+    if _MODE == "proc":
+        return _run_epoch_proc(net, hist, cfg, state, kernel=kernel)
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
     k_pools = int(pid.max().item()) + 1

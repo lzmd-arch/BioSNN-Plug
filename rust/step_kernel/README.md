@@ -48,7 +48,24 @@ python scripts/hybrid_parity_big.py   # N=8836：3 个配置逐位
 life_run 里另有端到端守卫：`--engine-parity N` 让前 N 个纪元两条引擎都跑、`torch.equal` 对拍
 （N=8836、B=8 实测「纪元 0：hybrid 与 py 逐位相同」）。
 
-## 已知的慢
+## 常驻会话协议（`--stdio`）
 
-每 4 步起一个子进程 ⇒ **N=8836、B=8、256 步实测 8.64 s，而 `run_spont` 只要 1.02 s**（0.12×）。
-§8.3-2（端到端 ≥3×）在换成常驻内核进程之前不可能过。
+帧 = `u32 len` + payload；payload[0] 是命令：
+
+| cmd | 载荷 | 回包 |
+| ---: | :--- | :--- |
+| 1 `SETUP` | 旧格式整块（静态量 + 初态 + 第一段） | 旧格式（snaps + v/ref/thr/f_run/fat） |
+| 2 `TICK` | `u32 steps_in, u32 steps_sp, f64 f_run, f32 gain[n], u32 hist[b*steps_in]` | `snaps + f_run + fat` |
+| 3 `QUERY` | 空 | `v/ref/thr/f_run/fat` |
+
+状态（`v/ref/z/thr/fat/f_run`）留在内核里；每 4 步的往返 **4.8 MB → ~0.3 MB**。
+
+## 速度
+
+| 实现 | N=8836、B=8、256 步 | 相对 |
+| :--- | ---: | ---: |
+| `run_spont`（torch） | 1.00 s | 1× |
+| 每 4 步一个子进程 | 8.64 s | 0.12× |
+| **常驻会话** | **0.56 s** | **1.8×** |
+
+§8.3-2（≥3×）**还没过**：瓶颈是标量内层循环（`target-cpu=native` 无收益）。

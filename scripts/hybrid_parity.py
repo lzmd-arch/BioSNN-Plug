@@ -44,6 +44,7 @@ def reference(
     eta_gain=-1.0,
     gain_log=None,
     near_idx=None,
+    scale=0.5,
     K=4,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
@@ -53,7 +54,7 @@ def reference(
     if hist_t.ndim == 1:
         hist_t = hist_t.unsqueeze(0)
     b, ti = int(hist_t.shape[0]), int(hist_t.shape[1])
-    scale, reset, r, rho, decay, tgain, fat_rho = 0.5, 0.5, 2.0, 1.0, 0.9, 0.3, 0.9
+    reset, r, rho, decay, tgain, fat_rho = 0.5, 2.0, 1.0, 0.9, 0.3, 0.9
     f_target = 0.08
     w_in = w_in * scale
     pace = torch.from_numpy(make_pace(seed, n, 0.02, 0.5))
@@ -153,6 +154,7 @@ def case(
     eta_gain=-1.0,
     near_idx=None,
     B=1,
+    scale=0.5,
 ):
     net = M.build_pools(seed, "cpu", K)
     hist = torch.randint(0, M.V, (B, TI), generator=torch.Generator().manual_seed(7))
@@ -174,7 +176,7 @@ def case(
         seed,
         0.5,
         0,
-        0.5,
+        scale,
         0.02,
         "cpu",
         K,
@@ -190,7 +192,7 @@ def case(
         seed,
         0.5,
         0,
-        0.5,
+        scale,
         0.02,
         "cpu",
         K,
@@ -222,10 +224,11 @@ def case(
         ref_mode=ref_mode,
         eta_gain=eta_gain,
         near_idx=near_idx,
+        scale=scale,
         K=K,
     )
     cfg = dict(
-        scale=0.5,
+        scale=scale,
         gf=gf,
         theta=theta,
         reset=0.5,
@@ -282,6 +285,23 @@ CASES = [
     ("C10 eta=2 + 池项 + 裂脑", dict(eta_gain=2.0, pown=0.4, pfat=0.3, pcross=0.25, scope="pool")),
     ("C11 B=2", dict(B=2, eta_gain=2.0)),
     ("C12 B=8 + 池项", dict(B=8, eta_gain=2.0, pown=0.4, pfat=0.3, pcross=0.25)),
+    (
+        "C13 scale=0.7 + 长输入期（会发）",
+        dict(scale=0.7, TI=64, gf=0.333, g_local=2.857, hetero_tau=0.011, eta_gain=2.0, ref_mode=0),
+    ),
+    (
+        "C14 同上 B=4",
+        dict(
+            scale=0.7,
+            TI=64,
+            gf=0.333,
+            g_local=2.857,
+            hetero_tau=0.011,
+            eta_gain=2.0,
+            ref_mode=0,
+            B=4,
+        ),
+    ),
 ]
 
 
