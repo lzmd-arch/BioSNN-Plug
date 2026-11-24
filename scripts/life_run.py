@@ -5358,7 +5358,7 @@ def main() -> int:
             _id = inv_diag()
             print(
                 f"  逆元诊断：残差 {_id['res']:.5f} / 偏离 {_id['dev']:.4f}"
-                f"（比 {_id['ratio']:.3f}，n={_id['n']}）"
+                f"（比 {_id['ratio']:.3f}，n={_id['n']}）｜本纪元发放 {last_firing:.4f}"
             )
         if int(getattr(args, "fire_homeostat", 0)):
             _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
