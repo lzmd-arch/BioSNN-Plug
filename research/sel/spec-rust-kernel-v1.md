@@ -752,3 +752,13 @@ Rust: range end index 2784 out of range for slice of length 2780   ← 差 4 字
 1. 用 `p335_check.py` 的 Python 参考做**全量逐位**比对（现在只是"能跑且有限值"）；
 2. 把 `fan` 从硬编码改成从头部读（消除这类参数不一致的根源）；
 3. 再接 `life_run --engine-impl hybrid`。
+
+### `fan` 改为从头部读 ✅
+
+头部加 `FAN`（u32），内核不再硬编码 8。用 **FAN=4** 验证：
+
+```
+FAN=4 头驱动：长度 2800 | 输出形状 (12, 32) | 有限值 True
+```
+
+⇒ 这类"内核参数 vs 脚手架参数"不一致的根源被消除（今天它坑过一次：差 4 字节那次）。

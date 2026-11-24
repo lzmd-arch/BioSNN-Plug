@@ -108,7 +108,7 @@ def pack_p335(v, ref, z, thr, gain, w_in, hist, pre, wrec, pid, gf, nslow, slowb
     vocab = w_in.shape[0]
     steps = hist.shape[0]
     return (
-        struct.pack("<IIII", MAGIC_P335, n, steps, vocab)
+        struct.pack("<IIIII", MAGIC_P335, n, steps, vocab, pre.shape[1])
         + struct.pack("<f", float(gf))
         + struct.pack("<If", int(nslow), float(slowb))
         + v.tobytes()
