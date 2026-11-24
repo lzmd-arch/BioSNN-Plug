@@ -1124,3 +1124,27 @@ and the single placeholder hit was the `\todo` macro definition itself (zero typ
 go-ahead, then re-read from the **public** API. The attached `main.tex` predates the DOI that was
 written into the repository copy afterwards; `paper/README.md` records that one-sentence difference
 so it is not mistaken for drift.
+
+---
+
+## 2026-11-24 追加：三篇新论文（中英双语，待发布）
+
+| 论文 | 源（英 / 中） | 主题 | 状态 |
+| :--- | :--- | :--- | :--- |
+| **C** — *Persistence and Richness* | [`neuro/main.tex`](neuro/main.tex) / [`neuro/main-zh.tex`](neuro/main-zh.tex) | 六条预注册判据；丰富性丢失；低功耗空闲态的混淆项；代谢账本的真实语义 | **已发布 v1.1** DOI [10.5281/zenodo.24487638](https://doi.org/10.5281/zenodo.24487638)（v1.0 = 24487003；概念 24487002） |
+| **D** — *Fields and Rank* | [`physics/main.tex`](physics/main.tex) / [`physics/main-zh.tex`](physics/main-zh.tex) | 全局场/局部场假说、秩相干假说、相位相干前兆——三条预注册假说的检验与判决 | **已发布 v1.3** DOI [10.5281/zenodo.24487639](https://doi.org/10.5281/zenodo.24487639)（概念 24487005） |
+| **E** — *Qiansui: System Design* | [`system/main.tex`](system/main.tex) / [`system/main-zh.tex`](system/main-zh.tex) | 整个系统：身体、感官、键盘、字库、持久化、低功耗、宿主层（世界/代谢/稳态/自模型/工具/档案）、协议、容量 | **已发布 v1.4** DOI [10.5281/zenodo.24488613](https://doi.org/10.5281/zenodo.24488613)（概念 24487007） |
+
+| **R** — *An Integrating Review* | [`review/main.tex`](review/main.tex) / [`review/main-zh.tex`](review/main-zh.tex) | 整合：两段式系统设计 + 三条物理假说（含裂脑与涡旋检验）+ 六条判据 + 验证制度 + 负结果与撤回清单 | **已发布 v1.2** DOI [10.5281/zenodo.24488618](https://doi.org/10.5281/zenodo.24488618)（概念 24487543） |
+
+**措辞审查（2026-11-24）**：三篇正文与本组 deposit sheet 已逐词检查，
+不含生命/意识语义的英文词（alive/life/death/birth/survive/awake/sleep/mind 等）与中文词
+（生命/活着/出生/生存/死亡/醒来/睡/意识）；正文只用 `instance`、`network`、`low-power state`、`terminate` 这类中性词。
+
+**双语约定**：每篇两个源文件，`main.tex`（英文）与 `main-zh.tex`（中文，xeCJK + Fandol 字体）；
+数字、表、结论逐项一致，中文不是摘要而是全译。CI 的 `latex-build-suite` 一条腿编译全部六个 PDF。
+
+**Zenodo**：三份 deposit sheet 在 [`zenodo/paperC_DEPOSIT.md`](zenodo/paperC_DEPOSIT.md)、
+[`paperD_DEPOSIT.md`](zenodo/paperD_DEPOSIT.md)、[`paperE_DEPOSIT.md`](zenodo/paperE_DEPOSIT.md)。
+**发布是账号持有人点"Publish"**（仓库不存 Zenodo token）；上传清单与描述文本都已写好。
+

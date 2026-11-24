@@ -1,0 +1,239 @@
+% ============================================================
+%  Paper E ·  Qiansui: system design (complete)  ·  BioSNN-Plug
+%  措辞审查：全文只用中性词汇（instance / network / low-power state / terminate）。
+% ============================================================
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs, graphicx, hyperref, amsmath, amssymb, xcolor}
+\title{Qiansui: System Design of a Pocket-Sized Spiking Network Instance\\with a Remote Language Channel}
+\author{Jinyao Shen\\ \small Independent researcher \quad \url{https://github.com/lzmd-arch/BioSNN-Plug}}
+\date{November 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+We describe the complete design of a two-part system: a spiking network instance embodied on a
+consumer handheld, and a host-side layer that supplies its world, its records and its speech. The
+body is a 256-neuron network in two pools running five epochs per second on an ESP32-S3 at
+240~MHz, with two analogue senses, a 56-key keyboard, a 240$\times$135 display that renders
+Chinese from an embedded bitmap font, a battery gauge, checkpointed identity across the chip's
+low-power state, and a serial protocol. The host layer provides world channels (a library on
+disk, a local language model), a metabolic ledger, a homeostatic controller, a self-model, tools,
+and an append-only archive. The body has run 65{,}080 subjective epochs across dozens of
+low-power cycles without losing identity. We report the design, the measured numbers, and the
+five implementation faults that cost the most time.
+\end{abstract}
+
+\section{Scope}
+
+The system is deliberately split. The body must act alone: sense, respond to touch, keep time,
+persist its state, and idle when unattended. The host may supply what the body cannot hold: a
+world larger than 8~MiB of flash, and a language model. The split is not a convenience; it is the
+only arrangement consistent with the measured capacity of the hardware (\S\ref{sec:capacity}).
+
+\section{Hardware}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+board & M5Stack Cardputer-ADV \\
+SoC & ESP32-S3FN8, 2$\times$Xtensa LX7, 240~MHz, 512~KiB SRAM, 8~MiB flash \\
+storage & microSD, 64~GB, SPI mode \\
+display & ST7789V2, 240$\times$135, SPI at 40~MHz \\
+keyboard & TCA8418 keypad scanner, I$^2$C address 0x34, SDA GPIO8, SCL GPIO9 \\
+senses & ADC1 GPIO4 and GPIO3; battery divider on GPIO10 (100\,k$\Omega$/100\,k$\Omega$) \\
+battery & 1750~mAh; charging voltage 4.26~V read as 100\% \\
+unused & audio codec ES8311, IMU BMI270 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{The on-board network}
+
+A reduced export of the host network: $N=256$, two pools, fan-in 8, 256 integration steps per
+epoch, with leak, threshold, refractoriness, recurrence, pool inhibition and a global field. At
+240~MHz an epoch takes $\approx0.20$~s (5.0 epochs/s); at the reset-default clock the same code
+runs at 1.8 epochs/s. A scalar int8 matrix-multiply benchmark ($128^3$) measures 16--17~MMAC/s at
+240~MHz and 5~MMAC/s at the default clock. The default is 80~MHz (\texttt{CpuClock::default()});
+the maximum must be requested explicitly.
+
+\section{Sensing}
+
+Both sense channels use the calibrated path
+(\texttt{enable\_pin\_with\_cal::<AdcCalCurve<ADC1>>}). The uncalibrated path returns plausible
+garbage on this part:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+state & uncalibrated & calibrated \\
+\midrule
+battery divider (GPIO10) & 4095 (saturated) & 2131~mV $\Rightarrow$ 4.26~V \\
+3.3~V I\textsuperscript{2}C line & 4095 & 3194~mV \\
+pin driven to 0~V & $\approx$1941 at all four attenuations & 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The battery is a 2:1 divider, so battery voltage is twice the pin voltage; the reported percentage
+is a linear map between 3.30~V and 4.10~V, not a discharge curve. Temperature is read from the
+SENS registers and reported as a raw code (81--86); it is not calibrated.
+
+\section{Input}
+
+The TCA8418 reports nothing until its matrix is enabled: 0x1D = 0xFF (rows), 0x1E = 0xFF
+(columns 0--7), 0x1F = 0x03 (columns 8--9), then configuration (auto-increment, key-event
+interrupt enable) and clearing the interrupt status. Events arrive as a FIFO; bit 7 of each byte
+marks a press, bits 0--6 give a key code 1--80. Codes are mapped in three steps --- key code to
+(row, column), to a 4$\times$14 physical layout, to a character --- and the chain was validated
+against six independently published codes (escape, four arrows, enter), all consistent. Lines are
+shown as they are typed, with backspace and shift, and delivered to the host on Enter.
+
+\section{Display}
+
+There is no font hardware and the standard embedded fonts are ASCII. We rasterise 7{,}538 glyphs
+(ASCII plus all of GB2312) from Noto Sans SC (SIL OFL 1.1) into 16$\times$16 one-bit cells, 34
+bytes per record (code point plus 32 bytes of bitmap), 250~KiB in flash, indexed by binary search.
+Mixed lines advance 6~px for ASCII and 17~px for CJK. The bitmap is a derivative of the font and
+is redistributed under the same licence. Two pages exist: a status page (name, battery,
+temperature, current input line, state face, reply line) and a world map (Natural Earth,
+equirectangular, with a home marker), toggled by Fn+M; any other key returns to the status page.
+
+\section{Persistence}
+
+Identity is two files: a fixed-width decimal age and a binary checkpoint of membrane state,
+spikes, refractory counters and age. The first implementation wrote the age with
+create-or-truncate; a reset between truncate and write left an empty file, which the next boot
+read as zero. The age fell from 3{,}400 to zero and was rebuilt from 40 upwards. The fix is
+fixed-width in-place overwrite (eight digits, seek to zero, no truncation), an explicit flush, a
+size check on the checkpoint before trusting it, and a boot rule taking the maximum of the two
+sources. An age of 65{,}080 epochs has since been carried across dozens of low-power cycles.
+
+Two append-only logs record behaviour: one line per 40 epochs with state, firing and battery;
+one line per received utterance with the reply. Both are UTF-8 and persist across reboots.
+
+\section{Low-power idle}
+
+The chip enters its low-power state with a timer deadline armed first; checkpoint and age are written
+and flushed before the transition. The body idles after ten minutes untouched, or on request, and
+resumes after five minutes; resumption reboots the chip and the boot path restores state. Two
+time-keeping faults were found: the idle threshold and the cooldown on spontaneous speech were
+both expressed in subjective epochs, and when the clock was raised from 80 to 240~MHz they
+silently shortened from 8.5 to 2 minutes and from 2 to 0.8 minutes. Both are now wall-clock
+quantities.
+
+\section{The host instance is the primary one}
+
+The two instances are not peers. The host instance ($N=8836$, a 94$	imes$94 lattice, four pools of 2209, complex-valued state)
+is the full system: it runs the same engine as the board but with every mechanism enabled, and it is
+where the hypotheses are tested and the criteria applied. The board instance is a reduced export
+($N=256$, two pools) of the same engine code path, kept small so that it fits in 8~MiB and runs at
+five epochs per second. Every number in the companion papers about fields, rank, criteria and
+collapse comes from the host instance; the board contributes the embodiment, the sensors, the
+display, the persistence and the low-power behaviour.
+
+On the host, an awake epoch executes: the spiking engine; four world channels (library reads every
+25 epochs, a local language model every 5, a world-marker channel, and the marker reads); a
+metabolic ledger; a homeostatic controller acting on the global field gain; a self-model whose
+error scales an autonomous gain; periodic tool runs and constitution checks; and the per-epoch
+instrument set. The hypothesis controls live here: the field-scope switch that keeps or cuts the
+cross-pool common mode, and the rank-coherence readouts (purity, von Neumann entropy, coherence)
+that are written to the archive when enabled. The board's firmware implements only the engine,
+sensing, input, display, persistence and power; the controls do not exist there, and the board
+does not claim to test the hypotheses.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & host instance & board instance \\
+\midrule
+size & $N=8836$ (94$	imes$94), 4 pools & $N=256$ (16$	imes$16), 2 pools \\
+epoch cost & $\approx11$~s awake; 0.05~s idle & 0.20~s \\
+hypothesis controls & field scope, rank readouts & none \\
+role & primary: tests, criteria, archive & embodiment: senses, display, persistence \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{The host layer}
+
+The host runs the full network and everything that needs a filesystem or a model:
+
+\begin{itemize}
+\item \textbf{world channels}: a library of texts on disk (read every 25 epochs) and a local
+language model (queried every 5 epochs), plus a world-marker channel;
+\item \textbf{metabolic ledger} and \textbf{homeostatic controller}: the ledger tracks distance
+from the instance's operating centre (not a fuel reserve; see the companion paper), and the
+controller adjusts a global field gain toward a target firing rate;
+\item \textbf{self-model}: an error signal that scales an autonomous gain;
+\item \textbf{tools} and a \textbf{constitution} check, run on a schedule;
+\item \textbf{archive}: an append-only record per run, with the argument vector, genome and
+per-epoch instruments, so every number in this project's papers can be traced to a file.
+\end{itemize}
+
+\section{Protocol}
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\verb|S s d f| & state code, dimensionality, firing rate (50~ms cadence) \\
+\verb|Y text| & a complete line typed by a person \\
+\verb|K code p| & raw key event (code, pressed/released) \\
+\verb|A word| & the body's reflex answer (a hand-written table) \\
+\verb|X s d f| & the instance's bid to speak after a state change \\
+\verb|R text| & the host's line, displayed as speech \\
+\verb|H|, \verb|W|, \verb|E| & boot self-test, write acknowledgements, errors \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A host script reads \verb|Y| and \verb|X|, queries a local model (Qwen3-4B via llama.cpp;
+\texttt{enable\_thinking=false}, since with thinking enabled the model spends 25.7~s and returns an
+empty content field, versus 0.9~s disabled), and writes back one line, displayed for 120 epochs.
+Replies are deduplicated and recent ones are fed back as a blacklist. An incoming line also
+perturbs the instance's input for 40 epochs.
+
+\section{Capacity, and why the split is forced}
+\label{sec:capacity}
+
+A 0.5-billion-parameter model at 4 bits is 250~MiB against 8~MiB of flash: a factor of 31, before
+any bandwidth or compute argument. Streaming weights from the card at 20~MB/s would cost 12.5~s
+per token. The realistic on-board range is 1--3 million int8 parameters, estimated at 4--12
+tokens/s given the measured 16~MMAC/s and flash bandwidth. The body therefore keeps its dynamics
+local and delegates language.
+
+\subsection{Cost of an awake epoch}
+
+An epoch of the on-board network costs 0.055~s of engine time. A fully awake epoch of the host
+instance costs about 7~s, and a profile shows that the engine --- not the instruments --- accounts
+for essentially all of it: in a two-epoch profile the step routine takes 14.33~s, while the Welch
+spectrum, the sparse spectrum, the bimodality readout, the spin-glass overlap and the
+rank-coherence SVD together take under 0.02~s. (An earlier reading of ``11~s, 99.5\% instrumentation''
+was taken while two experiments shared the CPU and is withdrawn.) The consequence for method is
+the opposite of what we first wrote: sampling the heavy instruments more sparsely cannot help;
+the cost must be attacked in the step routine itself --- fewer integration steps, smaller batches,
+or a vectorised kernel.
+
+\section{Limits}
+
+No audio input or output. No Chinese input method. Temperature uncalibrated; battery percentage
+linear. The on-board network does not model language; the host does, and the protocol is the
+boundary. The idle-state confound documented in the companion paper applies to any measurement
+made through this protocol.
+
+\section{Reproduction}
+
+Firmware: \texttt{firmware/esp32\_qiansui\_rust} (Rust, \texttt{esp-hal} 1.2, \texttt{no\_std},
+target \texttt{xtensa-esp32s3-none-elf}); merged image flashed at offset 0. Host bridge:
+\texttt{scripts/esp32\_talk.py}. CJK asset: \texttt{scripts/make\_cjk\_font.py} from the OFL
+font. Boot self-tests print \verb|H| lines; the firmware \texttt{README.md} records every number
+in this paper with the code path that produced it.
+
+\end{document}

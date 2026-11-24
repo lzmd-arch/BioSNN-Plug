@@ -343,6 +343,34 @@ jobs:
         with:
           name: paper-p4-pdf
           path: paper/p4/main.pdf
+
+  # ── 三篇新论文（神经科学 / 物理 / 系统设计）的中英双语编译腿 ──────────────
+  # 每篇两个源文件：main.tex（英文）与 main-zh.tex（中文，xeCJK + Fandol 字体）。
+  # 与既有两篇同款引擎（tectonic）；PDF 不入库，只断言"能编译"。
+  latex-build-suite:
+    name: 新论文编译验证（tectonic，中英各一：neuro/physics/system/review）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 tectonic
+        run: |
+          curl -sSL -o tectonic.tar.gz             "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz"
+          tar xzf tectonic.tar.gz
+          ./tectonic --version
+      - name: 编译 neuro / physics / system（英 + 中）
+        run: |
+          set -e
+          for d in neuro physics system review; do
+            echo "== paper/$d"
+            (cd "paper/$d" && ../../tectonic main.tex && ../../tectonic main-zh.tex)
+          done
+      - name: 断言六个 PDF 都在
+        run: |
+          for d in neuro physics system review; do
+            for f in main main-zh; do
+              test -f "paper/$d/$f.pdf" || { echo "缺 paper/$d/$f.pdf"; exit 1; }
+            done
+          done
           if-no-files-found: error
 
   # ── 论文数字对账：正文里的数必须与结果文件一致 ──────────────────────────────

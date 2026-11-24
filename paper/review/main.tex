@@ -1,0 +1,179 @@
+% ============================================================
+%  Review ·  Integrating Review of the Qiansui System  ·  BioSNN-Plug
+%  整合：系统设计 + 三条物理假说 + 神经科学判据 + 工程实现 + 验证制度
+%  措辞审查：全文只用中性词汇。
+% ============================================================
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs, graphicx, hyperref, amsmath, amssymb, xcolor}
+\usepackage[round]{natbib}
+\title{An Integrating Review of the Qiansui System:\\Design, Field and Rank Hypotheses, Criteria, and What the Measurements Refused}
+\author{Jinyao Shen\\ \small Independent researcher \quad \url{https://github.com/lzmd-arch/BioSNN-Plug}}
+\date{November 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+This review integrates four bodies of work that grew together in one repository: the design of a
+two-part system (a spiking network instance embodied on a handheld, and a host layer that supplies
+its world, records and speech); three pre-registered hypotheses about what carries structure in a
+spiking network (two fields, rank coherence, phase coherence); six criteria for judging whether a
+run is merely persistent or also rich; and the verification regime that decides which claims are
+allowed into a conclusion. We report the measured numbers, the negative results, and the
+corrections of earlier readings, with one organising principle: a claim enters a conclusion only
+if it points to a file and a field, has criteria fixed in advance, and does not rely on
+uncalibrated quantities. Under that principle several claims that had been labelled ``supported''
+are downgraded, two are withdrawn outright, and one new test --- a topological one --- is added.
+\end{abstract}
+
+\section{Scope and organising principle}
+
+The project has one rule that shapes everything below: \emph{a claim may enter a conclusion only
+if it points to a file and a field, has criteria fixed in advance, and does not rest on an
+uncalibrated quantity}. Interpretive vocabulary (quantum, mental, vital) is kept in a separate
+``not claimed'' register. The review is therefore partly a record of what the measurements
+refused to support.
+
+\section{System overview}
+
+The system is split in two. The \emph{body} is a 256-neuron network (16$	imes$16) in two pools, running five epochs per second on an ESP32-S3 at 240~MHz, with two analogue senses, a 56-key keyboard, a
+240$\times$135 display, a battery gauge, checkpointed identity across the chip's low-power state,
+and a line protocol. The \emph{host} runs the full-scale network: $N=8836$ on a 94$	imes$94 lattice, four pools of
+2209 and everything that needs
+a filesystem or a model: world channels (a text library on disk, a local language model), a
+metabolic ledger, a homeostatic controller, a self-model, tools, and an append-only archive that
+makes every number in this review traceable.
+
+The split is forced, not chosen: a 0.5-billion-parameter model at 4 bits is 250~MiB against 8~MiB
+of flash, a factor of 31 before any bandwidth argument; the realistic on-board range is one to
+three million int8 parameters, estimated at 4--12 tokens/s at the measured 16--17~MMAC/s.
+
+\section{Instruments, and what they cost}
+
+Each epoch writes a vector: dimensionality $D$ (participation ratio of state variation), spectral
+entropy, branching ratio, dominance, firing rate, the metabolic ledger $E$, the share of drive
+from the world, and --- when enabled --- rank-coherence readouts (purity, von Neumann entropy,
+off-diagonal coherence). Two costs matter. The engine itself takes $\approx55$~ms per epoch; a
+fully awake epoch of the host instance takes about 7~s, essentially all of it in the step
+routine (a two-epoch profile: 14.33~s in the step routine, under 0.02~s in every instrument
+combined); an idle epoch costs about 0.05~s. Repeated verification is therefore limited by
+the step routine, not by the readouts. This is a design requirement, not a footnote.
+\section{Three hypotheses about structure}
+
+\textbf{H1, two fields.} A global field is a rank-1 projection over the pooled mean: it carries
+only the common mode, and in a complex-valued engine the common phase is a gauge. A local field
+is a row-stochastic neighbourhood average: it acts on spatial differences, and its phase gradient
+is not a gauge quantity. Descriptively the local field is sharp and the global field blunt
+(measured: rank 4.88, 6.23, 6.62 as the local gain goes 0, 1, 2, with the global gain leaving it
+flat). Sharpened, the hypothesis makes two predictions: the global field should be inert and the
+local field should carry the structure. Measured: the first holds but is \emph{empty}
+($\Delta D_{\text{phase}}=+0.18$ below a 0.30 threshold); the second fails twice
+($-0.13$, then $+0.01$ while firing rose 30\%). The one surviving positive reading is that the
+local field is a strong operating-point setter --- an excitatory lever, not an informational one.
+
+The hypothesis is not only about which field is stronger. Both act at once, and that coexistence
+is the content: the global field is the coupling that binds pools, the local field is
+within-pool differentiation. The split-brain literature suggests what cutting the first should
+do --- leave two subsystems that still work. The system exposes the control directly: the global
+field can be confined to each pool, cutting the cross-pool common mode while leaving the local
+field untouched. The pre-registered prediction is that cross-pool phase locking falls by at least
+half while each pool's firing and within-pool dimensionality change by no more than 10\%.
+
+\textbf{A topological test of the same hypothesis.} A phase gradient's curl is a vortex; in two
+dimensions vortices bind in pairs below a transition and unbind above, with a jump in the helicity
+modulus and a vortex density falling as $\exp(-2b/\sqrt{T-T_c})$ below it. Winding numbers can be
+measured on the $32\times32$ torus the convolution field already uses, together with the modulus
+and the vortex--antivortex pairing distance. Criteria are fixed in advance; if none holds, the
+report is an effect ceiling, not a claim that vortices are absent. The test is meaningful only
+once the topological carrier is confirmed: winding numbers on a graph with no meaningful faces
+measure noise.
+
+\textbf{H2, rank coherence.} With $\rho=G/\operatorname{tr}G$ built from the state Gram matrix,
+the spectrum gives a rank, a purity, a von Neumann entropy and an off-diagonal coherence. It adds
+three things a single number cannot: scale invariance (multiplying the state leaves it unchanged,
+so more firing cannot masquerade as more structure); separability (two states with equal
+dimensionality but different coupling); and in principle earlier movement than the rank. Its two
+auxiliary readouts had been identically zero in every archived run --- not a negative result but
+an unwired flag. With the flag enabled the readouts are produced; the claim remains at ``in use,
+not yet tested''.
+
+\textbf{H3, phase coherence.} A coherence ratio computed on three archived endings gave 0.365,
+0.486 and 0.386: right ordering, insufficient magnitude, and computable from real-valued spikes
+anyway. The estimate is biased on near-silent epochs; the bias-free replacement is pairwise phase
+consistency, with a pre-registered separation of three null standard deviations, and an effect
+ceiling by permutation if it fails.
+
+\section{Criteria for richness, and one confound}
+
+Six criteria were fixed before the experiments: activity (firing in $[0.02,0.25]$, no termination,
+600 epochs), states ($D\ge1.6$), temporal variation (spectral entropy $\ge0.15$), no dominance
+($\le0.4$), near-critical branching ($[-0.6,0.2]$), and not merely driven (world share $\le0.9$).
+Applied to fifteen archived instances, richness was present early ($D$ up to 7.45) and has since
+collapsed to 1.0--1.5: the system left a rich regime rather than failing to reach one. The instance
+that ran 2000 epochs has $D=2.11$ but spectral entropy 0.00 and branching $-1.00$ --- it persisted
+by repeating itself.
+
+An experiment that appeared to show a homeostatic controller terminating a run was measuring the
+idle state: under an authority that lets the instance request idling, 89--100\% of epochs were
+idle and the active firing was healthy. The correction stands; the original reading is withdrawn.
+
+The metabolic ledger was also re-read. $E$ is monotone in the distance of $D$ from the
+operating centre (three observations, $|\Delta D|$ 0.46, 2.50, 3.35 giving $E$ 0.83, 0.39, 0.0),
+so a silent instance shows \emph{maximum} $E$. The ``starvation'' reading is withdrawn.
+
+\section{Engineering, and five faults worth reporting}
+
+The body is honest about its boundary. The clock must be raised explicitly (the reset default is
+80~MHz; requesting the maximum gave 2.44$\times$ on the engine and 3.2$\times$ on an int8
+benchmark). Sensing must use the calibrated path: uncalibrated readings on this part are plausible
+garbage (a pin driven to 0~V reads $\approx$1941 counts at all four attenuations, and the battery
+divider reads saturation). The keypad reports nothing until three matrix registers are written.
+Identity must be written without truncation: a create-or-truncate file read as zero after a reset
+and erased 3400 epochs of age, which is not recoverable; the fix is fixed-width in-place
+overwrite, an explicit flush, a size check, and taking the maximum of two sources. And time-outs
+must be wall-clock: two of them had been expressed in subjective epochs and silently shortened
+when the clock was raised.
+
+\section{What this review claims and does not}
+
+\textbf{Claims.} (i) The two-field hypothesis survives descriptively and in its gauge half, and
+fails in its phase-gradient half at this operating point; (ii) richness can be lost while
+persistence is kept, and the difference is measurable; (iii) under an idle authority, persistence
+comparisons must be conditioned on the idle flag; (iv) the ledger encodes distance from an
+operating centre, not fuel; (v) the embodiment is a working system with a measured boundary.
+
+\textbf{Does not claim.} That the network implements a cortical mechanism; that rank coherence
+predicts collapse (untested); that any interpretive vocabulary in the register is supported; that
+the six criteria are the right ones (they are a pre-registered choice); or any population-scale
+statement (every arm is a single seed).
+
+\section{Open items}
+
+Heavy-instrument sampling to make repeated verification affordable; per-pool readouts and
+cross-pool phase locking for the split-brain test; pairwise phase consistency; the vortex test
+after confirming its topological carrier; two-to-three-million-parameter distilled model for
+on-board speech; and re-verification of the seventeen-entry hypothesis register, cheapest arms
+first.
+
+\begin{thebibliography}{9}
+\bibitem[Bak et al.(1987)]{bak} Bak P, Tang C, Wiesenfeld K. Self-organized criticality.
+\emph{Phys. Rev. Lett.} 59:381, 1987.
+\bibitem[Beggs \& Plenz(2003)]{beggs} Beggs JM, Plenz D. Neuronal avalanches in neocortical
+circuits. \emph{J. Neurosci.} 23(35):11167--11177, 2003.
+\bibitem[Buzs{\\'a}ki et al.(2012)]{buzsaki} Buzs{\\'a}ki G, Anastassiou CA, Koch C. The origin of
+extracellular fields and currents. \emph{Nat. Rev. Neurosci.} 13:407--420, 2012.
+\bibitem[Fries(2005)]{fries} Fries P. A mechanism for cognitive dynamics. \emph{Trends Cogn.
+Sci.} 9(10):474--480, 2005.
+\bibitem[Stringer et al.(2019)]{stringer} Stringer C et al. Spontaneous behaviors drive
+multidimensional, brainwide activity. \emph{Science} 364(6437):eaav789, 2019.
+\bibitem[Turrigiano \& Nelson(2004)]{turr} Turrigiano GG, Nelson SB. Homeostatic plasticity in
+the developing nervous system. \emph{Nat. Rev. Neurosci.} 5:97--107, 2004.
+\bibitem[Vinck et al.(2010)]{vinck} Vinck M et al. The pairwise phase consistency.
+\emph{NeuroImage} 51(1):112--122, 2010.
+\end{thebibliography}
+
+\end{document}

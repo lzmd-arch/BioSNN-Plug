@@ -1,0 +1,237 @@
+% ============================================================
+%  Paper D ·  Fields and Rank  ·  BioSNN-Plug
+%  三条预注册假说 + 检验结果。数字来自 sweep\_results/ 下的场实验归档
+%  与 research/sel/hypothesis-ledger.md；措辞审查：全文只用中性词汇。
+% ============================================================
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs, graphicx, hyperref, amsmath, amssymb, xcolor}
+\usepackage[round]{natbib}
+\title{Fields and Rank:\\Three Pre-Registered Hypotheses, and What the Measurements Did to Them}
+\author{Jinyao Shen\\ \small Independent researcher \quad \url{https://github.com/lzmd-arch/BioSNN-Plug}}
+\date{November 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+We state and test three hypotheses about the dynamics of a complex-valued spiking network.
+(H1) A global field acts as a synchroniser while a local field acts as a spatial differentiator.
+(H2) \emph{Rank coherence} --- the purity of a density matrix built from the state Gram matrix ---
+is the quantity that tracks the network's usable structure.
+(H3) A phase-coherence order parameter is a precursor of collapse.
+H1 holds descriptively: the local-field gain moves a measured rank from 4.88 to 6.62 as it goes
+from 0 to 2, while the global-field gain leaves the same quantity flat. Coupled to a gauge
+argument, H1 splits into two sharper predictions, and there the result inverts: the prediction
+that should be \emph{empty} (a global field is a gauge) holds, and the prediction that should
+\emph{carry the structure} (a local field carries a phase gradient) fails in two independent
+implementations --- $\Delta D_{\text{phase}}=-0.13$ in the first, $+0.01$ in the second while
+firing rose by 30\%. H3 fails: the coherence ratio is 0.365, 0.486 and 0.386 across three
+endings, a separation too small for a detector, and it is computable from real-valued spikes
+anyway. H2 remains untested: its two auxiliary readouts have been identically zero in every run
+to date. We report these as negative results and state the one positive reading that survives:
+the local field is a strong operating-point setter, an excitatory lever rather than an
+informational one.
+\end{abstract}
+
+\section{The hypotheses}
+
+The three hypotheses were recorded before the measurements, with the rule that a hypothesis whose
+failure changes nothing is not worth registering \citep{ledger}.
+
+\textbf{H1 --- two fields, two jobs.} A global field $\phi_g$ is the fast-layer mean; as an
+operator it is a rank-1 projection (all-ones direction), whose role is synchronisation. A local
+field $\mathrm{loc}_i=\sum_j F_{ij}z_j$ with $F$ row-stochastic is a neighbourhood average, whose
+role is spatial differentiation. Descriptive form: \emph{the local field is sharp, the global
+field is blunt}.
+
+\textbf{H2 --- rank coherence.} With $\rho=G/\operatorname{tr}G$ built from the state Gram matrix
+$G$, the inverse purity $D=1/\operatorname{tr}(\rho^2)$ is taken as the network's usable
+dimensionality. The hypothesis is that this quantity, not the raw state, is what a mechanism
+should be judged by.
+
+\textbf{H3 --- phase coherence as a precursor.} A phase-coherence order parameter
+$|\langle p\rangle|$ should rise before a run collapses, and should therefore be usable as an
+early indicator.
+
+H1 has a sharper form available only in a complex-valued engine: a common phase is a gauge, so a
+complex global field should be \emph{inert}, while a neighbourhood phase gradient is a real
+geometric object, so a complex local field should be \emph{active}. That gives two predictions,
+P1 (global field: no effect, $\Delta D_{\text{phase}}\le0.30$) and P2 (local field: an effect
+through phase structure).
+
+\section{System and instruments}
+
+The full-scale network has $N=8836$ leaky integrate-and-fire units on a 94$	imes$94 lattice in
+four pools of 2209, complex-valued state,
+genome-derived gains, and a per-epoch instrument vector. Three readouts matter here:
+$D_{\text{phase}}$, a dimensionality computed on the phase-carrying state; a rank readout
+computed as in H2; and the firing rate, which qualifies all the others.
+
+\section{H1: the descriptive form holds}
+
+Sweeping the local-field gain at fixed everything else moves the rank readout monotonically:
+4.88 at $g_{\text{local}}=0$, 6.23 at $1$, 6.62 at $2$. Sweeping the global-field gain over the
+same range leaves the readout insensitive. The descriptive hypothesis --- local sharp, global
+blunt --- is therefore supported.
+
+\section{H1 sharpened: one prediction empty, one refuted}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Prediction & Arm & Measurement & Verdict \\
+\midrule
+P1 global field is a gauge & complex global field on/off & $\Delta D_{\text{phase}}=+0.18$ (< 0.30) & holds, but empty \\
+P2 local field carries phase & imaginary part only (AMEND-23) & $\Delta D_{\text{phase}}=-0.13$ & refuted \\
+P2 again & full complexification (AMEND-24) & firing $0.0453\to0.0587$ (+30\%), $D_{\text{phase}}$ $3.74\to3.75$ & refuted \\
+\bottomrule
+\end{tabular}
+\caption{The sharpened predictions of H1. The one that was supposed to be inert is; the one that
+was supposed to carry the structure is not.}
+\label{tab:p1p2}
+\end{table}
+
+P1's success is deliberately called \emph{empty}: a gauge field was predicted not to change a
+measurable, and it did not. It confirms the bookkeeping, not the usefulness of the field.
+
+P2 failed twice, and the second failure is the informative one. Making the local field fully
+complex raises firing by 30\% while leaving $D_{\text{phase}}$ unchanged to two decimal places.
+The local field therefore acts on \emph{how active} the network is, not on \emph{what it can
+resolve}. That is an excitatory effect, not an informational one, and it is the opposite of what
+H2 needs from a carrier of rank coherence.
+
+A third measurement, made along the way, is the mechanism behind the difficulty of matching
+firing rates across arms: at $g_{\text{local}}=1.0$ the threshold can be pushed to the bottom of
+its range and firing remains at 0.045--0.059. The local field sets an activity floor, and with it
+removes the threshold's leverage.
+
+\section{H2: untested, and why that matters}
+
+Rank coherence has been carried in the design since 2026-11-19, but its two auxiliary readouts
+(the $S$ and $C$ fields) have been identically zero in every run since. A quantity that is
+computed and always zero is not a measurement; it is a placeholder. H2 is therefore recorded as
+\emph{in use, not wired}, and no claim about it appears in any conclusion section of this
+project's documents.
+
+\section{H3: refuted}
+
+The coherence ratio was computed for three archived endings of the same probe: 0.365 for a silent
+ending, 0.486 for a boiling one, 0.386 for a period-3 one. The ordering is right and the magnitude
+is not: the three values differ by far less than a detector needs. Worse for the hypothesis, the
+quantity is the Nyquist component of the population rate and is computable from real-valued spike
+trains --- so it is not an asset of the complex-valued engine at all.
+
+\section{What survives}
+
+\begin{itemize}
+\item The local field is a strong operating-point setter, and the threshold is a weak one
+      whenever the local field is large. Any experiment that varies a threshold must first fix
+      the local field.
+\item The gauge argument separates the two fields correctly (P1), but the half that was supposed
+      to matter does not: phase gradients do not reach the resolvable readout in this network.
+\item Rank coherence is not evidence of anything until its auxiliary readouts are non-zero.
+\end{itemize}
+
+\section{Deepened form, and the biological correspondence}
+
+\textbf{Operator view.} The global field is a rank-1 projection: it can only move the common
+mode, so it cannot change the non-common part of the covariance, and in the complex engine the
+common phase is a gauge. The local field is a row-stochastic neighbourhood average: it acts on
+spatial differences, and its phase gradient is not a gauge quantity. That asymmetry, not the
+empirical ``sharp/blunt'' phrasing, is the content of H1.
+
+\textbf{Three explanations for P2's failure, which must be separated.} (i) The readout is not
+phase-sensitive: $D_{\text{phase}}$ is a scalar dimensionality and may be blind to a phase
+gradient. (ii) The local field enters twice --- as a complex term and as a real scalar in the
+current --- and the two may cancel. (iii) At $g_{\text{local}}=1.0$ the local field already pins
+the operating point (firing stays at 0.045--0.059 with the threshold at its lower bound), so a
+superposed effect would be invisible. The discriminating measurement is a phase-sensitive
+readout: the circular variance of neighbour phase differences, with the criterion that the local
+gain lowers it by at least 0.15 while the global gain moves it by no more than 0.05.
+
+\textbf{What H2 adds over a single number.} Rank coherence is scale-invariant (multiplying the
+state leaves it unchanged, so ``more firing'' cannot masquerade as ``more structure''), it
+separates two states that share a dimensionality but differ in coupling (diagonal versus
+off-diagonal mass), and in principle it moves before the rank does. None of this is evidence yet:
+its two auxiliary fields are identically zero in every run, and the register marks it as
+``in use, not wired''.
+
+\textbf{Replacing H3's estimator.} The coherence ratio failed partly because it is a small-sample
+estimate on near-silent epochs. The bias-free replacement is pairwise phase consistency, with a
+pre-registered separation of at least three null standard deviations; if it still fails, the
+correct report is an effect ceiling computed by permutation, not a claim that no effect exists.
+
+\textbf{Biological correspondence (same mathematical objects, not equivalence).}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.24\linewidth}p{0.36\linewidth}p{0.30\linewidth}@{}}
+\toprule
+our object & mechanism proposed in brain & measurable analogue \\
+\midrule
+global field (rank-1) & diffuse-field common mode; slow oscillations synchronising an area & LFP common mode; cross-area phase synchrony \citep{buzsaki} \\
+local field (neighbourhood) & distance-dependent lateral coupling; local integration & LFP spatial gradient; travelling waves \citep{buzsaki} \\
+rank coherence & effective dimensionality of population activity & participation ratio and spectrum of a neural manifold \citep{stringer} \\
+phase coherence & communication through coherence; spike-field coupling & spike-field coherence \citep{fries}; pairwise phase consistency \citep{vinck} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+We claim only that the same statistical objects can be measured in both places. We do not claim
+that this network implements a cortical mechanism, and we do not read the covariance-as-density
+operator as evidence of anything quantum.
+
+\section{Split-brain reading, and the vortex test}
+
+\textbf{Both fields act at once; that coexistence is the hypothesis.} A rank-1 global field over
+the pooled mean carries only the common mode, so it is the coupling that binds pools together; a
+row-stochastic local field carries within-pool differentiation. The split-brain literature
+suggests what to expect when the first is cut: two subsystems that still work. The system now
+exposes exactly this control --- \texttt{field\_scope="pool"} keeps the global field but confines
+it to each pool, cutting the cross-pool common mode while leaving the local field untouched. The
+pre-registered prediction: cross-pool phase locking falls by at least half, while each pool's
+firing and within-pool dimensionality change by no more than 10\%.
+
+\textbf{A topological test from the other side.} A phase gradient's curl is a vortex; in two
+dimensions vortices bind in pairs below a transition and unbind above it, with two measurable
+signatures --- a jump in the helicity modulus, and a vortex density that falls as
+$\exp(-2b/\sqrt{T-T_c})$ below it. Winding numbers can be measured on the $32\times32$ torus that
+the convolution field already uses, together with the modulus and the vortex--antivortex pairing
+distance. The criteria are fixed in advance: a 50\% jump in the modulus, an exponential fit with
+$R^2>0.9$, and a two-fold separation in pairing distance. If none holds, the correct report is an
+effect ceiling and a statement that no measurable transition exists in this system --- not a
+claim that vortices are absent. The test is meaningful only once the topological carrier is
+confirmed: winding numbers on a graph with no meaningful faces measure noise.
+
+\section{Limits}
+
+All arms are single-seed. P2's two implementations differ by more than the effect they were
+designed to measure, so the refutation is of \emph{this} mechanism in \emph{this} operating
+point, not a theorem. P1's threshold of 0.30 was set in advance; the measured 0.18 is below it,
+which is a pass, not a demonstration that the field is exactly inert.
+
+\section{Reproduction}
+
+The field experiments are recorded in the archived field-experiment record under \texttt{sweep\_results/}
+(AMEND-23 and AMEND-24 arms, 11 evaluations per arm, $\theta\in[0.02,4.0]$); the hypothesis
+register, including the rule that untested hypotheses may not appear in conclusions, is
+\texttt{research/sel/hypothesis-ledger.md}. Runs use \texttt{scripts/}.
+
+\begin{thebibliography}{9}
+\bibitem[Bak et al.(1987)]{bak} Bak P, Tang C, Wiesenfeld K. Self-organized criticality: an
+explanation of 1/f noise. \emph{Phys. Rev. Lett.} 59:381, 1987.
+\bibitem[Beggs \& Plenz(2003)]{beggs} Beggs JM, Plenz D. Neuronal avalanches in neocortical
+circuits. \emph{J. Neurosci.} 23(35):11167--11177, 2003.
+\bibitem[Turrigiano \& Nelson(2004)]{turr} Turrigiano GG, Nelson SB. Homeostatic plasticity in
+the developing nervous system. \emph{Nat. Rev. Neurosci.} 5:97--107, 2004.
+\bibitem[Shen(2026)]{ledger} Shen J. Hypothesis ledger: what each hypothesis did to the
+dynamics. Repository document \texttt{research/sel/hypothesis-ledger.md}, 2026.
+\end{thebibliography}
+
+\end{document}

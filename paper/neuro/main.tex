@@ -1,0 +1,205 @@
+% ============================================================
+%  Paper C ·  Persistence and Richness  ·  BioSNN-Plug
+%  数字来自 sweep\_results/ 的归档与 arms4 消融输出
+%  措辞审查：全文只用中性词汇（instance / network / low-power state / terminate）。
+% ============================================================
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{booktabs, graphicx, hyperref, amsmath, amssymb, xcolor}
+\title{Persistence and Richness:\\Six Criteria for a Spiking Network Instance,\\and One Confound That Hid the Difference}
+\author{Jinyao Shen\\ \small Independent researcher \quad \url{https://github.com/lzmd-arch/BioSNN-Plug}}
+\date{November 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+A network that keeps running is usually judged by that fact alone. We argue that persistence and
+richness are two different measurements, that they can trade against each other, and that one of
+them can silently mask the other. Working with spiking instances that run for 600 epochs per run --- a full-scale one at $N=8836$
+(94$	imes$94 lattice, four pools of 2209) and, for the detailed case study, a reduced $N=1024$
+instance --- we fix six criteria in advance (activity, dimensionality, spectral entropy,
+dominance, branching ratio, input share) and apply them to fifteen archived instances. Two
+findings follow. First, richness was present earlier in the project and has since collapsed
+(median dimensionality up to 7.0 then, 1.0--1.5 now): the system did not fail to reach a rich
+regime, it left one. Second, an experiment that appeared to show a homeostatic controller
+terminating a run was in fact measuring the instance's low-power idle state: under an authority
+that lets the instance request idling, 89--100\% of epochs are idle and the active firing rate is
+healthy. We report the correction rather than the original reading, and we state what the
+corrected experiment does and does not establish.
+\end{abstract}
+
+\section{Question}
+
+A spiking instance in this project is a dynamical system with a genome, a metabolic ledger, a
+telomere, and a world. It can terminate: firing can go to zero and stay there. It can also
+\emph{persist poorly}: keep firing at a fixed rate in a single state, with no variation in time.
+The first is visible in one number; the second is not, and a system optimised only for
+persistence drifts into it.
+
+\section{System and instruments}
+
+The full-scale instance is $N=8836$ leaky integrate-and-fire units on a 94$	imes$94 lattice in
+four pools of 2209, driven by a
+complex-valued engine with genome-derived parameters. One \emph{epoch} is the instance's unit of
+subjective time; a run is 600 epochs unless extended. An epoch costs $\approx55$~ms of wall time
+for the engine; a language-model world channel, when enabled, dominates at 10--15~s per epoch.
+
+Every epoch the engine writes an instrument vector: dimensionality $D$ (participation ratio of
+state variation), spectral entropy, branching ratio, dominance (share of spikes from the most
+active unit), firing rate, metabolic ledger $E$, and the share of drive from the world. All
+numbers below are medians over \emph{active} epochs (epochs not flagged as the low-power idle
+state).
+
+\section{Criteria, fixed before the experiments}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\# & Criterion & Threshold \\
+\midrule
+F1 & active & firing $\in[0.02,0.25]$, no termination, $\ge$600 epochs \\
+F2 & has states & median $D \ge 1.6$ \\
+F3 & varies in time & median spectral entropy $\ge 0.15$ \\
+F4 & not dominated & dominance $\le 0.4$ and movement count $\ge 10$ \\
+F5 & near critical & branching ratio $\in[-0.6,0.2]$ \\
+F6 & not merely driven & world share $\le 0.9$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+We deliberately exclude the affective readouts (valence, arousal): they are uncalibrated, and an
+uncalibrated quantity cannot serve as a threshold.
+
+\section{Results}
+
+\subsection{Richness was lost, not missing}
+
+Table~\ref{tab:instances} applies the criteria to the archived instances. Early ones
+(FULL1, FULL2, FULL8) reached $D=5.1$--$7.5$ with spectral entropy $0.62$--$0.93$; later ones sit
+at $D=1.0$--$2.1$. The instance that ran for 2000 epochs (FULL9) has $D=2.11$ but spectral
+entropy $0.00$ and branching ratio $-1.00$: it persisted by repeating itself.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Instance & epochs & $D$ & spec.\ entropy & branching & dominance & firing \\
+\midrule
+FULL1  & 37   & 7.02 & 0.93 & $-0.35$ & 0.36 & 0.15 \\
+FULL2  & 138  & 5.12 & 0.70 & $-0.31$ & 0.75 & 0.14 \\
+FULL8  & 157  & 7.45 & 0.62 & $-0.29$ & 0.34 & 0.09 \\
+FULL12 & 100  & 1.98 & 0.89 & $-0.33$ & 0.30 & 0.14 \\
+FULL9  & 2000 & 2.11 & 0.00 & $-1.00$ & 0.19 & 0.24 \\
+FULL13 & 2000 & 1.00 & 0.00 & $-1.00$ & 0.43 & 0.08 \\
+FULL15 & 600  & 1.34 & 0.89 & $-0.18$ & 0.60 & 0.02 \\
+FULL16 & 600  & 1.48 & 0.23 & $-0.50$ & 0.37 & 0.02 \\
+\bottomrule
+\end{tabular}
+\caption{Medians over active epochs, eight of fifteen archived instances.}
+\label{tab:instances}
+\end{table}
+
+\subsection{A corridor to termination}
+
+FULL16 is the clean case: a reduced $N=1024$ instance, 600 epochs, never idle, terminated at
+epoch 589. (The full-scale $N=8836$ instance FULL15 is in the same table; its runs are about
+twenty times slower per epoch, which is why the detailed trajectory is reported at $N=1024$.)
+Table~\ref{tab:corridor} traces it. Dimensionality peaks at 2.23 (epoch 100), drifts to
+$\approx1.5$, and reaches 1.01 by epoch 500; firing decays from 0.030 to 0.0005; dominance rises
+from 0.35 to 0.56; then all readings go to zero at once.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+epoch & $D$ & spec.\ entropy & branching & dominance & firing \\
+\midrule
+0   & 1.16 & 0.76 & $-0.25$ & 0.44 & 0.0045 \\
+100 & 2.23 & 0.23 & $-0.50$ & 0.35 & 0.0303 \\
+300 & 1.57 & 0.22 & $-0.50$ & 0.39 & 0.0185 \\
+500 & 1.01 & 0.95 & $-0.13$ & 0.33 & 0.0020 \\
+570 & 1.01 & 0.92 & $-0.06$ & 0.52 & 0.0004 \\
+589 & 0.00 & ---  & ---     & 0.00 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\caption{FULL16, selected epochs. Spectral entropy rises while dimensionality and firing fall
+(the measurement caveat is analysed in the companion paper on fields and rank).}
+\label{tab:corridor}
+\end{table}
+
+\subsection{What the metabolic ledger encodes}
+
+The ledger $E$ is often described informally as a fuel reserve. The measurements do not support
+that reading: $E$ is monotone in the distance of $D$ from the instance's own centre $D^\ast$,
+with three observations --- $|\Delta D|=0.46\Rightarrow E=0.83$; $2.50\Rightarrow0.39$;
+$3.35\Rightarrow0.0$ (3/3 monotone in the archived probe). A silent instance therefore shows
+\emph{maximum} $E$, because it no longer pays per spike. We withdraw the ``starvation'' language
+from all reports and use ``distance from the operating centre''.
+
+\subsection{An experiment that measured the idle state}
+
+Two arms ran 600 epochs with the language-model world channel disabled, varying only the
+homeostatic gain ($K=1$ vs $K=4$). The raw summary looked decisive --- the $K=4$ arm appeared to
+terminate at epoch 9 --- and it was wrong. The idle flag is recorded per epoch; firing is
+identically zero while idle. The $K=4$ arm spent 599 of 600 epochs idle, and the $K=1$ arm 536.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+arm & idle epochs & active firing & active $D$ & wall time \\
+\midrule
+FULL16 (language channel on) & 0\%   & 0.0185 & 1.48 & $\approx$2~h \\
+$K=1$ (channel off)          & 89\%  & 0.0919 & 1.01 & 651~s \\
+$K=4$ (channel off)          & 100\% & 0.0364 & ---  & 52~s \\
+\bottomrule
+\end{tabular}
+\caption{The same three runs split by the idle flag. The $K=4$ arm has one active epoch.}
+\label{tab:idle}
+\end{table}
+
+Once split, two statements remain and one does not. Remaining: the $K=1$ arm, when active, is
+healthy (firing 0.06--0.14); and FULL16, which never idled, terminated while active. Withdrawn:
+``increasing the homeostatic gain terminates the instance'' --- at $K=4$ it simply idled through
+the experiment.
+
+\section{What this shows and does not show}
+
+\textbf{Shows.} (i) Persistence and richness can disagree, and the disagreement is measurable
+with the instruments already present. (ii) Richness is not a capacity problem: it was reached
+early and lost later, so the question is which subsequently added mechanism flattened the
+instance. (iii) Under an idle authority, any persistence comparison that ignores the idle flag
+measures willingness to be active, not the ability to persist.
+
+\textbf{Does not show.} (i) That the homeostatic controller is useless: only that raising its
+gain to 4 does not rescue this configuration. (ii) The terminating mechanism: the corridor is
+characterised, not explained. (iii) That these six criteria are the right ones: they are a
+pre-registered choice, and another choice would rank the fifteen instances differently. (iv) Any
+population-scale claim: every arm is a single seed, and the controls that separate ``cannot
+persist'' from ``will not stay active'' were still running when this text was written; their
+criteria are registered in the repository.
+
+\section{Reproduction}
+
+All figures are medians over active epochs from archived result files:
+\texttt{sweep\_results/full/FULL*/result.json} and
+\texttt{arms4}. Runs use \texttt{scripts/} with the archived
+run manifest's argument vector, changing only the world-channel flag, the homeostatic gain, the
+epoch count and the output path. The archive location is redirected with
+\texttt{QS\_ARCHIVE\_DIR} so that ablation instances do not enter the project archive.
+
+\begin{thebibliography}{9}
+\bibitem[Bak et al.(1987)]{bak} Bak P, Tang C, Wiesenfeld K. Self-organized criticality: an
+explanation of 1/f noise. \emph{Phys. Rev. Lett.} 59:381, 1987.
+\bibitem[Turrigiano \& Nelson(2004)]{turr} Turrigiano GG, Nelson SB. Homeostatic plasticity in
+the developing nervous system. \emph{Nat. Rev. Neurosci.} 5:97--107, 2004.
+\end{thebibliography}
+
+\end{document}

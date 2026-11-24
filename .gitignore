@@ -96,6 +96,13 @@ paper/*.log
 paper/*.out
 paper/*.blg
 paper/*.bbl
+# 子目录里也有论文（2026-11-24 起：neuro/ physics/ system/），同样的构建产物规则要覆盖进去
+paper/**/*.pdf
+paper/**/*.aux
+paper/**/*.log
+paper/**/*.out
+paper/**/*.blg
+paper/**/*.bbl
 
 # ---- 本地编辑器 / 工具链（不进库）----
 .vscode/
