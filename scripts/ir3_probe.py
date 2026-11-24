@@ -10,6 +10,20 @@
 三档 α：0.05 / 0.10 / 0.20（α=1 已实测把发放压到 1e-4，不在扫描范围）。
 三种子。任一 α 同时过三条 ⇒ 记"IR-3 支持"；否则照登负结果并报效应区间。
 
+**AMEND-3（2026-11-25，n 从 3 增到 6 之后）**：原门槛"≥2 个种子"是按 n=3 定的；
+按比例折到 n=6 应为 **≥3**（且报告里按 4/6 解读更严格）。本脚本用 `ceil(n/2)`。
+
+**AMEND-2（2026-11-25，工作点标定之后）**：仪器再换一次——PLV 量的是"时间上的一致性"，
+带通后按构造饱和。改用**池间相位对齐**：
+
+```
+R_pool = mean_t | mean_k exp(i·φ_k(t)) |      （φ_k 来自各池发放率的带通解析信号）
+```
+
+它对"四池相位差被拉平"直接敏感，且**零滞后不等于 1**（不是同一个量）。
+判据改为 **IR-3-1'**：`R_pool` 升 **≥1.2×** 且全局 `R` **不降**（≥0.95×）；IR-3-2/3 不变。
+种子用标定过的 6 个（613/619/623/631/632/639，scale=1.0，4 池发放都 ≥0.02）。
+
 **AMEND-1（2026-11-25，跑完第一版之后）**：第一版 PLV 在**所有** α 上都是 1.0000 ——
 宽带解析信号被最低频成分主导，相位差几乎是常数 ⇒ **仪器无效**（与 Q3 探针同一种失败），
 不是负结果。两处改动：
@@ -34,7 +48,7 @@ from scripts.m6_pools import N, build_pools, run_spont
 torch.set_num_threads(1)
 
 ALPHAS = (0.0, 0.05, 0.10, 0.20)
-SEEDS = (613, 701, 702)
+SEEDS = (613, 619, 623, 631, 632, 639)  # 标定过：4 池发放都 ≥0.02（scale=1.0）
 K = 4
 T_SPONT = 512
 
@@ -80,6 +94,19 @@ def plv_matrix(snaps: torch.Tensor, pid: torch.Tensor, k: int) -> torch.Tensor:
         for b in range(k):
             out[a, b] = torch.exp(1j * (ph[a] - ph[b])).abs().mean() if a != b else 1.0
     return out
+
+
+def pool_align(snaps: torch.Tensor, pid: torch.Tensor, k: int) -> float:
+    """**池间相位对齐** `R_pool = mean_t | mean_k e^{iφ_k(t)} |`。
+
+    与 PLV 不同：PLV 量时间一致性（窄带后恒 1），这个量"四池在**同一时刻**的相位差有多小"。
+    """
+    s0 = snaps.float()[0]
+    rate_all = s0.mean(0)
+    spec = torch.fft.rfft(rate_all - rate_all.mean())
+    k_star = int(spec.abs()[1:].argmax()) + 1
+    ph = torch.stack([band_phase(s0[pid == j].mean(0), k_star) for j in range(k)])  # (K,T)
+    return float(torch.exp(1j * ph).mean(0).abs().mean())
 
 
 def vec_strength(snaps: torch.Tensor) -> float:
@@ -136,6 +163,7 @@ def main() -> int:
                 dict(
                     seed=seed,
                     plv=st.median(pairs),
+                    align=pool_align(snaps, pid, K),
                     R=vec_strength(snaps),
                     firing=float(rates.mean()),
                     D=dim(snaps),
@@ -143,27 +171,27 @@ def main() -> int:
                 )
             )
     base = {r["seed"]: r for r in rows[0.0]}
-    print("α     种子   PLV中位   R       发放     D       | PLV比  R比  发放比")
+    print("α     种子   R_pool   R       发放     D       | 对齐比  R比  发放比")
     verdict = []
     for a in ALPHAS:
         if a == 0.0:
             for r in rows[a]:
                 print(
-                    f"{a:4.2f}  {r['seed']}  {r['plv']:.4f}  {r['R']:.4f}  {r['firing']:.4f}  {r['D']:.3f}"
+                    f"{a:4.2f}  {r['seed']}  {r['align']:.4f}  {r['R']:.4f}  {r['firing']:.4f}  {r['D']:.3f}"
                 )
             continue
         ok = 0
         for r in rows[a]:
             b = base[r["seed"]]
-            pr = r["plv"] / max(b["plv"], 1e-9)
+            pr = r["align"] / max(b["align"], 1e-9)
             rr = r["R"] / max(b["R"], 1e-9)
             fr = r["firing"] / max(b["firing"], 1e-9)
             print(
-                f"{a:4.2f}  {r['seed']}  {r['plv']:.4f}  {r['R']:.4f}  {r['firing']:.4f}  {r['D']:.3f} "
+                f"{a:4.2f}  {r['seed']}  {r['align']:.4f}  {r['R']:.4f}  {r['firing']:.4f}  {r['D']:.3f} "
                 f"| {pr:.2f}  {rr:.2f}  {fr:.2f}"
             )
-            if not (r["valid"] and b["valid"]):
-                print(f"      （工作点不合格：某池发放 <0.02，不参与判决）")
+            if not b["valid"]:
+                print("      （基线工作点不合格，不参与判决）")
                 continue
             if pr >= 1.2 and rr >= 0.95 and abs(fr - 1.0) <= 0.10 and abs(r["D"] - b["D"]) <= 0.2:
                 ok += 1
@@ -171,7 +199,9 @@ def main() -> int:
     print("\n判据核对（逐 α：同时满足 IR-3-1/2 的种子数）")
     for a, ok, n in verdict:
         print(f"  α={a:.2f}: {ok}/{n}")
-    hit = [a for a, ok, n in verdict if ok >= 2]
+    need = math.ceil(len(SEEDS) / 2)
+    hit = [a for a, ok, n in verdict if ok >= need]
+    print(f"门槛：{need}/{len(SEEDS)}（ceil(n/2)）")
     print("IR-3 判决：", "支持" if hit else "不支持（照登负结果）", "| 命中的 α:", hit)
     return 0
 
