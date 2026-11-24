@@ -197,6 +197,21 @@ def within_frac(pre, pid) -> float:
     return float((pid[pre] == pid.unsqueeze(1)).float().mean())
 
 
+#: **逆元 I-1/I-2 的诊断**（2026-11-25）：每次 `run_spont` 重置，结束后由 `inv_diag()` 读。
+#: 存的是**逐步累加的标量张量**，最后一次转 float —— 不在热循环里做 host 同步。
+INV_DIAG: dict = {"res": None, "dev": None, "n": 0}
+
+
+def inv_diag() -> dict:
+    """返回最近一次 `run_spont` 的逆元诊断：被压掉的幅度 / 偏离幅度 / 两者之比。"""
+    n = max(1, int(INV_DIAG["n"]))
+    if INV_DIAG["res"] is None:
+        return {"res": 0.0, "dev": 0.0, "ratio": 0.0, "n": 0}
+    r = float(INV_DIAG["res"]) / n
+    d = float(INV_DIAG["dev"]) / n
+    return {"res": r, "dev": d, "ratio": r / max(d, 1e-12), "n": int(INV_DIAG["n"])}
+
+
 @torch.no_grad()
 def run_spont(
     seed: int,
@@ -336,6 +351,9 @@ def run_spont(
     phasor_snaps: list | None = None,
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
+    INV_DIAG["res"] = None  # 诊断只在本次调用里有意义（β=0 时保持空，不沿用上一个体）
+    INV_DIAG["dev"] = None
+    INV_DIAG["n"] = 0
     if net is None:
         w_in, pre, wrec, pid = build_pools(seed, dev, K, beta)
     else:
@@ -574,6 +592,15 @@ def run_spont(
             c = (dev @ u).unsqueeze(1)
             dev = dev - shrink * c * u.unsqueeze(0)
         _inv_res = _dev_before - dev
+        if _inv_n == 1:  # 本次 run_spont 的第一步：清空上一个体的诊断
+            INV_DIAG["res"] = None
+            INV_DIAG["dev"] = None
+            INV_DIAG["n"] = 0
+        _rd = _inv_res.abs().mean()
+        _dd = _dev_before.abs().mean()
+        INV_DIAG["res"] = _rd if INV_DIAG["res"] is None else INV_DIAG["res"] + _rd
+        INV_DIAG["dev"] = _dd if INV_DIAG["dev"] is None else INV_DIAG["dev"] + _dd
+        INV_DIAG["n"] += 1
         return _inv_mu + dev
 
     snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）

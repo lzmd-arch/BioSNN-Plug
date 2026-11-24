@@ -73,7 +73,7 @@ from scripts.genome_codec import (
 )
 from scripts.genome_history import HistoryAxis, fubini_study
 from scripts.hist_families import make_family_hist
-from scripts.m6_pools import T_LATE, L, build_pools, pool_rates, run_spont
+from scripts.m6_pools import T_LATE, L, build_pools, inv_diag, pool_rates, run_spont
 from scripts.qrng import BirthEntropy
 
 OUT = _pathlib.Path("sweep_results/life_run")
@@ -2225,9 +2225,7 @@ def main() -> int:
     ap.add_argument(
         "--fire-homeostat-target", type=float, default=0.06, help="水平恒温器的目标发放"
     )
-    ap.add_argument(
-        "--fire-homeostat-rate", type=float, default=0.5, help="水平恒温器的步长指数"
-    )
+    ap.add_argument("--fire-homeostat-rate", type=float, default=0.5, help="水平恒温器的步长指数")
     ap.add_argument(
         "--pool-tau-kappa",
         type=float,
@@ -5264,18 +5262,17 @@ def main() -> int:
                     pool_fat=float(args.pool_fat),
                     pool_own=float(args.pool_own),
                     pool_fat_rho=float(args.pool_rho),
-
-                # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
-                liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
-                liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
-                liquid_target=float(getattr(args, "pool_tau_target", 0.06)),
-                # **逆元 I-1**（β=0 ⇒ 逐位不变）
-                inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
-                inverse_modes=int(getattr(args, "inverse_modes", 8)),
-                inverse_every=int(getattr(args, "inverse_every", 8)),
-                inverse_window=int(getattr(args, "inverse_window", 64)),
-                inv_eta=float(getattr(args, "inv_eta", 0.0)),
-                theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
+                    # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
+                    liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
+                    liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
+                    liquid_target=float(getattr(args, "pool_tau_target", 0.06)),
+                    # **逆元 I-1**（β=0 ⇒ 逐位不变）
+                    inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
+                    inverse_modes=int(getattr(args, "inverse_modes", 8)),
+                    inverse_every=int(getattr(args, "inverse_every", 8)),
+                    inverse_window=int(getattr(args, "inverse_window", 64)),
+                    inv_eta=float(getattr(args, "inv_eta", 0.0)),
+                    theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                     # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
@@ -5347,9 +5344,19 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        # **逆元诊断**（2026-11-25）：残差幅度 ∝ 活动 —— 这是 I-2 活体失效的中心假设，
+        # 必须逐纪元看到中介变量，而不是只看事后核秩。
+        if float(getattr(args, "inverse_beta", 0.0)) > 0.0:
+            _id = inv_diag()
+            print(
+                f"  逆元诊断：残差 {_id['res']:.5f} / 偏离 {_id['dev']:.4f}"
+                f"（比 {_id['ratio']:.3f}，n={_id['n']}）"
+            )
         if int(getattr(args, "fire_homeostat", 0)):
             _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
-            _raw = (_tgt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
+            _raw = (_tgt / max(last_firing, 1e-5)) ** float(
+                getattr(args, "fire_homeostat_rate", 0.5)
+            )
             _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
         if int(getattr(args, "theta_homeostat", 0)):
             _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
