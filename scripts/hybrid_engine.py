@@ -1,71 +1,200 @@
-"""Hybrid 段执行（接手清单第 1 步）：状态进、状态出，中间走 Rust 内核。
+"""Hybrid 段执行：状态进、状态出，中间走 Rust 步进内核（`rust/step_kernel`）。
 
-只包一层：pack_p335 → 子进程 → unpack_p335_out。不改任何动力学。
+分工（规格 §八）：
+- **Rust**：一步的膜/脉冲/不应期/池项/场；
+- **Python**：增益更新（`exp` 位级不一致，只能在 torch 里算）、STDP、读数、档案。
+
+增益每 4 步更新一次 ⇒ **段长必须整除 4**，段边界把新 `gain` 打进头部。
+
+与 `run_spont` 的逐位关系由 `scripts/hybrid_parity.py` 守住（8 个配置）。
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.rust_step_io import pack_p335, unpack_p335_out
+from scripts.rust_step_io import pack_p337, unpack_p337_out
 
-KERNEL = Path(r"D:/Projects/_scratch/qstep-p335")
-
-
-def run_segment(state: dict, drive: dict, params: dict) -> dict:
-    """跑一段（drive 里给 hist/pre 的这段切片），返回新的 v/ref/thr/z/snaps。"""
-    blob = pack_p335(
-        state["v"],
-        state["ref"],
-        state["z"],
-        state["thr"],
-        params["gain"],
-        params["w_in"],
-        drive["hist"],
-        drive["pre"],
-        params["wrec"],
-        params["pid"],
-        params["gf"],
-        params["nslow"],
-        params["slowb"],
+KERNEL = Path(
+    os.environ.get(
+        "QS_STEP_KERNEL", str(Path(__file__).resolve().parents[1] / "rust" / "step_kernel")
     )
-    (KERNEL / "in.bin").write_bytes(blob)
+)
+SEG = 4  # 增益更新的周期；段长必须整除它
+
+
+def make_leak(
+    seed: int, n: int, hetero_tau: float = 0.0, n_slow: int = 0, slow_tau: float = 500.0
+) -> np.ndarray:
+    """与 `run_spont` 逐位同形的漏电系数（同一个生成器、同一个表达式）。"""
+    tg = torch.Generator().manual_seed(seed + 9091)
+    tau = (20.0 * torch.exp(hetero_tau * torch.randn(n, generator=tg))).clamp(5.0, 200.0)
+    if n_slow > 0:
+        tau = tau.clone()
+        tau[:n_slow] = float(slow_tau)
+    return (1.0 - 1.0 / tau).numpy().astype(np.float32)
+
+
+def make_pace(seed: int, n: int, p: float, i_pace: float) -> np.ndarray:
+    """自发期那条常数电流（`run_spont` 的 `pace`）。"""
+    gen = torch.Generator().manual_seed(seed + 31337)
+    return ((torch.rand(n, generator=gen) < p).float() * i_pace).numpy().astype(np.float32)
+
+
+def run_segment(net_s, hist_u32, state, scal, *, scope_pool: bool = False, kernel=KERNEL) -> dict:
+    """跑一段（≤4 步），返回新的状态（`fat`/`f_run` 一并带出）。"""
+    blob = pack_p337(net_s, np.asarray(hist_u32, np.uint32), state, scal, scope_pool=scope_pool)
+    (kernel / "in.bin").write_bytes(blob)
     subprocess.run(
-        ["cargo", "run", "--release", "--quiet"], cwd=KERNEL, check=True, stdout=subprocess.DEVNULL
+        ["cargo", "run", "--release", "--quiet"], cwd=kernel, check=True, stdout=subprocess.DEVNULL
     )
-    n, steps = state["v"].shape[0], len(drive["hist"])
-    snaps, v, ref, thr = unpack_p335_out((KERNEL / "out.bin").read_bytes(), n, steps)
-    return {"v": v, "ref": ref, "thr": thr, "z": snaps[-1].copy(), "snaps": snaps}
+    n = int(state["v"].size)
+    steps = int(np.asarray(hist_u32).size) + int(scal["steps_sp"])
+    return unpack_p337_out((kernel / "out.bin").read_bytes(), n, steps)
+
+
+def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL) -> dict:
+    """跑一个纪元（输入期 + 自发期），返回与 `run_spont` 对齐的读数。
+
+    `cfg` 需要：scale, gf, theta, reset, r, rho, decay, tgain, fat_rho, pown, pfat,
+    pcross, f_target, ref_mode, t_spont, seed, p_pace, i_pace, hetero_tau[, n_slow, slow_tau]。
+    `net` 是 `(w_in, pre, wrec, pid)`；**`w_in` 在内部乘 `scale`**（与 `run_spont` 同处）。
+    """
+    w_in, pre, wrec, pid = net
+    n = int(pid.numel())
+    k_pools = int(pid.max().item()) + 1
+    if "leak" not in cfg:
+        cfg = dict(cfg)
+        cfg["leak"] = make_leak(
+            cfg["seed"],
+            n,
+            cfg.get("hetero_tau", 0.0),
+            cfg.get("n_slow", 0),
+            cfg.get("slow_tau", 500.0),
+        )
+    if state is None:
+        state = {
+            "v": np.zeros(n, np.float32),
+            "ref": np.zeros(n, np.float32),
+            "z": np.zeros(n, np.uint8),
+            "thr": np.zeros(n, np.float32),
+            "gain": np.ones(n, np.float32),
+            "leak": cfg["leak"],
+            "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
+            "f_run": np.float64(cfg["f_target"]),
+            "fat": np.zeros(k_pools, np.float32),
+        }
+    f_target = np.float32(cfg["f_target"])
+    f_i = np.full(n, float(f_target), np.float32)
+    net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
+    hp = {
+        "gf": np.float32(cfg["gf"]),
+        "f_target": f_target,
+        "theta": np.float32(cfg["theta"]),
+        "reset": np.float32(cfg["reset"]),
+        "r": np.float32(cfg["r"]),
+        "rho": np.float32(cfg["rho"]),
+        "decay": np.float32(cfg["decay"]),
+        "tgain": np.float32(cfg["tgain"]),
+        "fat_rho": np.float32(cfg["fat_rho"]),
+        # 规则 2：`1 - fat_rho` 在这里算成 f32，Rust 侧不许自己减
+        "om_fat": np.float32(1.0 - cfg["fat_rho"]),
+        "pown": np.float32(cfg["pown"]),
+        "pfat": np.float32(cfg["pfat"]),
+        "pcross": np.float32(cfg["pcross"]),
+        "ref_mode": int(cfg["ref_mode"]),
+        "steps_sp": 0,
+    }
+    scope_pool = str(cfg.get("field_scope", "all")) == "pool"
+    snaps_in: list[np.ndarray] = []
+    snaps_sp: list[np.ndarray] = []
+    t_global = 0
+    hist_np = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
+    for phase, nsteps, outlist in (
+        ("in", int(hist_np.shape[-1]), snaps_in),
+        ("sp", int(cfg["t_spont"]), snaps_sp),
+    ):
+        s0 = 0
+        while s0 < nsteps:
+            seg = min(SEG, nsteps - s0)
+            scal = dict(hp)
+            scal["steps_sp"] = seg if phase == "sp" else 0
+            hseg = (
+                hist_np[..., s0 : s0 + seg].reshape(-1).astype(np.uint32)
+                if phase == "in"
+                else np.zeros(0, np.uint32)
+            )
+            out = run_segment(net_s, hseg, state, scal, scope_pool=scope_pool, kernel=kernel)
+            state.update(
+                v=out["v"], ref=out["ref"], thr=out["thr"], f_run=out["f_run"], fat=out["fat"]
+            )
+            for j in range(seg):
+                zj = out["snaps"][j]
+                state["z"] = zj.copy()
+                # 增益更新必须在 Python（torch.exp 与 Rust f32::exp 位级不同）
+                f_i = np.float32(0.9) * f_i + np.float32(0.1) * zj.astype(np.float32)
+                if (t_global + j) % SEG == SEG - 1:
+                    state["gain"] = np.clip(
+                        state["gain"]
+                        * np.exp(np.float32(2.0) * (f_target - f_i)).astype(np.float32),
+                        np.float32(0.2),
+                        np.float32(5.0),
+                    ).astype(np.float32)
+                outlist.append(zj.copy())
+            t_global += seg
+            s0 += seg
+    snaps_in_a = np.stack(snaps_in, 1) if snaps_in else np.zeros((n, 0), np.uint8)
+    snaps_sp_a = np.stack(snaps_sp, 1) if snaps_sp else np.zeros((n, 0), np.uint8)
+    return {
+        "snaps_in": snaps_in_a,
+        "snaps_sp": snaps_sp_a,
+        "state": state,
+        "f_i": f_i,
+    }
 
 
 if __name__ == "__main__":
-    F32 = np.float32
-    N, STEPS, V, FAN = 32, 8, 8, 4
-    rng = np.random.default_rng(1001)
-    state = {
-        "v": (rng.random(N, dtype=F32)).astype(F32),
-        "ref": np.zeros(N, F32),
-        "z": (rng.random(N) < 0.2).astype(np.uint8),
-        "thr": np.zeros(N, F32),
+    # 冒烟：自带极小配置（不碰 life_run 的语义守卫）
+    from scripts.m6_pools import build_pools
+
+    K, seed = 4, 1234
+    net = build_pools(seed, "cpu", K)
+    hist = torch.randint(0, net[0].shape[0], (1, 8), generator=torch.Generator().manual_seed(7))
+    cfg = {
+        "scale": 0.5,
+        "gf": 1.0,
+        "theta": 0.5,
+        "reset": 0.5,
+        "r": 2.0,
+        "rho": 1.0,
+        "decay": 0.9,
+        "tgain": 0.3,
+        "fat_rho": 0.9,
+        "pown": 0.0,
+        "pfat": 0.0,
+        "pcross": 0.0,
+        "f_target": 0.08,
+        "ref_mode": 1,
+        "t_spont": 8,
+        "seed": seed,
+        "p_pace": 0.02,
+        "i_pace": 0.5,
+        "hetero_tau": 0.0,
     }
-    params = {
-        "gain": (rng.random(N, dtype=F32) * 1.5).astype(F32),
-        "w_in": (rng.random((V, N), dtype=F32) * 0.6).astype(F32),
-        "wrec": (rng.random((N, FAN), dtype=F32) * 0.4 - 0.2).astype(F32),
-        "pre": rng.integers(0, N, size=(N, FAN)).astype(np.uint32),
-        "pid": (np.arange(N) // (N // 4)).astype(np.uint32),
-        "gf": F32(0.3),
-        "nslow": 8,
-        "slowb": F32(0.05),
-    }
-    drive = {"hist": rng.integers(0, V, size=STEPS).astype(np.uint32), "pre": params["pre"]}
-    out = run_segment(state, drive, params)
+    out = run_epoch(net, hist, cfg)
     print(
-        "[hybrid_engine] snaps", out["snaps"].shape, "| 有限值", bool(np.isfinite(out["v"]).all())
+        "[hybrid_engine] 输入期",
+        out["snaps_in"].shape,
+        "| 自发期",
+        out["snaps_sp"].shape,
+        "| 发放",
+        round(float(out["snaps_sp"].mean()), 4),
     )

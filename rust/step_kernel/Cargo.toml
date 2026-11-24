@@ -1,0 +1,10 @@
+[package]
+name = "step_kernel"
+version = "0.1.0"
+edition = "2021"
+description = "千岁步进内核 v4：run_spont 的前向子集（输入期 + 自发期），逐位对齐 torch"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

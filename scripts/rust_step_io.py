@@ -49,7 +49,16 @@ def unpack_p35(blob: bytes):
     thr = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
     o += n * 4
     drive = np.frombuffer(blob[o : o + steps * n * 4], np.float32).copy().reshape(steps, n)
-    return {"v": v, "ref": ref, "z": z, "thr": thr, "drive": drive, "gf": gf, "nslow": nslow, "slowb": slowb}
+    return {
+        "v": v,
+        "ref": ref,
+        "z": z,
+        "thr": thr,
+        "drive": drive,
+        "gf": gf,
+        "nslow": nslow,
+        "slowb": slowb,
+    }
 
 
 def unpack_out(blob: bytes, n: int, steps: int, with_state: bool = False):
@@ -86,7 +95,6 @@ if __name__ == "__main__":
         f"[rust_step_io] 往返一致: {ok}  长度 {len(blob)}（期望 {24 + n * 4 * 3 + n + steps * n * 4}）"
     )
     assert ok
-
 
 
 MAGIC_P335 = 0x5153_3335
@@ -134,3 +142,75 @@ def unpack_p335_out(blob: bytes, n: int, steps: int):
     o += n * 4
     thr = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
     return snaps, v, ref, thr
+
+
+# ============================================================
+# v4（步进内核 `rust/step_kernel`）：run_spont 的前向子集
+# ============================================================
+MAGIC_P337 = 0x5153_3337
+
+
+def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
+    """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。"""
+    w_in, pre, wrec, pid = net
+    n = int(pid.numel())
+    blob = struct.pack(
+        "<IIIIII",
+        MAGIC_P337,
+        n,
+        int(hist.size),
+        int(scal["steps_sp"]),
+        int(w_in.shape[0]),
+        int(pre.shape[1]),
+    )
+    blob += struct.pack(
+        "<ffffff",
+        scal["gf"],
+        scal["f_target"],
+        scal["theta"],
+        scal["reset"],
+        scal["r"],
+        scal["rho"],
+    )
+    blob += struct.pack("<ffff", scal["decay"], scal["tgain"], scal["fat_rho"], scal["om_fat"])
+    blob += struct.pack("<fff", scal["pown"], scal["pfat"], scal["pcross"])
+    blob += struct.pack("<d", float(state["f_run"]))
+    blob += struct.pack("<II", 1 if scope_pool else 0, int(scal["ref_mode"]))
+    for key, dt in (
+        ("leak", np.float32),
+        ("v", np.float32),
+        ("ref", np.float32),
+        ("z", np.uint8),
+        ("thr", np.float32),
+        ("gain", np.float32),
+    ):
+        blob += np.ascontiguousarray(state[key], dt).tobytes()
+    blob += np.ascontiguousarray(w_in, np.float32).tobytes()
+    blob += np.ascontiguousarray(hist, np.uint32).tobytes()
+    blob += np.ascontiguousarray(state["pace"], np.float32).tobytes()
+    blob += np.ascontiguousarray(pre, np.uint32).tobytes()
+    blob += np.ascontiguousarray(wrec, np.float32).tobytes()
+    blob += np.ascontiguousarray(pid, np.uint32).tobytes()
+    fat = np.ascontiguousarray(state["fat"], np.float32)
+    blob += struct.pack("<I", int(fat.size))
+    blob += fat.tobytes()
+    return blob
+
+
+def unpack_p337_out(blob: bytes, n: int, steps: int):
+    ln = struct.unpack("<I", blob[:4])[0]
+    o = 4
+    snaps = np.frombuffer(blob[o : o + ln], np.uint8).copy().reshape(steps, n)
+    o += ln
+    v = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
+    o += n * 4
+    ref = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
+    o += n * 4
+    thr = np.frombuffer(blob[o : o + n * 4], np.float32).copy()
+    o += n * 4
+    f_run = struct.unpack("<d", blob[o : o + 8])[0]
+    o += 8
+    nk = struct.unpack("<I", blob[o : o + 4])[0]
+    o += 4
+    fat = np.frombuffer(blob[o : o + nk * 4], np.float32).copy()
+    return {"snaps": snaps, "v": v, "ref": ref, "thr": thr, "f_run": f_run, "fat": fat}
