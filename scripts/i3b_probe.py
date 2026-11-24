@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import argparse
 import pathlib
 import sys
 
@@ -23,13 +24,22 @@ GAINS = (0.0, 0.02, 0.05, 0.10, 0.20)
 TAU = 20.0
 
 
-def rank_of(net, same: bool, gain: float) -> tuple[float, float, float]:
-    """关掉别的装置、只留慢抑制；返回 (核秩, 非对角质量, 平均发放)。"""
-    means, fires = [], []
+def branching_of(snaps: torch.Tensor) -> float:
+    """分支比 σ：用**偏离**算（与 life_run 同口径，原始计数会退化）。"""
+    A = snaps.float().sum(dim=1).float()
+    dev = A - A.mean(dim=1, keepdim=True)
+    num = float((dev[:, :-1] * dev[:, 1:]).sum())
+    den = float((dev[:, :-1] ** 2).sum())
+    return num / den if den > 1e-9 else float("nan")
+
+
+def rank_of(net, same: bool, gain: float) -> tuple[float, float, float, float]:
+    """关掉别的装置、只留慢抑制；返回 (核秩, 非对角质量, 平均发放, 分支比)。"""
+    means, fires, brs = [], [], []
     for fam in range(8):
         dom = 0 if same else fam % 8
         hist = make_family_hist(dom, 1000 + fam, 32, 4, "cpu", conc=0.7)
-        rates, _, _ = run_spont(
+        rates, snaps, _ = run_spont(
             SEED,
             0.5,
             0,
@@ -47,26 +57,33 @@ def rank_of(net, same: bool, gain: float) -> tuple[float, float, float]:
         )
         means.append(rates.mean(0))
         fires.append(float(rates.mean()))
+        brs.append(branching_of(snaps))
     M = torch.stack(means)
     Mn = M / M.norm(dim=1, keepdim=True).clamp(min=1e-9)
     G = Mn @ Mn.T
     ev = torch.linalg.svdvals(G).clamp(min=0)
     rank = float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
     off = float(G[~torch.eye(8, dtype=torch.bool)].abs().mean())
-    return rank, off, float(sum(fires) / len(fires))
+    return rank, off, float(sum(fires) / len(fires)), float(sum(brs) / len(brs))
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gains", default=",".join(str(g) for g in GAINS))
+    a = ap.parse_args()
+    gains = tuple(float(x) for x in a.gains.split(","))
+    if 0.0 not in gains:  # 差分要以 gain=0 为基准，不能拿列表第一个当对照
+        gains = (0.0,) + gains
     net = build_pools(SEED, "cpu", K, 0.0)
-    print("gain   发放     真实族秩  同世界秩  族间相似")
+    print("gain   发放     真实族秩  同世界秩  族间相似  分支比")
     rows = []
-    for g in GAINS:
-        rk, off, fire = rank_of(net, False, g)
-        sk, _, _ = rank_of(net, True, g)
+    for g in gains:
+        rk, off, fire, br = rank_of(net, False, g)
+        sk, _, _, _ = rank_of(net, True, g)
         flag = "" if 0.01 <= fire <= 0.20 else "  ⚠ 出带"
         nan = " ⚠ NaN" if (rk != rk or fire != fire) else ""
-        print(f"{g:4.2f}  {fire:.4f}   {rk:6.2f}    {sk:6.2f}   {off:.3f}{flag}{nan}")
-        rows.append({"gain": g, "firing": fire, "rank": rk, "same_rank": sk, "off": off})
+        print(f"{g:4.2f}  {fire:.4f}   {rk:6.2f}    {sk:6.2f}   {off:.3f}   {br:.3f}{flag}{nan}")
+        rows.append({"gain": g, "firing": fire, "rank": rk, "same_rank": sk, "off": off, "branching": br})
     d_rank = [r["rank"] - rows[0]["rank"] for r in rows]
     d_same = [r["same_rank"] - rows[0]["same_rank"] for r in rows]
     print("\ngain  Δ真实族  Δ同世界  Δ(真实−同世界)")
