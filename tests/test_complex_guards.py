@@ -211,14 +211,14 @@ def test_pool_phase_zero_gain_is_bitwise_off() -> None:
     net = build_pools(613, "cpu", 4, 0.0)
     hist = torch.zeros((1, 8), dtype=torch.long)
     om = _make_omega(613, 0.02)
-    kw = dict(
-        t_hist=8,
-        t_spont=16,
-        record_len=16,
-        hist_in=hist,
-        net=net,
-        omega=om,
-    )
+    kw = {
+        "t_hist": 8,
+        "t_spont": 16,
+        "record_len": 16,
+        "hist_in": hist,
+        "net": net,
+        "omega": om,
+    }
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.0, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
@@ -230,7 +230,20 @@ def test_pool_phase_changes_dynamics_when_on() -> None:
     hist = torch.zeros((1, 8), dtype=torch.long)
     om = _make_omega(613, 0.02)
     # 16 步时还没有脉冲 ⇒ 相量恒为 0 ⇒ δ=0（装置本来就不该有效果）。拉到 64 步。
-    kw = dict(t_hist=32, t_spont=64, record_len=64, hist_in=hist, net=net, omega=om)
+    kw = {"t_hist": 32, "t_spont": 64, "record_len": 64, "hist_in": hist, "net": net, "omega": om}
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.5, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
     assert not torch.equal(a[1], b[1])
+
+
+# ---- G9：选择性池相位（phase_select）在 α=0 时仍是"关" ----------------------
+def test_pool_phase_select_still_off_at_zero_gain() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    om = _make_omega(613, 0.02)
+    kw = {"t_hist": 8, "t_spont": 32, "record_len": 32, "hist_in": hist, "net": net, "omega": om}
+    a = run_spont(
+        613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.0, phase_select=0.3, **kw
+    )
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])

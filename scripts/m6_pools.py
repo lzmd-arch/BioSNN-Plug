@@ -218,6 +218,7 @@ def run_spont(
     phasor_norm: int = 0,
     inverse_phase: int = 0,
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
+    phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
@@ -688,6 +689,12 @@ def run_spont(
                         torch.complex(torch.cos(_ang), torch.sin(_ang)).mean(1, keepdim=True)
                     )  # (B,1) 圆均值
                     _d = (_ang - _bar) * float(phase_gain)  # (B,K)
+                    if float(phase_select) > 0.0:
+                        # **只对相位落后的池施加**（2026-11-25 第三改）：差值小于阈值的池不动，
+                        # 避免把已经对齐的池也拽一下（实测会把 R 压下去）。
+                        _d = torch.where(
+                            _d.abs() >= float(phase_select), _d, torch.zeros_like(_d)
+                        )
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
                 elif int(inverse_phase) == 4:
@@ -1028,6 +1035,12 @@ def run_spont(
                         torch.complex(torch.cos(_ang), torch.sin(_ang)).mean(1, keepdim=True)
                     )  # (B,1) 圆均值
                     _d = (_ang - _bar) * float(phase_gain)  # (B,K)
+                    if float(phase_select) > 0.0:
+                        # **只对相位落后的池施加**（2026-11-25 第三改）：差值小于阈值的池不动，
+                        # 避免把已经对齐的池也拽一下（实测会把 R 压下去）。
+                        _d = torch.where(
+                            _d.abs() >= float(phase_select), _d, torch.zeros_like(_d)
+                        )
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
                 elif int(inverse_phase) == 4:
