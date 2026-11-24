@@ -1080,6 +1080,46 @@ TOOL_MAP = (
 SIG4_ORGANS = TOOL_BASE + len(TOOL_MAP)  # 53
 
 
+def sig8_of(segment: str):
+    """SiG8 层：层不存在（短于 164 器）就返回 None。**草案**，见 `SIG8_ACTIVE`。"""
+    return _layer(segment, SIG8_BASE, SIG8_MAP)
+
+
+def map_sig8(p: dict[str, float]) -> dict[str, float]:
+    """SiG8 的器值（0..1）→ 引擎形参。**纯函数**，便于单测。
+
+    每个映射都对着 `run_spont` 的一个现成形参；缺省（0）落到"关"上。
+    """
+    return {
+        "slow_frac": float(p["slow_fraction"]),
+        "slow_tau": 5.0 + 195.0 * float(p["slow_tau"]),
+        "slow_bias": float(p["slow_bias"]) - 0.5,
+        "hetero_tau": 0.6 * float(p["hetero_tau"]),
+        # 相位估计量三档：<1/3 关；<2/3 瞬时场相位（4）；否则脉冲 EMA（2）
+        "inverse_phase": 0
+        if float(p["phase_estimator"]) < 1.0 / 3.0
+        else (4 if float(p["phase_estimator"]) < 2.0 / 3.0 else 2),
+        "phase_gain": float(p["phase_gain"]),
+        "pool_cross": float(p["entity_cross"]),
+        "pool_fat": float(p["entity_fatigue"]),
+        "pool_own": float(p["entity_own"]),
+        "conv_radius": int(round(12.0 * float(p["conv_radius"]))),
+        "conv_gain": -float(p["conv_gain"]),
+        "counter_gain": float(p["counter_gain"]),
+        "counter_lag": 1 + int(round(3.0 * float(p["counter_lag"]))),
+        "aniso": float(p["aniso"]),
+        "basin_depth": 0.2 * float(p["basin_depth"]),
+    }
+
+
+def engine_params_sig8(segment: str) -> dict[str, float]:
+    """SiG8 个体的引擎形参。**层不存在 ⇒ 空 dict**（调用方不合并 ⇒ 逐位不变）。"""
+    p = sig8_of(segment)
+    if not p:
+        return {}
+    return map_sig8(p)
+
+
 def _layer(segment: str, base: int, table) -> dict[str, float] | None:
     """通用层解码：**层不存在就返回 None**（与效价/语言器同一条规则）。"""
     vals = express(segment)

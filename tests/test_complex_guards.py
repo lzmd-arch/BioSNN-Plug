@@ -151,3 +151,56 @@ def test_phase_gain_zero_equals_off() -> None:
     a = _run_with_phase(gain=0.0, inverse=4)
     b = _run_with_phase(gain=None, inverse=0)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G7：SiG8 草案的器解码（层不存在必须是"空"，不是"零"）-------------------
+def test_sig8_absent_returns_empty() -> None:
+    """SiG7 段没有 SiG8 层 ⇒ 必须返回空 dict（调用方据此不合并 ⇒ 逐位不变）。"""
+    from scripts.silicon_genome import SIG7_ORGANS, birth, engine_params_sig8, sig8_of
+
+    seg = birth(11, n_organs=SIG7_ORGANS)
+    assert sig8_of(seg) is None
+    assert engine_params_sig8(seg) == {}
+
+
+def test_sig8_present_returns_all_fifteen() -> None:
+    from scripts.silicon_genome import SIG8_MAP, SIG8_ORGANS, birth, sig8_of
+
+    seg = birth(11, n_organs=SIG8_ORGANS)
+    got = sig8_of(seg)
+    assert got is not None and len(got) == len(SIG8_MAP) == 15
+    assert set(got) == {name for name, _, _ in SIG8_MAP}
+
+
+def test_sig8_mapping_is_pinned() -> None:
+    """映射表写死后不许漂移：给一组已知输入，逐项核对。"""
+    from scripts.silicon_genome import map_sig8
+
+    p = {
+        "slow_fraction": 0.5,
+        "slow_tau": 0.0,
+        "slow_bias": 1.0,
+        "hetero_tau": 0.5,
+        "phase_estimator": 0.5,  # 中间档 ⇒ 4（瞬时场相位）
+        "phase_gain": 0.25,
+        "entity_cross": 0.3,
+        "entity_fatigue": 0.2,
+        "entity_own": 0.1,
+        "conv_radius": 0.5,
+        "conv_gain": 0.4,
+        "counter_gain": 0.6,
+        "counter_lag": 1.0,
+        "aniso": 0.7,
+        "basin_depth": 0.5,
+    }
+    m = map_sig8(p)
+    assert m["slow_frac"] == 0.5
+    assert m["slow_tau"] == 5.0
+    assert m["slow_bias"] == 0.5
+    assert m["hetero_tau"] == 0.3
+    assert m["inverse_phase"] == 4
+    assert m["phase_gain"] == 0.25
+    assert m["pool_cross"] == 0.3 and m["pool_fat"] == 0.2 and m["pool_own"] == 0.1
+    assert m["conv_radius"] == 6 and m["conv_gain"] == -0.4
+    assert m["counter_gain"] == 0.6 and m["counter_lag"] == 4
+    assert m["aniso"] == 0.7 and abs(m["basin_depth"] - 0.1) < 1e-12
