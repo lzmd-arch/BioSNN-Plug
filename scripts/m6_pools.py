@@ -111,6 +111,7 @@ def run_spont(
     p: float,
     dev: str,
     K: int = 1,
+    field_scope: str = "all",  # "all" = 跨池共模（旧行为）；"pool" = 只留池内共模（裂脑类比）
     beta: float = 0.0,
     g_inh: float = 0.0,
     eta_gain: float = -1.0,
@@ -383,7 +384,7 @@ def run_spont(
     # 用她自己脉冲相量的滑动平均估计每个神经元的系统性相位 φ_i，输入按 e^{-iφ_i} 反向转。
     # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
     _gpx, _gpy = 1.0, 0.0
-    _use_phase = int(inverse_phase) in (2, 3)
+    _use_phase = int(inverse_phase) in (2, 3, 4)
     _zema = (
         torch.zeros(N, dtype=torch.complex64, device=dev)
         if int(inverse_phase) == 2
@@ -495,6 +496,10 @@ def run_spont(
             if _P is not None
             else phi_g
         )
+        if str(field_scope) == "pool" and K > 1:
+            # **裂脑类比**：切掉跨池共模，只留每个池自己的共模；局部场完全不动。
+            # phk 是 (B, K) 的逐池发放/活动，pid 把每个神经元映射回自己的池。
+            _fld = phk[:, pid]
         _inp = w_in[hist[:, t]] * gain.unsqueeze(0)
         # **AMEND-24**：mode 2 时局部场整个换成复数版（实部替代 loc，虚部进 y）。
         _loc_c = None
@@ -687,13 +692,19 @@ def run_spont(
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:
-                _pc = torch.complex(pxs, pys).mean(0)
-                if _zema is not None:
-                    # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
-                    _zema = 0.9 * _zema + 0.1 * _pc
-                    _pc = _zema
-                _ph = torch.angle(_pc)
-                _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                if int(inverse_phase) == 4:
+                    # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
+                    # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
+                    _ph = torch.atan2(w.mean(), v.mean())
+                    _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                else:
+                    _pc = torch.complex(pxs, pys).mean(0)
+                    if _zema is not None:
+                        # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
+                        _zema = 0.9 * _zema + 0.1 * _pc
+                        _pc = _zema
+                    _ph = torch.angle(_pc)
+                    _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if ref_mode == 1:
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
@@ -815,6 +826,10 @@ def run_spont(
             if _P is not None
             else phi_g
         )
+        if str(field_scope) == "pool" and K > 1:
+            # **裂脑类比**：切掉跨池共模，只留每个池自己的共模；局部场完全不动。
+            # phk 是 (B, K) 的逐池发放/活动，pid 把每个神经元映射回自己的池。
+            _fld = phk[:, pid]
         _inp = pace.unsqueeze(0)
         # **AMEND-24**：mode 2 时局部场整个换成复数版（实部替代 loc，虚部进 y）。
         _loc_c = None
@@ -1012,13 +1027,19 @@ def run_spont(
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:
-                _pc = torch.complex(pxs, pys).mean(0)
-                if _zema is not None:
-                    # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
-                    _zema = 0.9 * _zema + 0.1 * _pc
-                    _pc = _zema
-                _ph = torch.angle(_pc)
-                _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                if int(inverse_phase) == 4:
+                    # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
+                    # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
+                    _ph = torch.atan2(w.mean(), v.mean())
+                    _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                else:
+                    _pc = torch.complex(pxs, pys).mean(0)
+                    if _zema is not None:
+                        # mode 2：EMA（AMEND-15 怀疑它在锁相态上把 φ 抹平了）
+                        _zema = 0.9 * _zema + 0.1 * _pc
+                        _pc = _zema
+                    _ph = torch.angle(_pc)
+                    _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
             # ⇒ **后果对权重没有直接通道**。默认关 ⇒ 旧行为逐位不变。

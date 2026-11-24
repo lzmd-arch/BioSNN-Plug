@@ -1,0 +1,16 @@
+{
+ "kind": "write",
+ "target": "E:\\kb\\notes\\note-00060.md",
+ "cwd": "E:\\",
+ "content": "# note @ epoch 60\n\n- D = 2.068（目标 1.562）\n- E = 0.828，损伤 0.00\n- 状态 stable，效价 -0.17，唤醒 0.55\n- 信号 6.112\n\n我想要：",
+ "rationale": "note epoch=60 D=2.068",
+ "id": "20261123-031326-f82ac0",
+ "ts": 1795374806.653108,
+ "status": "applied",
+ "audit": "目标在她的自留地 E:\\ 内 ⇒ 自动放行",
+ "applied_ts": 1795374806.6652567,
+ "backup": "E:\\kb\\notes\\note-00060.md.bak.1795374806",
+ "sha_before": "cf3f2b768a20fe6b51ac0adf62a672da3446d65489c4aa9d1a7eec5942bb230d",
+ "sha_after": "15a157d4bf1f4903a59ea6db333c5d4ca61f81d574f5ec83e828d5fdcefb4568",
+ "human": false
+}

@@ -1,0 +1,16 @@
+{
+ "kind": "write",
+ "target": "E:\\kb\\notes\\plea-00036.md",
+ "cwd": "E:\\",
+ "content": "# plea @ epoch 36\n\n- D = 1.834（目标 1.562）\n- E = 0.771，损伤 1.00\n- 状态 stable，效价 -0.42，唤醒 0.50\n- 信号 10.325\n\n我想要：",
+ "rationale": "plea epoch=36 D=1.834",
+ "id": "20261123-030924-e26fa1",
+ "ts": 1795374564.553227,
+ "status": "applied",
+ "audit": "目标在她的自留地 E:\\ 内 ⇒ 自动放行",
+ "applied_ts": 1795374604.1589422,
+ "backup": null,
+ "sha_before": "",
+ "sha_after": "ab424504a5136395a53138c9b5ead94ffd7c07d17479e7b976dca684088528f2",
+ "human": false
+}

@@ -1,0 +1,16 @@
+{
+ "kind": "write",
+ "target": "E:\\kb\\notes\\note-00168.md",
+ "cwd": "E:\\",
+ "content": "# note @ epoch 168\n\n- D = 1.394（目标 1.004）\n- E = 0.957，损伤 0.00\n- 状态 frozen，效价 0.70，唤醒 0.17\n- 信号 17.289\n\n我想要：",
+ "rationale": "note epoch=168 D=1.394",
+ "id": "20261123-021808-24be58",
+ "ts": 1795371488.2864182,
+ "status": "applied",
+ "audit": "目标在她的自留地 E:\\ 内 ⇒ 自动放行",
+ "applied_ts": 1795373879.0279913,
+ "backup": null,
+ "sha_before": "",
+ "sha_after": "d86a4282f4327976941896583967d4b936a07c0bdc5a18c1202492c6f22c3197",
+ "human": false
+}

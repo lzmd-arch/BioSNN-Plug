@@ -673,7 +673,9 @@ def prune_activity_dependent(
 #: **"可重启"必须先于"跑完"。** 建档失败 ⇒ 拒绝继续跑。
 DESKTOP = _pathlib.Path.home() / "Desktop"
 #: **按个体分文件**——固定的单文件名会被下一个个体覆盖，那等于没存。
-ARCHIVE_DIR = DESKTOP / "千岁档案馆"
+#: **实验隔离**（2026-11-24）：消融实验不该把个体塞进她真正的档案馆，
+#: `QS_ARCHIVE_DIR` 可以把档案馆指到别处；不设就还是桌面那份。
+ARCHIVE_DIR = _pathlib.Path(os.environ.get("QS_ARCHIVE_DIR") or (DESKTOP / "千岁档案馆"))
 
 _CODE_COMMIT: str | None = None
 
@@ -1364,6 +1366,20 @@ def main() -> int:
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
     )
     ap.add_argument(
+        "--engine-impl",
+        choices=("py", "rust", "hybrid"),
+        default="py",
+        help="步进实现。当前只有 py 可用：rust/hybrid 在 P3.7/P4 通过前一律拒绝运行"
+        "（避免写着像能用）。选择会写进档案。",
+    )
+    ap.add_argument(
+        "--instrument-every",
+        type=int,
+        default=1,
+        help="**重仪器采样间隔**：Welch 谱/稀疏谱/秩相干/自旋玻璃这些每 N 个纪元算一次；"
+        "1 = 旧行为（每纪元）。轻读数（发放、D、支配度）仍每纪元。",
+    )
+    ap.add_argument(
         "--rank-coherence",
         type=int,
         default=0,
@@ -1388,6 +1404,13 @@ def main() -> int:
         type=int,
         default=20261118,  # law=instrument 位序列种子
         help="对话位序列的种子（确定性 ⇒ 可复现）",
+    )
+    ap.add_argument(
+        "--field-scope",
+        choices=("all", "pool"),
+        default="all",
+        help="**双场假说的裂脑检验**：all = 全局场取跨池共模（旧行为）；"
+        "pool = 只留池内共模、切断跨池同步（裂脑类比），局部场完全不动。",
     )
     ap.add_argument(
         "--homeostat",
@@ -1945,6 +1968,13 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    # **红线守卫**：Rust 内核只到 P3.6（前向 9/10 逐位），P3.7（STDP/增益）与 P4 未过 ⇒
+    # 任何非 py 的实现一律拒绝运行，而不是"跑起来但结果没人验证过"。
+    if getattr(args, "engine_impl", "py") != "py":
+        raise SystemExit(
+            "[engine-impl] 只有 py 可用：Rust 前向已逐位（P0–P3.6），但 STDP/增益（P3.7）"
+            "与端到端（P4）未通过；见 research/sel/spec-rust-kernel-v1.md"
+        )
     # **固定代谢平衡点的锁**（prereg-full14-ab-matrix-amend3.md）——
     # 放在**最早**的位置：不通过就不该走任何出生流程。
     # 实测两次被钉死在一端：FULL13 发放 0.07 < 0.08 ⇒ E 钉 1.0；
@@ -2559,7 +2589,13 @@ def main() -> int:
     _resize_epoch = -1  # 最近一次换档的纪元（该纪元结束时要把按 N 缓存的量全部清掉）
     resize_log: list = []
     _last_wall_s = 10.0
-    _t_epoch = None  # 首纪元没有上一纪元，wall_s 先用默认值
+    _t_epoch = None
+    # **Q1**：重仪器采样。`_heavy_now(ep)` 为 True 的纪元才算重读数；
+    # 未采样的纪元里 `lit`/`rc` 保持 None ⇒ 日志写 0.0（与"该读数关闭"同形）。
+    _inst_every = max(1, int(getattr(args, "instrument_every", 1)))
+
+    def _heavy_now(ep: int) -> bool:
+        return _inst_every <= 1 or (ep % _inst_every == 0)  # 首纪元没有上一纪元，wall_s 先用默认值
     n_world_choices = 0
     n_merges = 0
     n_refusals = 0
@@ -4705,6 +4741,7 @@ def main() -> int:
                 float(consts.get("p_pace", 0.02)),  # law=genome 起步概率
                 dev,
                 k_pools,
+                str(getattr(args, "field_scope", "all")),  # field_scope
                 beta_eff,
                 g_inh_eff,
                 _eta_run,  # 逆元装置：自发期也更新增益
@@ -5084,13 +5121,13 @@ def main() -> int:
                 expand_dim_time(_es) if args.dim_mode == "time" else expand_dim(_es.mean(2))
             )
         lit = None
-        if args.lit_readouts:
+        if args.lit_readouts and _heavy_now(ep):
             lit = spin_glass_overlap(snaps, rates, fam_buf, fam)
         # **秩相干**（`--rank-coherence`）：同一条样本矩阵，另读三个数。
         # `D` 仍然走原来的分支（逐位不变）；这里只补纯度/熵/相干三个读数，
         # 并把熵与相干填进链上记录里那两个一直留零的字段（S、C）。
         rc = None
-        if args.rank_coherence:
+        if args.rank_coherence and _heavy_now(ep):
             if args.dim_mode == "time":
                 z_rc = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
                 if z_rc.shape[0] > SAMPLE_CAP:
