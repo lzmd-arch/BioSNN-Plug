@@ -168,7 +168,7 @@ def test_sig8_present_returns_all_organs() -> None:
 
     seg = birth(11, n_organs=SIG8_ORGANS)
     got = sig8_of(seg)
-    assert got is not None and len(got) == len(SIG8_MAP) == 17
+    assert got is not None and len(got) == len(SIG8_MAP) == 19
     assert set(got) == {name for name, _, _ in SIG8_MAP}
 
 
@@ -194,6 +194,8 @@ def test_sig8_mapping_is_pinned() -> None:
         "basin_depth": 0.5,
         "pool_tau_kappa": 0.0,
         "pool_tau_target": 0.0,
+        "inverse_beta": 0.0,
+        "inverse_modes": 0.0,
     }
     m = map_sig8(p)
     assert m["slow_frac"] == 0.5
@@ -342,6 +344,8 @@ def test_sig8_pool_tau_mapping() -> None:
         "basin_depth": 0.0,
         "pool_tau_kappa": 0.0,
         "pool_tau_target": 0.0,
+        "inverse_beta": 0.0,
+        "inverse_modes": 0.0,
     }
     off = map_sig8(base)
     assert off["liquid_mode"] == 0 and off["liquid_kappa"] == 0.0  # 缺省 = 关

@@ -562,6 +562,9 @@ SIG8_MAP = (
     # —— **按池自适应的 τ**（2026-11-25 实测：合格率 6/30 → 28/30）——
     ("pool_tau_kappa", 0.0, 1.0),  # law=genome 池间均匀性的强度（→ 0..2）
     ("pool_tau_target", 0.0, 1.0),  # law=genome 每池目标发放（→ 0.02..0.10）
+    # —— **逆元装置 I-1**（2026-11-25 实测：核秩 1.04→3.99、相似度 0.98→0.34）——
+    ("inverse_beta", 0.0, 1.0),  # law=genome 主模态去相关的强度（→ 0..1）
+    ("inverse_modes", 0.0, 1.0),  # law=genome 收缩几个主方向（→ 2..16）
 )
 SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（草案；当前 164）
 
@@ -1116,6 +1119,9 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
         "liquid_mode": 3 if float(p["pool_tau_kappa"]) > 0.0 else 0,
         "liquid_kappa": 2.0 * float(p["pool_tau_kappa"]),
         "liquid_target": 0.02 + 0.08 * float(p["pool_tau_target"]),
+        # 逆元 I-1：β ∈ [0,1]、m ∈ {2..16}
+        "inverse_beta": float(p["inverse_beta"]),
+        "inverse_modes": 2 + int(round(14.0 * float(p["inverse_modes"]))),
     }
 
 
