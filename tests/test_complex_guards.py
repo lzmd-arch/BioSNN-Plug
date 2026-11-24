@@ -316,3 +316,34 @@ def test_pool_tau_zero_kappa_is_bitwise_off() -> None:
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, liquid_mode=3, liquid_kappa=0.0, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G16：SiG8 的 pool_tau 两器 → 引擎形参（A 落地）------------------------
+def test_sig8_pool_tau_mapping() -> None:
+    from scripts.silicon_genome import map_sig8
+
+    base = {
+        "slow_fraction": 0.0,
+        "slow_tau": 0.0,
+        "slow_bias": 0.5,
+        "hetero_tau": 0.0,
+        "phase_estimator": 0.0,
+        "phase_gain": 0.0,
+        "entity_cross": 0.0,
+        "entity_fatigue": 0.0,
+        "entity_own": 0.0,
+        "conv_radius": 0.0,
+        "conv_gain": 0.0,
+        "counter_gain": 0.0,
+        "counter_lag": 0.0,
+        "aniso": 0.0,
+        "basin_depth": 0.0,
+        "pool_tau_kappa": 0.0,
+        "pool_tau_target": 0.0,
+    }
+    off = map_sig8(base)
+    assert off["liquid_mode"] == 0 and off["liquid_kappa"] == 0.0  # 缺省 = 关
+    on = map_sig8({**base, "pool_tau_kappa": 0.25, "pool_tau_target": 0.5})
+    assert on["liquid_mode"] == 3
+    assert abs(on["liquid_kappa"] - 0.5) < 1e-12
+    assert abs(on["liquid_target"] - 0.06) < 1e-12
