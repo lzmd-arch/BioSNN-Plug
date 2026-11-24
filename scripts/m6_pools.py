@@ -235,6 +235,8 @@ def run_spont(
     inverse_every: int = 8,  # 每几步重估一次主方向
     inverse_window: int = 64,  # 估协方差用多少步
     inv_eta: float = 0.0,  # **I-2 发育耦合**：用逆元残差驱动 w_rec（0 = 关，逐位不变）
+    inh_gain: float = 0.0,  # **I-3 慢抑制**：强度（0 = 关，逐位不变）
+    inh_tau: float = 20.0,  # 抑制的低通时间常数（步）
     conv_radius: int = 0,  # **卷积场**半径（0 = 关）；在 32×32 环面上做高斯平滑
     conv_gain: float = 0.0,  # 卷积场强度：负 = 空间高通（减掉局部均值，保留全局驱动）
     reset_coupling: float = 0.5,  # 复位耦合（默认 0.5 = 旧行为）；0 = 不复位
@@ -387,6 +389,9 @@ def run_spont(
             pre, wrec = _src, _w
             _tgt_keep = None
     lam = 0.0  # 门控的慢变量（gate_tau>0 时才有记忆）
+    # **I-3 慢抑制**：抑制是**滞后的池级均值**，不是同一刻的标量负反馈。
+    _r_inh = torch.zeros((1, K), device=dev)
+    _inh_a = 1.0 / max(1.0, float(inh_tau))
     # **随机门控**（用户 2026-11-17）：regime 从分布里采样，不设阈值 ⇒ 锁不死。
     lam_s = 0.0
     _sg = torch.Generator().manual_seed(seed + 7777)
@@ -688,6 +693,10 @@ def run_spont(
             # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
             # 这一项给每个池自己的负反馈，让实体能独立呼吸。
             cur = cur - pool_own * phk[:, pid]
+        if float(inh_gain) > 0.0:
+            # **I-3**：`r_inh` 是池级活动的低通（滞后），再按池投递回去。
+            _r_inh = (1.0 - _inh_a) * _r_inh + _inh_a * phk
+            cur = cur - float(inh_gain) * _r_inh[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         if cur_add_seq is not None:
@@ -1086,6 +1095,10 @@ def run_spont(
             # **各自的场**：全局场 `g_field·phi_g` 把所有池绑在一起（同步器）；
             # 这一项给每个池自己的负反馈，让实体能独立呼吸。
             cur = cur - pool_own * phk[:, pid]
+        if float(inh_gain) > 0.0:
+            # **I-3**：`r_inh` 是池级活动的低通（滞后），再按池投递回去。
+            _r_inh = (1.0 - _inh_a) * _r_inh + _inh_a * phk
+            cur = cur - float(inh_gain) * _r_inh[:, pid]
         if cur_add is not None:
             cur = cur + cur_add  # 外置机体的驱动（器 119）；默认 None ⇒ 旧行为
         if cur_add_seq is not None:
