@@ -718,6 +718,26 @@ def _hybrid_epoch(
     return trio
 
 
+def vec_strength(snaps: torch.Tensor) -> float:
+    """**spike–field 锁定强度 R**（与 `inverse_phase_probe._vec_strength` 同一算式）。
+
+    用群体发放率的主频相位当参考，量脉冲落相的合相量长度；`R=1` 表示全部脉冲落在同一相位。
+    只在复值引擎下有意义（实值引擎没有相位可取）⇒ 调用方按 `--complex` 决定是否记录。
+    """
+    s = snaps.float()
+    if s.dim() != 3 or s.shape[-1] < 8:
+        return 0.0
+    rate = s.mean(1)[0]
+    spec = torch.fft.rfft(rate - rate.mean())
+    k = int(spec.abs()[1:].argmax()) + 1
+    ph = torch.angle(torch.fft.rfft(rate - rate.mean(), n=rate.numel()))
+    t = torch.arange(rate.numel(), dtype=torch.float64)
+    theta = 2 * math.pi * k * t / rate.numel() + ph[k]
+    c = (torch.cos(theta) * rate).sum()
+    q = (torch.sin(theta) * rate).sum()
+    return float(torch.sqrt(c * c + q * q) / rate.sum().clamp(min=1e-9))
+
+
 def spectral(snaps: torch.Tensor) -> dict:
     """频率读数（用户 2026-11-20：「注意到：频率」）。
 
@@ -7049,6 +7069,9 @@ def main() -> int:
             if args.rank_coherence
             else 0.0,  # law=instrument 数值守卫
             "D_phase": (None if d_phase is None else round(float(d_phase), 6)),
+            # **锁定强度 R**（2026-11-25）：复值引擎的相位结构读数；实值引擎记 None。
+            # 加它的理由：逆元两版的负结果只有 R 能区分"结构被抹掉"与"结构变多"（D 会骗人）。
+            "R": (None if not int(getattr(args, "complex", 0)) else round(vec_strength(snaps), 6)),
             "T": dtheta,
             "firing": last_firing,
             # **逐神经元与临界性**（2026-11-21）：群体均值会把反相活动抵消成"平"；
