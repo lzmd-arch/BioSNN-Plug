@@ -83,7 +83,9 @@ def main() -> int:
         flag = "" if 0.01 <= fire <= 0.20 else "  ⚠ 出带"
         nan = " ⚠ NaN" if (rk != rk or fire != fire) else ""
         print(f"{g:4.2f}  {fire:.4f}   {rk:6.2f}    {sk:6.2f}   {off:.3f}   {br:.3f}{flag}{nan}")
-        rows.append({"gain": g, "firing": fire, "rank": rk, "same_rank": sk, "off": off, "branching": br})
+        rows.append(
+            {"gain": g, "firing": fire, "rank": rk, "same_rank": sk, "off": off, "branching": br}
+        )
     d_rank = [r["rank"] - rows[0]["rank"] for r in rows]
     d_same = [r["same_rank"] - rows[0]["same_rank"] for r in rows]
     print("\ngain  Δ真实族  Δ同世界  Δ(真实−同世界)")
