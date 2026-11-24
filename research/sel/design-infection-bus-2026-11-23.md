@@ -28,7 +28,7 @@
 | :--- | :--- | :--- | :--- |
 | **Decoder-only transformer**（Qwen） | 软前缀 `k×d_model` | 末层隐状态 | ✅ 权重在本地；软前缀要 HF |
 | **脉冲语言模型**（TokenEProp） | **sensor pool** 的输入列 | 发放率 / 膜电位 | ✅ 接口现成（`set_sensor_pools`） |
-| **她的生命网络** | 加性输入电流 | 池发放 | ✅ 已经接了（信 / 阅读） |
+| **她的个体网络** | 加性输入电流 | 池发放 | ✅ 已经接了（信 / 阅读） |
 | CNN / 视觉 | FiLM（逐通道 scale+shift） | 池化特征 | 需加 |
 | RNN / SSM | 初始隐状态或加性输入 | 隐状态 | 需加 |
 | 扩散模型 | cross-attn 条件 token / time-embed | 去噪隐状态 | 需加 |

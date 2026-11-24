@@ -8,7 +8,7 @@ P 系统给的是**离散规则 + 多重集**：`(a, in)` / `(a, out)` / `a -> b
 
     Membrane(name, content={"a": 2}, rules=[("a", "in"), ("b", "out"), ("a->b", None)])
 
-**不接进生命环**：先作为离线对照（数值混合 vs 规则转运），判过再谈接线。
+**不接进主环**：先作为离线对照（数值混合 vs 规则转运），判过再谈接线。
 """
 
 from __future__ import annotations

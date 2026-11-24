@@ -10,7 +10,7 @@
 
 | 系统 | 出生默认 | 现在 |
 | :--- | :--- | :--- |
-| 意识海检查点（v/digest/resume） | 每 `--archive-every` | ✅ |
+| 状态海检查点（v/digest/resume） | 每 `--archive-every` | ✅ |
 | 出生来源 `mindsea_birth` | `zero` / `parent` | ✅ |
 | `thaw` 接缝（含"机体重建"声明） | 每次恢复 | ✅ |
 | 机体摘要 `body`（digest/shape/archived） | 每检查点 | ✅ |
@@ -37,7 +37,7 @@
 | 119 `sleeve_affinity` | ⏸ 等 0.5B 接口 | — |
 | 120 `repair_priority` | ⏸ 候选 | — |
 
-### 意识海
+### 状态海
 - `--carry-state 1` **默认开**（F-3b：1.92×，最强单杠杆）；
 - 112 访问权在 `--restore` 与审计读取处生效；
 - `self_fraction`（M-c）：只在恢复时记账，不设阈值；

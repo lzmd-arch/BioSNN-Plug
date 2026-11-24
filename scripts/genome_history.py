@@ -239,7 +239,7 @@ class HistoryAxis:
         #: （当时运行环的双条件：纪元条件 ∧ 记录数条件；事件会让它静默失效）。
         self.writeback_sched: str = "life"
         #: `mixed` 档：`n <= sched_switch` 的记录按旧口径重放，之后按新口径。
-        #: 从旧档恢复的生命会跨两种排程；不记边界就重放不了。
+        #: 从旧档恢复的个体会跨两种排程；不记边界就重放不了。
         self.sched_switch: int = 0
 
     @property

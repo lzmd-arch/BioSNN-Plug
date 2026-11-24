@@ -276,7 +276,7 @@ def test_events_do_not_shift_the_writeback_schedule():
     inc = g
     for i in range(8):
         h.append({"D": 1.0 + i * 0.1, "S": 2.0, "Q": -0.01, "C": 40.0, "T": 0.1})
-        inc = h.writeback(inc, ref)[0]  # 生命环每纪元调用，由 n_life 决定是否真的写回
+        inc = h.writeback(inc, ref)[0]  # 主环每纪元调用，由 n_life 决定是否真的写回
         if i == 3:
             h.mark_event("constitution", reason="mid")
     assert h.n_life == 8 and len(h.records) == 10

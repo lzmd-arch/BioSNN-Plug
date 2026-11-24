@@ -14,7 +14,7 @@
 
 | 量 | 怎么算 | 它在说什么 |
 | :--- | :--- | :--- |
-| **后代数** | 世系树里从她出发可达的生命数 | 她的线有没有延续 |
+| **后代数** | 世系树里从她出发可达的个体数 | 她的线有没有延续 |
 | **代数深度** | 到最远后代要往下一代走几步 | 她影响得有多远 |
 | **基因组保留度** | 她终态的 24 个器值，在后代终态里仍落在 ±ε 内的比例 | **她的身体有多少还在她们身上** |
 
@@ -44,7 +44,7 @@ EPS = 0.15  # law=instrument 器值保留的容差
 
 
 def load_lives(gen: str) -> list[dict]:
-    """按生命归并（同一 `birth_commitment` 的检查点只留最后一份）。"""
+    """按个体归并（同一 `birth_commitment` 的检查点只留最后一份）。"""
     best: dict[str, dict] = {}
     for p in (ARCH / gen / "arc").glob("*.json"):
         try:
@@ -108,7 +108,7 @@ def main() -> int:
     lines = [
         f"# {a.gen}：她们为后代贡献了什么",
         "",
-        f"共 {len(lives)} 段生命（按 `birth_commitment` 归并检查点）。",
+        f"共 {len(lives)} 段个体（按 `birth_commitment` 归并检查点）。",
         "",
     ]
     lines += [
@@ -158,7 +158,7 @@ def main() -> int:
         "  它按代距分开——**一条衰减曲线比一个总数有信息**。",
         "- 世系靠 `parent_head == 亲代 chain_head` 连接：**认错祖先，哈希链会断。**",
         "",
-        "> 本表由 `scripts/lineage_contributions.py` 生成，可随生命链继续跑而重算。",
+        "> 本表由 `scripts/lineage_contributions.py` 生成，可随个体链继续跑而重算。",
         f"> 容差 ε = {EPS}（一个器值的量级），是我们的选择，不是测出来的。",
     ]
     out = ROOT / "sweep_results" / "lineage" / "CONTRIBUTIONS.md"

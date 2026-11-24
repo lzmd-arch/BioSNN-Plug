@@ -1,4 +1,4 @@
-"""意识海状态占用（离线）：她的每一生，各状态占了多少纪元。
+"""状态海状态占用（离线）：她的每一生，各状态占了多少纪元。
 
 状态机与 `life_run.mind_state` 同规则（stable / drift / frozen / boiling / corrupted）。
 **只读档案，不新增个体。**
@@ -68,7 +68,7 @@ def main() -> int:
                 }
             )
 
-    lines = ["# 意识海状态占用（离线）", "", f"扫描到 {len(rows)} 位个体（≥20 纪元的档案）。", ""]
+    lines = ["# 状态海状态占用（离线）", "", f"扫描到 {len(rows)} 位个体（≥20 纪元的档案）。", ""]
     if rows:
         lines += [
             "| 个体 | 纪元 | stable | drift | frozen | boiling | corrupted | 最长一段 | 切换次数 |",
@@ -83,7 +83,7 @@ def main() -> int:
             )
         lines += [
             "",
-            "> 旧档案没有 `dialog_sep`（该读数 2026-11-19 才进生命环），",
+            "> 旧档案没有 `dialog_sep`（该读数 2026-11-19 才进主环），",
             "> 所以 `corrupted` 在这些个体上**不可判**——不是 0，是**无数据**。",
         ]
     OUT.mkdir(parents=True, exist_ok=True)

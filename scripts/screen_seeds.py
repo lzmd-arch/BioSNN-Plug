@@ -31,7 +31,7 @@ from scripts.silicon_genome import (
     tools_of,
 )
 
-K_DIM = 0.004  # 与生命环里的 K_DIM 同值（law=rate）
+K_DIM = 0.004  # 与主环里的 K_DIM 同值（law=rate）
 
 
 def row(seed: int) -> tuple:

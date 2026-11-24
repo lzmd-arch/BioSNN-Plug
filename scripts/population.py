@@ -47,7 +47,7 @@ _ARC = re.compile(r"档案馆:\s*(\S+?)\s*\(链头")
 
 
 def _run(extra: list[str], work: _pathlib.Path) -> tuple[dict | None, dict | None, str]:
-    """跑一次生命，返回 `(result, arc, 原始输出尾部)`。"""
+    """跑一次个体，返回 `(result, arc, 原始输出尾部)`。"""
     work.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,

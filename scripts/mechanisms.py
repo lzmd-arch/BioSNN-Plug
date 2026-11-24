@@ -5,7 +5,7 @@
 
 覆盖：
 - 暗能：双模切换、反噬、同化
-- 意识体：池数 / 抑制 / 适应速率
+- 实体：池数 / 抑制 / 适应速率
 - 重启：碎片
 - 频率：载波目标、回音量化（索诺拉保真度）
 - 升格：权重敏感度
@@ -57,7 +57,7 @@ def assimilation_drift(drift: float, rate: float, threshold: float = 0.5) -> tup
     return d, d >= threshold
 
 
-# ---------------------------------------------------------------- 意识体
+# ---------------------------------------------------------------- 实体
 
 
 def entity_params(ent: dict, k_pools: int) -> dict:
@@ -81,7 +81,7 @@ def entities_oscillating(freq_peak: float, nyquist: float = 0.5, tol: float = 0.
 
 
 def fragment_ids(v: list[float], rate: float, span: int, vocab: int = 64) -> list[int]:
-    """从旧意识海向量里取一段"残像"（重启后的碎片）。"""
+    """从旧状态海向量里取一段"残像"（重启后的碎片）。"""
     if not v or rate <= 0.0 or span <= 0:
         return []
     n = max(0, min(int(span), int(len(v) * max(0.0, min(1.0, rate)))))
@@ -277,7 +277,7 @@ def update_credit(credit: dict[str, float], key: str, moved: float, *, alpha: fl
 def blend_state(
     donor: list[float], dose: float, shape: tuple[int, ...] | None = None
 ) -> list[float]:
-    """**感染**：把捐赠者的意识海按 `dose` 混进初始状态。
+    """**感染**：把捐赠者的状态海按 `dose` 混进初始状态。
 
     - `dose=0` ⇒ 全零（旧行为）；`dose=1` ⇒ 整个是捐赠者的；
     - 形状不符时按最短长度截断/补零，**不报错**（跨代档案形状会变）。

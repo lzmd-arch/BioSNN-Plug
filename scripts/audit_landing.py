@@ -60,7 +60,7 @@ def main() -> int:
         ),
         ("G-f/M-a", "器 112 `access_policy` 接线", "access_policy" in life),
         ("—", "SiG6 层存在（`sig6_of`）", "sig6_of" in gen),
-        # 意识海
+        # 状态海
         ("M-b", "`world_fraction` 入档", "world_fraction" in life),
         ("M-c", "`self_fraction` 账本", "self_fraction" in life),
         ("G-d", "器 111 `containment` 接线", "contain_cap" in life),

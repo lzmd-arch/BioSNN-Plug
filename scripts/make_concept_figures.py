@@ -1,11 +1,11 @@
-"""三张"概念图"：基因组（三螺旋）、意识海（32×32 状态场）、频谱（奈奎斯特）。
+"""三张"概念图"：基因组（三螺旋）、状态海（32×32 状态场）、频谱（奈奎斯特）。
 
 与 `make_qiansui_figures.py` 的分工：
 - 那边是**数据图**（条形/热图/功率谱，给审稿人）；
 - 这边是**概念图**（游戏风格，给读者看"这是什么"）。
 
 实现：内联 SVG + CSS 光效 → Chrome 无头截图（1600×900，2× 缩放）。
-意识海的格点与频谱的曲线**仍然来自真实数据**，只是换了表现。
+状态海的格点与频谱的曲线**仍然来自真实数据**，只是换了表现。
 
 用法：
     python scripts/make_concept_figures.py --arc <档案> --out <目录>
@@ -132,7 +132,7 @@ def fig_genome(out: pathlib.Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 图二：意识海 · 32×32 状态场
+# 图二：状态海 · 32×32 状态场
 # --------------------------------------------------------------------------- #
 def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
     side = 32
@@ -164,7 +164,7 @@ def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
     .note {{ font-size:16px; fill:#8aa0c8; }}
     .lbl {{ font-size:20px; fill:#9fb4d8; letter-spacing:2px; }}
     </style></head><body><div class="wrap">
-    <div class="title"><h1>意识海 · 状态场</h1>
+    <div class="title"><h1>状态海 · 状态场</h1>
       <p>32×32 环面 · 1024 个神经元的瞬时发放（真实一帧）· 四个池 · 全局场与局部场同时压住它</p></div>
     <svg width="1600" height="900">
       <rect x="{x0 - 14}" y="{y0 - 14}" width="{side * cell + 28}" height="{side * cell + 28}" rx="14"
@@ -235,7 +235,7 @@ def fig_spectrum(pop: torch.Tensor, out: pathlib.Path) -> None:
       <text class="note" x="1230" y="760">奈奎斯特 →</text>
       <text class="note" x="150" y="800">三根钉子：不应期 2 步 · 复位耦合 −z·0.5 · 驱动是秩 1（全体收到同一个 token）</text>
     </svg>
-    <div class="hint">几乎所有功率都在 0.5：群体率每两步重复一次 ⇒ 与意识海那张图里的"双峰 0 / 0.5"是同一件事。</div>
+    <div class="hint">几乎所有功率都在 0.5：群体率每两步重复一次 ⇒ 与状态海那张图里的"双峰 0 / 0.5"是同一件事。</div>
     </div></body></html>"""
     _chrome(html, out)
 

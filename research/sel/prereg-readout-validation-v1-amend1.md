@@ -21,4 +21,4 @@
 ## 4 死亡原因分级（新增，不在原预注册里）
 
 `death_cause ∈ {self_terminate, telomere, self_end, collapse, budget, cuda_assert, infra_failure}`。
-**基础设施死亡不进生命史统计**——它记在纪念馆，但不进"她活了多久/怎么结束"的分布。
+**基础设施死亡不进运行史统计**——它记在纪念馆，但不进"她活了多久/怎么结束"的分布。

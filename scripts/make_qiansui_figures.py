@@ -1,4 +1,4 @@
-"""生成三张图：基因组（149 器）、意识海（32×32 状态）、频谱（群体率）。
+"""生成三张图：基因组（149 器）、状态海（32×32 状态）、频谱（群体率）。
 
 数据全部来自**真实档案**与**一次真实仿真**，不是示意图。
 
@@ -75,7 +75,7 @@ def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
     r = rates.reshape(side, side).numpy()
     fig, axes = plt.subplots(1, 2, figsize=(9.0, 3.6), gridspec_kw={"width_ratios": [1.15, 1.0]})
     im = axes[0].imshow(r, cmap="viridis", interpolation="nearest")
-    axes[0].set_title("意识海：32×32 环面上的逐神经元发放率", fontsize=10)
+    axes[0].set_title("状态海：32×32 环面上的逐神经元发放率", fontsize=10)
     axes[0].set_xticks([])
     axes[0].set_yticks([])
     fig.colorbar(im, ax=axes[0], fraction=0.046, pad=0.02)

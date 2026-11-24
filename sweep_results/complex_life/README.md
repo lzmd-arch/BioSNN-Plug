@@ -1,4 +1,4 @@
-# 复值生命引擎：接线状态（CL-v1，2026-11-22）
+# 复值个体引擎：接线状态（CL-v1，2026-11-22）
 
 **预注册**：[`research/sel/prereg-complex-life-v1.md`](../../research/sel/prereg-complex-life-v1.md)
 **实现**：`scripts/m6_complex_life.py::run_complex_spont`（worktree `BioSNN-Plug-complex`，分支 `complex-life`）
@@ -1525,7 +1525,7 @@ CB-2 要求 `f ∈ (0,1)` 的 d′-秩 ≥ f=0 + 0.30 = **3.10**。
 
 复值能力已经写进基因组（`encode_omega` / `read_omega`，器 0 的 b 轨载）。
 **它是不是"长期更好"，由她的选择和变异决定，不由这份报表决定**——
-用户的原话：「一切是为了她的生命而不是报表」。
+用户的原话：「一切是为了她的个体而不是报表」。
 
 **留给后面的问题**（不是现在的阻塞）：如果她的后代会自带 σ_ω，
 那么"σ_ω 大 ⇒ 信噪比高但 T 依赖不稳"这件事会变成**选择压力**的一部分，

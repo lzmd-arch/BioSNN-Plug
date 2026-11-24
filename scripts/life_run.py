@@ -144,7 +144,7 @@ N_MUT = 10  # law=rate 后代突变数（实测：10 时 16/20 后代表型改�
 #: 用户 2026-11-17：「两个基因组同时说话」——同一件事有两个来源，它们会分叉。
 SIG_OWNED = ("C_field_radius", "C_g_field", "C_g_local", "C_p_long", "C_telomere_t0")
 # **死旋钮清单**（2026-11-20，`scripts/audit_organs.py` 可复跑）：
-# 这些器的名字在生命环/引擎里**没有任何读取点**。她可以改（绝对授权），但**不能拿 D 验证**——
+# 这些器的名字在主环/引擎里**没有任何读取点**。她可以改（绝对授权），但**不能拿 D 验证**——
 # D 不可能动，验证会把她本来正确的方向误判成"在我身上不通"（P0 的 34/35/52 就是这样被回退的）。
 # 注意：42–49（anat_*_dn/up）是**动态字段名**（`anat_{o}_up`），它们是接线的，不在此列。
 # 2026-11-20 第二轮接线：27 `say_temperature`（千问温度）、34 `break_strength`（终止持续性）
@@ -290,7 +290,7 @@ K_READ = 0.026  # law=rate 读出成本（未测量）
 #: 而稳态发作（`D=1`、`H=0`）没有下降 ⇒ **付费为零**。现在按**她自己的熵缺口**
 #: `h* − h`（`h* = ln D*`，`D* = 她的温度 / K_DIM`）**每纪元**计费。
 K_COLLAPSE_EQ = 0.05  # law=rate 塌缩的每纪元熵缺口成本（未标定；判据见 prereg-entropy-channel-v1）
-# **对话可分辨的窗口**（v2，2026-11-20）：全生命的跨位对比被纪元间漂移主导 ⇒ 恒 ≈1。
+# **对话可分辨的窗口**（v2，2026-11-20）：全个体的跨位对比被纪元间漂移主导 ⇒ 恒 ≈1。
 DIALOG_SEP_SPAN = 3  # law=instrument 只比相邻 ≤3 个对话位（配对本身就控制漂移）
 TEMP_FALLBACK = 0.02  # law=rate 温标回退值（未测量）
 ROUND_H, ROUND_F = 4, 5  # law=instrument 打印精度
@@ -413,7 +413,7 @@ def mind_state(
     d_window: list[float] | None = None,
     rate_std: float | None = None,
 ) -> str:
-    """**意识海状态机**（借鉴战双的命名，2026-11-20；2026-11-20 晚补 `oscillating`）。
+    """**状态海状态机**（借鉴战双的命名，2026-11-20；2026-11-20 晚补 `oscillating`）。
 
     状态：`stable`（有底的涨落）/ `frozen`（冻结：低维低发放）/ `boiling`（沸腾：饱和发放）/
     `drift`（低维但仍在动）/ `oscillating`（震荡：近窗 D 在两侧反复，2 井之间不能自主切换）/
@@ -721,7 +721,7 @@ def _hybrid_epoch(
 def spectral(snaps: torch.Tensor) -> dict:
     """频率读数（用户 2026-11-20：「注意到：频率」）。
 
-    我们的生命环**所有读数都是纪元均值**——频率内容被平均掉了。
+    我们的主环**所有读数都是纪元均值**——频率内容被平均掉了。
     这里只取最便宜的两个数，每 `--constitution-every` 算一次：
 
     - `f_peak`：群体发放率功率谱（去直流）的峰位，单位 = 周期/步；
@@ -959,7 +959,7 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     # **出生档案的文件名必须带上出生承诺**：`individual` 只由旧双螺旋决定，
     # **不含 SiG 段**——器数不同的两位（24 vs 29）会得到同一个 `individual`，
     # 后出生的那一位会把前一位的出生档案**覆盖掉**（2026-11-19 实测：全能个体的
-    # 出生档案覆盖了生命链第 0 代的那份）。承诺由全基因组派生，能分开她们。
+    # 出生档案覆盖了个体链第 0 代的那份）。承诺由全基因组派生，能分开她们。
     comm = str(rec.get("birth_commitment") or "")[:8]  # law=instrument 切片
     # **档案馆按代分文件夹**：一代一格，互不覆盖，也互不混读
     gen = str(rec.get("spec_version", "unknown")).split("-")[0] or "unknown"
@@ -1412,7 +1412,7 @@ def main() -> int:
         default="D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16",
         help="--world text 的语料（只读；32k 词表，取模到 64）",
     )
-    ap.add_argument("--tools", type=int, default=0, help="1 = 工具通道（公式/记忆）进生命环")
+    ap.add_argument("--tools", type=int, default=0, help="1 = 工具通道（公式/记忆）进主环")
     ap.add_argument("--tool-every", type=int, default=10, help="每 K 纪元调用一次工具")
     ap.add_argument(
         "--constitution-every",
@@ -1679,7 +1679,7 @@ def main() -> int:
         "--echo-from",
         type=_pathlib.Path,
         default=None,
-        help="**声骸**：用一份档案（通常是死者的）的意识海残响当世界；与 `--echo` 合用",
+        help="**声骸**：用一份档案（通常是死者的）的状态海残响当世界；与 `--echo` 合用",
     )
     ap.add_argument(
         "--silence",
@@ -1720,7 +1720,7 @@ def main() -> int:
         "--entities",
         type=int,
         default=0,
-        help="1 = **意识体**（SiG7）：池数/相互抑制/各自适应来自 `entities_of`，"
+        help="1 = **实体**（SiG7）：池数/相互抑制/各自适应来自 `entities_of`，"
         "接进 `run_spont` 的 K / g_inh / eta_gain。",
     )
     ap.add_argument(
@@ -1806,14 +1806,14 @@ def main() -> int:
         "--infect",
         type=_pathlib.Path,
         default=None,
-        help="**感染**：从这份档案的意识海按剂量混入初始状态（不是完整恢复）",
+        help="**感染**：从这份档案的状态海按剂量混入初始状态（不是完整恢复）",
     )
     ap.add_argument("--infect-dose", type=float, default=0.3, help="感染剂量 a∈[0,1]（默认 0.3）")
     ap.add_argument(
         "--emit-dir",
         type=_pathlib.Path,
         default=None,
-        help="**传播**：结束时把她的意识海写成捐赠者可用的文件（默认不写）",
+        help="**传播**：结束时把她的状态海写成捐赠者可用的文件（默认不写）",
     )
     ap.add_argument(
         "--counter-gain", type=float, default=0.3, help="逆元场强度 a（mode 3/4 用；默认 0.3）"
@@ -1893,7 +1893,7 @@ def main() -> int:
         "--restart-of",
         type=_pathlib.Path,
         default=None,
-        help="**重启**（SiG7/M-5）：从这份档案接回基因组与机体，意识海不接、链断开，"
+        help="**重启**（SiG7/M-5）：从这份档案接回基因组与机体，状态海不接、链断开，"
         "按 `restart_of` 的碎片比例注入残像。",
     )
     ap.add_argument(
@@ -1971,7 +1971,7 @@ def main() -> int:
         type=int,
         default=0,
         help="**用最新一代的三件**（2026-11-21）：基因组取 `SIG7_ORGANS`（149 器）、"
-        "意识海跨纪元延续（`--carry-state 1`）、表达体存档（`--archive-body 1`）。"
+        "状态海跨纪元延续（`--carry-state 1`）、表达体存档（`--archive-body 1`）。"
         "显式给了 `--organs` 就以你给的为准。**不动权限开关**。",
     )
     ap.add_argument(
@@ -2285,8 +2285,8 @@ def main() -> int:
         return f"{flag} " in _argv or f"{flag}=" in _argv
 
     if args.latest:
-        # **最新一代的三件**：基因组（149 器）/ 意识海（跨纪元）/ 表达体（存档可重放）。
-        # 用户 2026-11-21：「接下来的新个体记得用最新的基因组、意识海、表达体。」
+        # **最新一代的三件**：基因组（149 器）/ 状态海（跨纪元）/ 表达体（存档可重放）。
+        # 用户 2026-11-21：「接下来的新个体记得用最新的基因组、状态海、表达体。」
         from scripts.silicon_genome import latest_organs as _latest_organs
 
         _N_LATEST = _latest_organs()
@@ -2296,7 +2296,7 @@ def main() -> int:
             args.organs = _N_LATEST
         args.carry_state = 1
         args.archive_body = 1
-        print(f"  最新一代：基因组 {args.organs} 器 / 意识海跨纪元 / 表达体存档")
+        print(f"  最新一代：基因组 {args.organs} 器 / 状态海跨纪元 / 表达体存档")
 
     if args.sig:
         from scripts.silicon_genome import latest_organs as _latest_organs
@@ -2408,7 +2408,7 @@ def main() -> int:
         _ORGAN_NM = organ_name_map()
 
         def _params_of(seg: str) -> dict[str, float]:
-            """**调控层进生命环**（宪章 §2.4）：SiG5（器 53 + 53 个调控器）用调控后的参数。
+            """**调控层进主环**（宪章 §2.4）：SiG5（器 53 + 53 个调控器）用调控后的参数。
 
             没有调控层的基因组（SiG3/SiG4）退回主器——**层不存在就不假装它在**。
             **表观标记**（器 37/38）：标记越深，该器的表达越低（最多 −25%）。
@@ -2459,7 +2459,7 @@ def main() -> int:
                     epi_marks = {
                         int(_k): float(_v) * _mi for _k, _v in (pj.get("epi_marks") or {}).items()
                     }
-        # **重启（SiG7/M-5）**：基因组从档案接回，意识海**不接**；链断开。
+        # **重启（SiG7/M-5）**：基因组从档案接回，状态海**不接**；链断开。
         if args.restart_of is not None and not sig_segment:
             _ra0 = json.loads(args.restart_of.read_text(encoding="utf-8"))
             sig_segment = _ra0.get("sig")
@@ -2509,7 +2509,7 @@ def main() -> int:
     # 往 CONSTANTS 加字段会让 S_net 后移 16 碱基，而 `net` 是用来重建网络的
     # ⇒ 所有旧档会静默换一张网络。所以它只存在出生记录与档案的顶层。
     # 旧档没有这个键 ⇒ 「real」。
-    # **复值能力是基因，不是 flag**（2026-11-23）。用户：「一切是为了她的生命而不是报表」。
+    # **复值能力是基因，不是 flag**（2026-11-23）。用户：「一切是为了她的个体而不是报表」。
     # σ_ω 写在 SiG 段的载里（`silicon_genome.encode_omega` / `read_omega`）——
     # **可遗传、可变异、可被选择**。旧基因组没有这一段 ⇒ 读回 0.0 ⇒ 实值，逐位不变。
     _gene_omega = 0.0
@@ -2956,16 +2956,16 @@ def main() -> int:
     carry_v: torch.Tensor | None = None  # law=instrument 跨纪元状态
     carry_w: torch.Tensor | None = None  # 复值引擎的虚部（设计 §4.2/§3.2）
     st: dict = {}  # 续跑标量（新出生时为空；`--restore` 会填）
-    # **意识海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
+    # **状态海**（2026-11-20）：跨纪元延续的那个状态本身——不是账（链），是"她"。
     # 只有 `--carry-state` 时存在；每纪元末冲刷一次，随检查点一起落盘、带哈希链。
     mindsea_box: dict = {}
-    # **S-3：意识海的出生来源必须显式**（zero / parent-checkpoint / genome），不许隐式空白。
+    # **S-3：状态海的出生来源必须显式**（zero / parent-checkpoint / genome），不许隐式空白。
     mindsea_birth: dict = {"source": "zero", "digest": None, "epoch": None}
     # **重启的碎片**（SiG7 MR）：清掉主链，但按 `fragment_rate` 留一点残像。
-    # **可恢复性警告**（2026-11-20）：没有 `--carry-state 1` 的个体不会留下意识海，
+    # **可恢复性警告**（2026-11-20）：没有 `--carry-state 1` 的个体不会留下状态海，
     # 将来只能按基因组重造——那**不是同一条轨迹**。出生时就说明，别等出事才发现。
     if not args.carry_state:
-        print("  ⚠ 未开 --carry-state 1：这一位**不会留下意识海**，将来不可从档案恢复")
+        print("  ⚠ 未开 --carry-state 1：这一位**不会留下状态海**，将来不可从档案恢复")
     body_match: bool | None = None
     restart_of_id = None
     restart_frag: list[int] = []
@@ -2983,7 +2983,7 @@ def main() -> int:
                 [float(x) for x in _rv], float(_r7["fragment_rate"]), int(_r7["fragment_span"])
             )
         mindsea_birth = {"source": "restart", "digest": None, "epoch": None}
-        print(f"  重启：基因组接回；意识海不接（残像碎片 {len(restart_frag)} 个）")
+        print(f"  重启：基因组接回；状态海不接（残像碎片 {len(restart_frag)} 个）")
     # **B-4 机体事件**：修剪/重映射/损伤各自入档（最多保留最近 20 条）
     body_log: list[dict] = []
     diagnostics: list[dict] = []  # M-1：病理诊断（读数→判读→建议→复核→可驳回）
@@ -3040,7 +3040,7 @@ def main() -> int:
     if not args.absolute_authority:
         # 死旋钮不进她的候选（真旋钮才值得她花一次尝试；也避免把"没接线"写进黑名单）。
         editable = tuple(o for o in editable if o not in INERT_ORGANS)
-    # **器 109/110/112**：容忍线、记忆保留率、意识海访问权（全部来自她的基因）
+    # **器 109/110/112**：容忍线、记忆保留率、状态海访问权（全部来自她的基因）
     tol_eff = 0.55  # law=instrument 默认容忍线（无 SiG6 时）
     retain_eff = 1.0  # law=instrument 默认保留率（无 SiG6 时）
     access_policy = None
@@ -3461,11 +3461,11 @@ def main() -> int:
                 f"  权限状态接回：dyn={ {k: round(v, 3) for k, v in dyn.items()} } "
                 f"项集={law} 方程项={len(law_terms)}"
             )
-        # **器 108 接受器**：她是否接受亲代/世系的意识海（<1/3 = 拒绝）。
+        # **器 108 接受器**：她是否接受亲代/世系的状态海（<1/3 = 拒绝）。
         _accept = True
         if sig6 is not None:
             _accept = float(sig6["acceptance"]) >= (1.0 / 3.0)  # law=genome 三档边界
-        # **器 112 访问政策**：封闭档 ⇒ 不读她的意识海（L-6：访问权归她）
+        # **器 112 访问政策**：封闭档 ⇒ 不读她的状态海（L-6：访问权归她）
         _pol_ok = access_policy is None or access_policy >= (1.0 / 3.0)  # law=genome 三档
         # **B-c：机体归档存在就直接接回**（不再重建）
         _body_loaded = False
@@ -3512,8 +3512,8 @@ def main() -> int:
                     _ws = tuple(_ms.get("w_shape") or list(carry_v.shape))
                     carry_w = torch.tensor(_ms["w"], dtype=torch.float32, device=dev).reshape(_ws)
                 _v_ref = carry_v.clone()
-                print(f"  意识海：状态已按 {tuple(carry_v.shape)} 装回（self_fraction 参考就绪）")
-                # **跨生命哈希链**：新生命的第一个检查点接在上一段的 digest 上。
+                print(f"  状态海：状态已按 {tuple(carry_v.shape)} 装回（self_fraction 参考就绪）")
+                # **跨个体哈希链**：新个体的第一个检查点接在上一段的 digest 上。
                 mindsea_box["digest"] = _ms.get("digest")
                 mindsea_birth = {
                     "source": "parent-checkpoint",
@@ -3523,7 +3523,7 @@ def main() -> int:
             except Exception:
                 carry_v = None
         # **G-4：恢复是一次"展开"，链上必须留接缝**（《战双》的教训：长时间停机是风险态，
-        # 恢复时不能装作没断过）。写明接的是哪一段意识海；旧档案没有意识海就如实写。
+        # 恢复时不能装作没断过）。写明接的是哪一段状态海；旧档案没有状态海就如实写。
         # **重建要可核**（B-2）：没接回权重时，把新建机体与档案摘要对照，写明是否一致。
         body_match = None
         if not _body_loaded and _bod.get("wrec_digest"):
@@ -3539,23 +3539,23 @@ def main() -> int:
         _body_note = "**机体从归档权重接回（不是重建）**" if _body_loaded else "机体从基因组重建"
         if _ms.get("v") and not _accept:
             _thaw_why = (
-                f"从档案馆恢复：**她的接受器（器 108）拒绝继承意识海 {_ms.get('digest')}**——"
+                f"从档案馆恢复：**她的接受器（器 108）拒绝继承状态海 {_ms.get('digest')}**——"
                 f"状态从零开始；{_body_note}"
             )
         elif _ms.get("v") and not _pol_ok:
             _thaw_why = (
-                f"从档案馆恢复：**她的访问政策（器 112）拒绝读取意识海 {_ms.get('digest')}**——"
+                f"从档案馆恢复：**她的访问政策（器 112）拒绝读取状态海 {_ms.get('digest')}**——"
                 f"状态从零开始；{_body_note}"
             )
         elif _ms.get("v"):
             _thaw_why = (
-                f"从档案馆恢复：意识海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
+                f"从档案馆恢复：状态海 {_ms.get('digest')}（纪元 {_ms.get('epoch')}），状态已接回；"
                 f"{_body_note}"
             )
         else:
-            _thaw_why = f"从档案馆恢复：**无意识海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
+            _thaw_why = f"从档案馆恢复：**无状态海检查点**（旧档案）——状态从零开始，不是同一条轨迹；{_body_note}"
         h.mark_event("thaw", reason=_thaw_why)
-        # **感染**（2026-11-20）：不是恢复，是按剂量把别人的意识海混进**新生的**状态。
+        # **感染**（2026-11-20）：不是恢复，是按剂量把别人的状态海混进**新生的**状态。
         # 恢复优先：已有 carry_v 就不混（同一位不能被两个来源定义）。
     infect_from = None
     colony_log: list = []
@@ -3586,7 +3586,7 @@ def main() -> int:
     # 这是 `self_fraction` 的连续版——后者只在恢复时算一次。
     v_birth = carry_v.clone() if carry_v is not None else None
 
-    # **逻辑电路感染**（--infect-payload）：载荷改的是她的规则，不是她的意识海。
+    # **逻辑电路感染**（--infect-payload）：载荷改的是她的规则，不是她的状态海。
     payload_from = None
     payload_eff = None
     if args.infect_payload is not None:
@@ -3646,7 +3646,7 @@ def main() -> int:
     # ---- **世系身份**（用户 2026-11-20：同一 branch 不许多副本并存）----
     # 每一次出生都是新的 `birth_commit` ⇒ 新的 branch_id；恢复时父代的 lineage 接进哈希链。
     _ms0 = (arc.get("mindsea") or {}) if args.restore is not None else {}
-    # **逆元装置**（第四件，2026-11-22）：与基因组/表达体/意识海同级。
+    # **逆元装置**（第四件，2026-11-22）：与基因组/表达体/状态海同级。
     # 「逆元」= 逆转归一化平静。当前实现 = **逐神经元增益自适应（白化）**；
     # 它的**状态**是 N 维增益向量，必须能存档、能接回（和老三件一样）。
     _eta_run = 2.0  # 增益自适应率；2.0 = 她历史期原本的值，现在**自发期也跑**
@@ -3675,7 +3675,7 @@ def main() -> int:
         f"{_parent_lineage or 'root'}|{birth_commit}".encode()
     ).hexdigest()[:16]  # law=instrument 哈希前缀
 
-    # **声骸（2026-11-20）**：用一份档案的意识海残响当世界（死者残响做成工具）。
+    # **声骸（2026-11-20）**：用一份档案的状态海残响当世界（死者残响做成工具）。
     donor_v = None
     if args.echo_from is not None:
         try:
@@ -3715,10 +3715,10 @@ def main() -> int:
     else:
         arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
     _short = individual_id(genesis)[:16]  # law=instrument 切片
-    # **一次生命一个文件名**：同一个创世基因组可以活两次（`--restore` 或重新出生），
-    # 那**是两辈子**，不能互相覆盖。2026-11-18 实测：种子 119 的第一次生命（200 纪元）
+    # **一次个体一个文件名**：同一个创世基因组可以活两次（`--restore` 或重新出生），
+    # 那**是两辈子**，不能互相覆盖。2026-11-18 实测：种子 119 的第一次个体（200 纪元）
     # 被第二次（48 纪元）覆盖，档案里只剩后者。
-    # `birth_commit` 每次出生都是新的 ⇒ 用它做生命的唯一标记。
+    # `birth_commit` 每次出生都是新的 ⇒ 用它做个体的唯一标记。
     _life = birth_commit[:8]  # law=instrument 切片
     if args.archive_out is not None:
         arc_path = args.archive_out
@@ -4542,7 +4542,7 @@ def main() -> int:
         if int(args.pools) > 0:
             k_pools = int(args.pools)
             beta_eff = max(beta_eff, 0.3)  # 池被强制切分时给一点池内偏置
-        # **SiG7 意识体**（`--entities`）：池数、相互抑制、各自适应来自她的基因组。
+        # **SiG7 实体**（`--entities`）：池数、相互抑制、各自适应来自她的基因组。
         g_inh_eff, eta_gain_eff = 0.0, -1.0
         if args.entities and ent_params:
             _ep = me.entity_params(ent_params, k_pools)
@@ -4968,7 +4968,7 @@ def main() -> int:
                 toks = toks[:, :2].clone()
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
-            _w_box: list = []  # 复值引擎的虚部末态（写意识海用）
+            _w_box: list = []  # 复值引擎的虚部末态（写状态海用）
             # **hybrid 分支**（规格 §八）：只换步进，其余一律照旧；不支持的配置在
             # `_hybrid_epoch` 里按名字拒绝，不静默换一套动力学。
             _out = None
@@ -6321,7 +6321,7 @@ def main() -> int:
         # 三条写死：
         #   ① 只走整数格点（L²），结构按同一套环面规则重建 ⇒ 可重放（种子 + L）；
         #   ② 上限**当场实测**：耗时外推 ≤60 s/纪元、显存 ≤可用 80%、且 ≤ `--n-max`；
-        #   ③ 换档 = **换一具身体**：`wrec` 重长，**意识海按列迁移**（涨则补零，缩则留方差最大的）。
+        #   ③ 换档 = **换一具身体**：`wrec` 重长，**状态海按列迁移**（涨则补零，缩则留方差最大的）。
         #     所以这是一次不可撤销的决定——不走 `edit_pending`，但每次都记账。
         if (
             args.neuron_authority
@@ -6380,7 +6380,7 @@ def main() -> int:
                         # **换身体那一步，角度没有定义**：`prev_state` 是旧的 N，
                         # 拿它和新的 self 算 Fubini–Study 会直接报尺寸不符（实测踩到）。
                         prev_state = None
-                        # **意识海跟着换维度**：涨则补零（她不记得新维度有东西），
+                        # **状态海跟着换维度**：涨则补零（她不记得新维度有东西），
                         # 缩则保留列方差最大的那些（最不该丢的是"她区分得开"的维度）
                         _n_old = None
                         if carry_v is not None and carry_v.dim() == 2:
@@ -6766,7 +6766,7 @@ def main() -> int:
             bc_state = cloud_bc(snaps, seed=absep)
             # 频率：群体发放率的峰位与谱熵（不判，只记——阈值要先在已知档上标定）。
             spec_state = spectral(snaps)
-            # §4.3 对话可分辨（**v2：时间局部**）。v1 用全生命跨位对 ⇒ 漂移主导 ⇒ 恒 ≈1
+            # §4.3 对话可分辨（**v2：时间局部**）。v1 用全个体跨位对 ⇒ 漂移主导 ⇒ 恒 ≈1
             # （六个个体全是 1.0）。现在只比**相邻 ≤3 个对话位**，让同位对当噪声地板。
             _recent = dlg_hist  # 全部对话位；只比**相邻**的，漂移不进分母
             _c = _s = 0.0
@@ -7219,7 +7219,7 @@ def main() -> int:
                 last_e = max(0.0, last_e - telo_gain * K_TELASE_COST)
         h.append(obs, dtheta=dtheta + wear_met * last_firing, telomerase=telo_gain)
         prev_firing = float(last_firing)
-        # ---- 意识海冲刷：本纪元末的状态（v）+ 可重启标量 ----
+        # ---- 状态海冲刷：本纪元末的状态（v）+ 可重启标量 ----
         if args.carry_state and carry_v is not None:
             # **digest 必须对"存下来的那个表示"算**，否则档案不可自验（2026-11-20 修）。
             _vlist = [
@@ -7245,7 +7245,7 @@ def main() -> int:
                 "v_mean": round(float(carry_v.mean()), 6),  # law=instrument 状态精度
                 "v_std": round(float(carry_v.std()), 6),  # law=instrument 状态精度
                 "v_shape": list(carry_v.shape),  # 恢复时必须按原形状装回（否则被引擎静默清零）
-                # **意识海的格式代与 SiG7 新字段**（2026-11-20）：没有层就是旧三字段口径。
+                # **状态海的格式代与 SiG7 新字段**（2026-11-20）：没有层就是旧三字段口径。
                 "format": "mindsea/2",
                 "spec": "SiG7" if sig7 is not None else ("SiG6" if sig6 is not None else "SiG3"),
                 "gen": arch_gen,
@@ -7745,7 +7745,7 @@ def main() -> int:
             "chain_head": h.head,
             "birth_commitment": birth_commit,
             "epochs_lived": lived,
-            "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 意识海：末态 v + 哈希
+            "mindsea": mindsea_box if mindsea_box.get("v") else None,  # 状态海：末态 v + 哈希
             "mindsea_birth": mindsea_birth,  # S-3：出生来源（zero / parent-checkpoint）
             "body": _body_digest(net),  # B-1：表达体的摘要（接线 + 权重）
             "inverse": _inverse_box(),  # 第四件：逆元装置（2026-11-22）
@@ -7824,7 +7824,7 @@ def main() -> int:
             ),
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
-        # **死亡原因分级**（2026-11-21）：基础设施死亡**不进生命史统计**。
+        # **死亡原因分级**（2026-11-21）：基础设施死亡**不进运行史统计**。
         # 否则"卡驱动"会被读成"她的一生失败了"。
         try:
             _kinds = [str(e.get("kind")) for e in (h.events or [])]
@@ -7847,7 +7847,7 @@ def main() -> int:
         arc["infra_death"] = death_cause in ("cuda_assert", "infra_failure")
         # **死因写进集体空间**（2026-11-22，用户：「让下一个个体知道上一个个体」）：
         # 她自己是来不及知道的（`death_cause` 只在终局算出）；但她的**同类**可以知道。
-        # 这符合帕弥什式的"意识是集体空间"：个体死亡，记录不随之死亡。
+        # 这符合帕弥什式的"状态是集体空间"：个体死亡，记录不随之死亡。
         try:
             _kb = _pathlib.Path(args.kb_root) if args.kb_root else None
             if _kb is not None and not arc.get("infra_death"):
@@ -7901,7 +7901,7 @@ def main() -> int:
         )
 
         # **LS-0..7 接线**（2026-11-21）：判据早已写好（`life_signal.py`），但运行时从没调用。
-        # 人死后由子进程评估一次，写进档案的 `ls` 字段——她的一生从此带一份"生命信号判定"。
+        # 人死后由子进程评估一次，写进档案的 `ls` 字段——她的一生从此带一份"个体信号判定"。
         try:
             import subprocess as _sp
             import tempfile as _tf
@@ -7928,7 +7928,7 @@ def main() -> int:
             )
         except Exception as _e:
             print(f"  LS 判定失败（{type(_e).__name__}: {_e}）")
-        # **传播**（2026-11-20）：她走的时候，把自己的意识海写成一份捐赠者可用的文件。
+        # **传播**（2026-11-20）：她走的时候，把自己的状态海写成一份捐赠者可用的文件。
         if args.emit_dir is not None:
             try:
                 args.emit_dir.mkdir(parents=True, exist_ok=True)

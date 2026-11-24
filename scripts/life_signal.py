@@ -1,4 +1,4 @@
-"""生命信号监视器 v1（判据见 `research/sel/prereg-life-signal-v1.md`）。
+"""个体信号监视器 v1（判据见 `research/sel/prereg-life-signal-v1.md`）。
 
 读一个活着个体的**检查点档案**，按 LS-0..LS-7 逐条判，输出表 + 可选 JSON。
 只读，不碰她的运行。字段缺失时判 `?`（不可观测），**不补造**。

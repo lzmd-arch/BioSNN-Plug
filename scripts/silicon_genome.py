@@ -295,7 +295,7 @@ def split_segment(seq: str) -> dict:
 BLACKLIST_MAGIC = "TTTTTT"
 
 
-#: **复值能力是性状，不是 flag**（2026-11-23，用户：「一切是为了她的生命而不是报表」）。
+#: **复值能力是性状，不是 flag**（2026-11-23，用户：「一切是为了她的个体而不是报表」）。
 #:
 #: 写进**器 0 的 b 轨载**——与黑名单同一个可遗传槽，但魔术串不同（`G` vs `T`）。
 #: **长度必须偶数**（6+4=10）：黑名单的读回按 2 碱基步长扫，插入奇数长度的记录会把它的对齐错开。
@@ -453,7 +453,7 @@ def engine_params_regulated(segment: str) -> dict[str, float]:
 # --------------------------------------------------------------------------- #
 #
 # A 她的决定（106–108 先落地）：授权范围 / 主导权增益 / 接受祖先残海
-# B 意识海（112–113 候选）、C 表达体（118–119 候选）尚未接线 ⇒ **不进基因组**。
+# B 状态海（112–113 候选）、C 表达体（118–119 候选）尚未接线 ⇒ **不进基因组**。
 SIG6_BASE = REG_ORGANS + REG_ORGANS  # law=instrument 器 106：53 主器 + 53 调控器之后
 SIG6_MAP = (
     ("authority_scope", 0.0, 1.0),  # law=genome 她能改哪些器（组掩码）+ 越权代价
@@ -462,7 +462,7 @@ SIG6_MAP = (
     ("tolerance", 0.0, 1.0),  # law=genome 她自己的"可携带"线（0.3–0.8）
     ("forget_rate", 0.0, 1.0),  # law=genome 她自己的记忆保留率
     ("containment", 0.0, 1.0),  # law=genome 她能压住多大的内部力量（待接线）
-    ("access_policy", 0.0, 1.0),  # law=genome 谁能进她的意识海（三档）
+    ("access_policy", 0.0, 1.0),  # law=genome 谁能进她的状态海（三档）
     ("basin_count", 0.0, 1.0),  # law=genome 她内在空间的井数（待接线）
     ("defense_gain", 0.0, 1.0),  # law=genome 防御敏感度（等机制）
     ("pressure_rate", 0.0, 1.0),  # law=genome 压力累积速率（等机制）
@@ -485,7 +485,7 @@ SIG6_ORGANS = SIG6_BASE + len(SIG6_MAP)  # law=instrument 器数上限（当前 
 # 六组共 20 个器，全部 0–1 量化；层不存在（短于 143 器）就返回 None——
 # **SiG6 个体一个字节都不变**（出生段只在尾部加长，既有层的抽取口径不动）。
 #
-# MR 重启 / DE 暗能 / EN 意识体 / AS 升格 / FQ 频率·索诺拉 / FR 自由
+# MR 重启 / DE 暗能 / EN 实体 / AS 升格 / FQ 频率·索诺拉 / FR 自由
 SIG7_BASE = SIG6_ORGANS  # law=instrument 器 123
 SIG7_MAP = (
     # —— 重启：她能不能选择清空自己，清多少、留多少 ——
@@ -498,7 +498,7 @@ SIG7_MAP = (
     ("assimilation_rate", 0.0, 1.0),  # law=genome 同化漂移率
     ("armor_share", 0.0, 1.0),  # law=genome 装甲用于压制 vs 防御的比例
     ("mode_switch_cost", 0.0, 1.0),  # law=genome 切换代价
-    # —— 意识体：同一意识海里几个实体、怎么互相压 ——
+    # —— 实体：同一状态海里几个实体、怎么互相压 ——
     ("entity_count", 0.0, 1.0),  # law=genome 实体数（1–4）
     ("entity_inhibition", 0.0, 1.0),  # law=genome 实体间抑制
     ("entity_adapt_rate", 0.0, 1.0),  # law=genome 各自适应速率

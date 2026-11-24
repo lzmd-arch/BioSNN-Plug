@@ -1,4 +1,4 @@
-"""意识海审计（S-2）：档案里的 `mindsea` 能不能自验。
+"""状态海审计（S-2）：档案里的 `mindsea` 能不能自验。
 
 查三件：
 1. **digest 自验**：对存下来的 `v`（已四舍五入的规范表示）重算 sha256，与 `digest` 比；
@@ -59,7 +59,7 @@ def main() -> int:
                 }
             )
 
-    lines = ["# 意识海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
+    lines = ["# 状态海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
     if rows:
 
         def _status(r):

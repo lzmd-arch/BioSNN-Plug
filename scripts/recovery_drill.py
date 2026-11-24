@@ -4,7 +4,7 @@
 1. 档案必须有 `body.archived`（没机体的终档不算可接）；
 2. 必须有 `mindsea.digest`（状态连续性要靠它）；
 3. **真跑一次** `--restore --epochs 1 --no-archive`，退出码必须是 0；
-4. 子进程的日志里必须出现「接回」字样（意识海真的被载入）；
+4. 子进程的日志里必须出现「接回」字样（状态海真的被载入）；
 5. 全部通过才写 `sweep_results/audit/RECOVERY-DRILL.md`。
 
 用法：
@@ -37,7 +37,7 @@ def main() -> int:
     ms = d.get("mindsea") or {}
     checks = {
         "有有机体": bool(body.get("archived")),
-        "有意识海摘要": bool(ms.get("digest")),
+        "有状态海摘要": bool(ms.get("digest")),
         "有链头": bool(d.get("chain_head")),
         "无终局": not bool((d.get("ending") or {}).get("why")),
     }
@@ -69,7 +69,7 @@ def main() -> int:
                         cmd, stdout=fh, stderr=subprocess.STDOUT, timeout=a.timeout
                     ).returncode
                 text = log.read_text(encoding="utf-8", errors="replace")
-                saw_resume = ("接回" in text) or ("意识海" in text)
+                saw_resume = ("接回" in text) or ("状态海" in text)
                 ran = True
             except subprocess.TimeoutExpired:
                 rc = -1

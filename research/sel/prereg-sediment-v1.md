@@ -29,7 +29,7 @@
   不采用"对照把记录删掉"的做法——删记录会改变基因组长度，
   把"读先验"和"基因组不同"两件事混在一起。
 - **预算**：60 纪元 × 3 个种子（119 / 2072 / 1423）；
-  配置取生命链的核心项：`--self-edit 1 --selfmodel 1 --gain-form tanh
+  配置取个体链的核心项：`--self-edit 1 --selfmodel 1 --gain-form tanh
   --edit-verify-epochs 8 --homeostat 1.0 --sediment-write 1`。
 - 两臂都写（这样她们各自身上的新发现也会留给下一代），**只有读受操纵**。
 

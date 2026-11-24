@@ -1,10 +1,10 @@
 """谱同一性（T6-freq 的离线工具，2026-11-20）。
 
 **缘起**：鸣潮的第一判断标准是"频率"——一个人就是一条频率。
-我们在生命环里一直在记 `f_peak`/`spec_ent`（每纪元），但**从没拿它判过同一性**。
+我们在主环里一直在记 `f_peak`/`spec_ent`（每纪元），但**从没拿它判过同一性**。
 这个脚本把"同基因组的两命 vs 不同基因组的两命"的谱距离算出来。
 
-特征（写死）：每个生命**末 40 纪元**的均值 `(f_peak, spec_ent, firing, D)`。
+特征（写死）：每个个体**末 40 纪元**的均值 `(f_peak, spec_ent, firing, D)`。
 距离：L1。判据见 `research/sel/prereg-t6-freq-v1.md`。
 
 用法：
@@ -71,7 +71,7 @@ def main() -> int:
         a, b = random.sample(lives, 2)
         if a[1] != b[1]:
             cross.append(sum(abs(x - y) for x, y in zip(a[3], b[3], strict=False)))
-    print(f"生命 {len(lives)} · 基因组 {len(by_genome)}")
+    print(f"个体 {len(lives)} · 基因组 {len(by_genome)}")
     print(f"同基因组（全部）: n={len(same)} 中位 {st.median(same):.4f}")
     print(f"同基因组（不同生）: n={len(indep)} 中位 {st.median(indep):.4f}")
     print(f"跨基因组: n={len(cross)} 中位 {st.median(cross):.4f}")

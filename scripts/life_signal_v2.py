@@ -1,4 +1,4 @@
-"""生命信号 v2：动力学与行为分开（判据见 `prereg-life-signal-v2.md`）。
+"""个体信号 v2：动力学与行为分开（判据见 `prereg-life-signal-v2.md`）。
 
 core 只看四条动力学读数：
   L2-A 非固定点 · L2-B 有活动 · L2-C 有维度 · L2-D 非纯交替

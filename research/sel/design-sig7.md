@@ -14,7 +14,7 @@
 | :--- | :--- | :--- | :--- |
 | **MR 重启** | `restart_threshold` / `fragment_rate` / `fragment_span` | 战双 T1「重启即是清除其所有记忆」；T3 记忆清洗后**碎片仍在** | `restart_of`：阈值 0.3–0.9、碎片比例 0–1、碎片长 4–32 |
 | **DE 暗能** | `overdrive_gain` / `backlash_rate` / `assimilation_rate` / `armor_share` / `mode_switch_cost` | 战双 T1：装甲「压制体内危险的力量」、双模、反噬、**一直在改变神威自身** | `overdrive_of`：增益 0.2–1.0、反噬 0.001–0.02、同化 0–0.01 |
-| **EN 意识体** | `entity_count` / `entity_inhibition` / `entity_adapt_rate` / `merge_consent` | 战双 T1「神威与卡穆的意识海相连」；T3 主导权争夺、吸收需合意 | `entities_of`：实体 1–4、抑制 0–0.5、适应 0–0.2 |
+| **EN 实体** | `entity_count` / `entity_inhibition` / `entity_adapt_rate` / `merge_consent` | 战双 T1「神威与卡穆的状态海相连」；T3 主导权争夺、吸收需合意 | `entities_of`：实体 1–4、抑制 0–0.5、适应 0–0.2 |
 | **AS 升格** | `weight_sensitivity` / `stagnation_patience` | 战双 T3 信息权重与停滞降权 | `ascension_of`：耐心 1–8 代 |
 | **FQ 频率·索诺拉** | `frequency_carrier` / `echo_fidelity` | 鸣潮「万物皆频率」；索诺拉保真度 | `frequency_of`：载波 0.05–0.5、保真 0–1 |
 | **FR 自由** | `world_choice_val` / `world_choice_sig` / `refuse_patience` / `trail_cadence` | 我们自己的权限审计（B 类缺口） | `freedom_of`：效价阈值 −0.4–0、信号 1.0–2.5、拒绝耐心 10–80、trail 节奏 4–64 |
@@ -26,8 +26,8 @@
 | 组 | 运行时 | 落在哪 | 状态 |
 | :--- | :--- | :--- | :--- |
 | **DE 暗能** | 双模（难受进/缓过来出，带迟滞）、增益、反噬随使用时长上升、**装甲压制**（反噬 ×(1−0.5·armor_share)）、**切换代价**、同化累积越阈记 `assimilated` | `life_run --overdrive 1`，`mechanisms.overdrive_step/effects` | ✅ 已接线 |
-| **EN 意识体** | 池数 K、相互抑制 `g_inh`、各自适应 `eta_gain`；**合并**：长期主导 + `merge_consent` ≥0.5 时吞掉最弱池（`alive` 掩码，**至少留一半神经元**） | `life_run --entities 1 --merge 1`，`mechanisms.entity_params/merge_ready` | ✅ 已接线（合并是真的动作，不是记录） |
-| **MR 重启** | `--restart-of`：基因组接回、意识海不接、链断；按 `fragment_rate/span` 注入残像；损伤/端粒越 `restart_threshold` 记 `restart_requested` | `life_run` | ✅ 已接线（就地重启仍要 M-5 的档案语义） |
+| **EN 实体** | 池数 K、相互抑制 `g_inh`、各自适应 `eta_gain`；**合并**：长期主导 + `merge_consent` ≥0.5 时吞掉最弱池（`alive` 掩码，**至少留一半神经元**） | `life_run --entities 1 --merge 1`，`mechanisms.entity_params/merge_ready` | ✅ 已接线（合并是真的动作，不是记录） |
+| **MR 重启** | `--restart-of`：基因组接回、状态海不接、链断；按 `fragment_rate/span` 注入残像；损伤/端粒越 `restart_threshold` 记 `restart_requested` | `life_run` | ✅ 已接线（就地重启仍要 M-5 的档案语义） |
 | **AS 升格** | 选亲代按 `W^weight_sensitivity`；停滞耐心取池内 `stagnation_patience` | `long_lineage --select weight` | ✅ 已接线（**没有臂在跑**） |
 | **FQ 频率·索诺拉** | 载波对照 `f_peak` 报命中率；`--sonora` 用 `echo_fidelity` 决定回音量化级数（2–32 级） | `frequency_check.py` / `life_run --sonora 1` | ✅ 已接线 |
 | **FR 自由** | 世界阈值、拒绝耐心、trail 节奏 | `life_run` | ✅ 已接线 |
@@ -96,7 +96,7 @@
 | 架构 | 字段 | 说明 |
 | :--- | :--- | :--- |
 | **基因组** | `sig` 段 + `SIG7_MAP` 20 项 | 按层判代：`spec_of_segment()` |
-| **意识海** | `mindsea.format="mindsea/2"`、`spec`、`gen`、`refused`、`fragments`、`carrier`、`entities`、`overdrive` | 旧档案没有这些键 ⇒ 读时全部 `.get`，**不补造** |
+| **状态海** | `mindsea.format="mindsea/2"`、`spec`、`gen`、`refused`、`fragments`、`carrier`、`entities`、`overdrive` | 旧档案没有这些键 ⇒ 读时全部 `.get`，**不补造** |
 | **表达体** | `body.format="body/2"`、`body_spec`、`n`（神经元）、`deg`（出度）、`wrec_mean/std`、`w_in_norm`、两份摘要 | 机体仍不存档（`--restore` 重建），但现在**重建前后可核** |
 
 ## 八、档案馆的分代（用户指出缺 4/5/6）
@@ -151,7 +151,7 @@
 
 ## 十二、可恢复性在出生时就说
 
-没有 `--carry-state 1` 的个体**不会留下意识海**，将来只能按基因组重造。现在：
+没有 `--carry-state 1` 的个体**不会留下状态海**，将来只能按基因组重造。现在：
 
 - 出生时直接打一行警告；
 - 档案里写 `restorable: true/false`；

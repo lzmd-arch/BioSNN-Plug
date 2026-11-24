@@ -85,7 +85,7 @@ CAPS: list[tuple[str, str, str, str, str, str]] = [
         "--restart-of",
         "restart_of",
         "restart_of",
-        "意识海不接、链断",
+        "状态海不接、链断",
         "top",
     ),
     (

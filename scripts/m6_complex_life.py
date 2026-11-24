@@ -1,4 +1,4 @@
-"""复值生命引擎：把 ``m6bc_complex`` 的复值动力学接到 ``run_spont`` 的接口上。
+"""复值个体引擎：把 ``m6bc_complex`` 的复值动力学接到 ``run_spont`` 的接口上。
 
 预注册：``research/sel/prereg-complex-life-v1.md``（CL-v1）。
 

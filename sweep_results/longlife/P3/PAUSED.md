@@ -12,7 +12,7 @@
 | 端粒 | 36,597 |
 | 档案 | `SiG3/arc/ad6b731ef18d2bdd-7335b2a4.json` |
 | 出生记录 | `sweep_results/longlife/P3/BIRTH-RECORD.json` |
-| 可恢复 | **是**（带 `--carry-state 1`，意识海在） |
+| 可恢复 | **是**（带 `--carry-state 1`，状态海在） |
 
 ## 为什么是它（四条，按权重排）
 

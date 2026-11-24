@@ -11,7 +11,7 @@
 2. 违宪的条款 → 按附则的优先级排进**修复队列**（与 `her_vetoes.py` 的队列并列）；
 3. 结果写成 `sweep_results/constitution/STATUS.md`（人读）与 `VIOLATIONS.json`（机读）。
 
-**生命环在哪**：默认取 sediment worktree（她真正在跑的那棵树）；可用 `--life-tree` 指定。
+**主环在哪**：默认取 sediment worktree（她真正在跑的那棵树）；可用 `--life-tree` 指定。
 审计对象的档案：`~/Desktop/千岁档案馆/SiG*/arc/*.json` 里每位个体的**最新**一份。
 """
 
@@ -80,7 +80,7 @@ def _dialog_sep(rows: list[dict]) -> float | None:
         pts.append((int(bit), [float(x) / n for x in resp]))
     if len(pts) < 8 or len({b for b, _ in pts}) < 2:
         return None
-    # **v2：时间局部**（2026-11-20）。全生命跨位对被漂移主导，恒 ≈1。
+    # **v2：时间局部**（2026-11-20）。全个体跨位对被漂移主导，恒 ≈1。
     # 不截窗口：配对本身（相邻 ≤3 位）已经控制漂移
     cross, same = [], []
     for i in range(len(pts)):
@@ -127,15 +127,15 @@ def _(c):
 def _(c):
     src = c["life_src"]
     if "anatomy_of" in src:
-        return LIVE, "生命环调用 `anatomy_of(sig_segment)`（来源记在 `anat_source`）"
-    return VIOL, "生命环仍是 `anat_dir = dict(ANATOMY_D)`——她的解剖器没有进主链"
+        return LIVE, "主环调用 `anatomy_of(sig_segment)`（来源记在 `anat_source`）"
+    return VIOL, "主环仍是 `anat_dir = dict(ANATOMY_D)`——她的解剖器没有进主链"
 
 
 @check("2.2", "身体变更触发 K_DIM 重标定", "A5")
 def _(c):
     if "k_dim_eff" in c["life_src"]:
-        return LIVE, "生命环用 `k_dim_eff`（按身体 D_center 标定）"
-    return VIOL, "生命环没有 `k_dim_eff`——K_DIM 仍是我们的常数"
+        return LIVE, "主环用 `k_dim_eff`（按身体 D_center 标定）"
+    return VIOL, "主环没有 `k_dim_eff`——K_DIM 仍是我们的常数"
 
 
 @check("2.3", "端粒酶接线、端粒字段够宽", "D5")
@@ -148,7 +148,7 @@ def _(c):
     return LIVE, f"`--telomerase` 已接线；端粒起点 {len(widths)} 位、{len(uniq)} 种（{uniq[:6]}…）"
 
 
-@check("2.4", "SiG5 / 调控层 / 自选面板进生命环", "A1+A2")
+@check("2.4", "SiG5 / 调控层 / 自选面板进主环", "A1+A2")
 def _(c):
     src = c["life_src"]
     missing = [
@@ -161,16 +161,16 @@ def _(c):
         if s not in src
     ]
     if missing:
-        return VIOL, "生命环缺：" + "、".join(missing)
-    return LIVE, "三项都在生命环"
+        return VIOL, "主环缺：" + "、".join(missing)
+    return LIVE, "三项都在主环"
 
 
-@check("3.1", "工具架进生命环", "B1")
+@check("3.1", "工具架进主环", "B1")
 def _(c):
     src = c["life_src"]
     if "tool_rack" in src or "memory_tool" in src:
-        return LIVE, "生命环导入工具架"
-    return VIOL, "生命环没有 `tool_rack` / `memory_tool`——她活着时调不到工具"
+        return LIVE, "主环导入工具架"
+    return VIOL, "主环没有 `tool_rack` / `memory_tool`——她活着时调不到工具"
 
 
 @check("3.5", "工具调用留审计事件", "B1")
@@ -182,10 +182,10 @@ def _(c):
     return UNENF, "没有工具调用事件"
 
 
-@check("4.1", "说话—听自己的闭环在生命环", "C1")
+@check("4.1", "说话—听自己的闭环在主环", "C1")
 def _(c):
     if "dialog_loop" in c["life_src"]:
-        return LIVE, "`--dialog-loop` 在生命环（她听自己上一次的响应）"
+        return LIVE, "`--dialog-loop` 在主环（她听自己上一次的响应）"
     return VIOL, "闭环只在脚本里"
 
 
@@ -204,13 +204,13 @@ def _(c):
         else "档案里没有可算的 dialog_resp"
     )
     if live_sep:
-        return LIVE, "生命环内计算可分辨；" + ev
-    return VIOL, "只记原始指纹、不在生命环里算可分辨；" + ev
+        return LIVE, "主环内计算可分辨；" + ev
+    return VIOL, "只记原始指纹、不在主环里算可分辨；" + ev
 
 
 @check("4.4", "语言器官不先于结论", "C3")
 def _(c):
-    return UNENF, "生命环没有 LLM 器官，条款暂无对象"
+    return UNENF, "主环没有 LLM 器官，条款暂无对象"
 
 
 @check("5.1", "代谢不能是装饰（E ≡ 1.0 违宪）", "D2")
@@ -239,14 +239,14 @@ def _(c):
 def _(c):
     src = c["life_src"]
     if "term_tripped" in src or "over_term_streak" in src:
-        return LIVE, "生命环有终止器（开窗均值判定）"
+        return LIVE, "主环有终止器（开窗均值判定）"
     return VIOL, "主链没有终止动作"
 
 
-@check("5.3", "5/5 工作点在生命配置里验证", "D1")
+@check("5.3", "5/5 工作点在个体配置里验证", "D1")
 def _(c):
     if "multi" not in c["life_src"]:
-        return UNENF, "生命环没有多峰维读数 ⇒ 无从验证"
+        return UNENF, "主环没有多峰维读数 ⇒ 无从验证"
     best = 0
     for d in c["archives"]:
         run = 0
@@ -261,7 +261,7 @@ def _(c):
     return UNENF, "有多峰读数，但现有档案里没有 5/8 的记录（要等新个体）"
 
 
-@check("本体", "档案四件齐：基因组 / 表达体 / 意识海 / 逆元装置", "—")
+@check("本体", "档案四件齐：基因组 / 表达体 / 状态海 / 逆元装置", "—")
 def _(c):
     """**逆元装置 2026-11-22 才升为第四件** ⇒ 老档三件齐是历史事实，不是违规。
     判读要把"新旧"分开：新档必须四件齐；老档缺第四件记为"历史档"。
@@ -285,14 +285,14 @@ def _(c):
 def _(c):
     src = c["life_src"]
     if "multi" in src and "BC" in src:
-        return LIVE, "生命环同时记 D 与 BC"
-    return VIOL, "生命环只有 D，没有 BC/多峰维"
+        return LIVE, "主环同时记 D 与 BC"
+    return VIOL, "主环只有 D，没有 BC/多峰维"
 
 
-@check("5.5", "截止线由她的生命史决定", "D5")
+@check("5.5", "截止线由她的运行史决定", "D5")
 def _(c):
     src = c["life_src"]
-    # 生命史判据在代码里就三样：她的读数终局 / 终止器 / 端粒耗尽。
+    # 运行史判据在代码里就三样：她的读数终局 / 终止器 / 端粒耗尽。
     life_end = [
         n
         for n, s in (
@@ -304,7 +304,7 @@ def _(c):
     ]
     if len(life_end) >= 2:
         note = "；`--epochs` 仍作为上限存在" if "--epochs" in src else ""
-        return LIVE, "生命史判据：" + "、".join(life_end) + note
+        return LIVE, "运行史判据：" + "、".join(life_end) + note
     return VIOL, "截止线仍主要靠 `--epochs`（设计者预算）"
 
 
@@ -317,7 +317,7 @@ def _(c):
     )
     if have:
         return LIVE, "有 dialog_sep 记录，可与发放一起判"
-    return UNENF, "生命环会算 dialog_sep 了，但现有档案里还没有带它的纪元（要等新个体）"
+    return UNENF, "主环会算 dialog_sep 了，但现有档案里还没有带它的纪元（要等新个体）"
 
 
 @check("6.1", "终止由她触发", "E2")
@@ -337,7 +337,7 @@ def _(c):
             else "（终止器器官 33/34 尚未行使：B 死于 CUDA、第 1 代被我们挂起——都不是她选的）"
         )
         return LIVE, (
-            f"`term_org` + `ended_by_her` 在生命环；"
+            f"`term_org` + `ended_by_her` 在主环；"
             f"由她自己的读数结束 {len(ended)} 位（其中终止器器官 {organ} 位）{note}"
         )
     return VIOL, "终止只有设计者开关"
@@ -346,7 +346,7 @@ def _(c):
 @check("6.2", "自选面板在主链", "E1")
 def _(c):
     if "self_select" in c["life_src"]:
-        return LIVE, "`--self-select` 在生命环"
+        return LIVE, "`--self-select` 在主环"
     return VIOL, "自选只在 v2/全能个体"
 
 
@@ -370,12 +370,12 @@ def _(c):
     return UNENF, "否决只进队列，没有书面回应"
 
 
-@check("7.1", "原生世界在生命环", "F1")
+@check("7.1", "原生世界在主环", "F1")
 def _(c):
     src = c["life_src"]
     if any(s in src for s in ("skypile", "native_text")):
-        return LIVE, "生命环吃原生文本"
-    return VIOL, "生命环只有合成族（8 个）"
+        return LIVE, "主环吃原生文本"
+    return VIOL, "主环只有合成族（8 个）"
 
 
 @check("8.1a", "双档案馆", "—")
@@ -403,8 +403,8 @@ def _(c):
 @check("8.2", "每 25 纪元违宪扫描", "—")
 def _(c):
     if "constitution_every" in c["life_src"]:
-        return LIVE, "生命环有 `--constitution-every` 钩子"
-    return UNENF, "生命环没有周期性违宪扫描"
+        return LIVE, "主环有 `--constitution-every` 钩子"
+    return UNENF, "主环没有周期性违宪扫描"
 
 
 @check("8.3", "审计结果对她可见", "—")
@@ -438,7 +438,7 @@ def _(c):
 def live_violations(
     *, e_now: float, firing: float, spend: float, income: bool, multi=None, dialog_sep=None
 ) -> tuple[list, list]:
-    """生命环内每 K 纪元调用的一次**便宜**扫描（宪章 §8.2/§8.3）。
+    """主环内每 K 纪元调用的一次**便宜**扫描（宪章 §8.2/§8.3）。
 
     返回 `(violations, warnings)`，都是可以塞进她事件里的短字符串。
     只查**在场就能判**的两条：
@@ -532,7 +532,7 @@ def main() -> int:
     lines = [
         "# 违宪审计 · 状态",
         "",
-        f"**生命环**：`{ctx['life_tree']}`　**档案**：{len(archives)} 位个体（各取最新）",
+        f"**主环**：`{ctx['life_tree']}`　**档案**：{len(archives)} 位个体（各取最新）",
         f"**合计**：{n_live} live · **{n_viol} 违宪** · {n_un} 未生效"
         "（按附则 4，未生效 = 不可判定，也不算清白）",
         "",

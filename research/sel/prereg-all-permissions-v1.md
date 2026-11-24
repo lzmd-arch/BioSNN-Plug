@@ -114,7 +114,7 @@ f-string、walrus、下标、属性、超大常量、超深嵌套、超多节点
 | **AP-10** 结构改动能被验证 | **✅** | 结构改动设 `edit_pending`，`moved/kept` 回填 |
 | **AP-11** 她收得到回执 | **✅** | 冒烟 ALL1：`host_receipts = {"apply": 1}`，进能力清单 |
 | **AP-12** N 换档可重放 | **✅** | 冒烟 ALL0：L 32→40、`body.shape [1600,8]`、`mindsea v_shape [8,1600]`、`resize_log` 记了上限与耗时 |
-| **AP-13** 换档不清空意识海 | **✅** | 涨则补零、缩则保留列方差最大的维度；换档纪元清 `fam_means/prev_snaps/prev_rates/prev_state` |
+| **AP-13** 换档不清空状态海 | **✅** | 涨则补零、缩则保留列方差最大的维度；换档纪元清 `fam_means/prev_snaps/prev_rates/prev_state` |
 
 ### 三条写死的引擎事实（换档时踩到的）
 
