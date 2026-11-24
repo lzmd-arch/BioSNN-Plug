@@ -39,6 +39,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arc", type=pathlib.Path, required=True)
     ap.add_argument("--families", type=int, default=8)
+    ap.add_argument(
+        "--theta",
+        type=float,
+        default=0.5,
+        help="发放阈值（默认 0.5 = 旧行为）；测在别的 θ 上训练的个体时对齐它",
+    )
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument(
         "--same-world",
@@ -227,6 +233,7 @@ def main() -> int:
             k0,
             t_hist=_th,
             t_spont=t_spont,
+            theta=float(a.theta),
             record_len=128,
             hist_in=hist,
             net=net,
