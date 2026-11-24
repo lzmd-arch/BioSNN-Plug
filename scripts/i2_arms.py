@@ -33,11 +33,17 @@ def load(arc: pathlib.Path):
     return net_seed, (w_in, pre, wrec, base[3])
 
 
-def rank_of(net, net_seed: int, n_fam: int = 8, t: int = 512) -> tuple[float, float]:
-    """关掉算符测跨世界核秩（与 kernel_rank.py 同口径的最小版）。"""
+def rank_of(
+    net, net_seed: int, n_fam: int = 8, t: int = 512, same: bool = False
+) -> tuple[float, float]:
+    """关掉算符测跨世界核秩（与 kernel_rank.py 同口径的最小版）。
+
+    `same=True` 时所有族用同一个主导符号（只换抽样种子）⇒ 噪声地板（D-3）。
+    """
     means = []
     for fam in range(n_fam):
-        hist = make_family_hist(fam % 8, 1000 + fam, 32, 4, "cpu", conc=0.7)
+        dom = 0 if same else fam % 8
+        hist = make_family_hist(dom, 1000 + fam, 32, 4, "cpu", conc=0.7)
         rates, _, _ = run_spont(
             net_seed,
             0.5,
@@ -62,10 +68,11 @@ def rank_of(net, net_seed: int, n_fam: int = 8, t: int = 512) -> tuple[float, fl
     return rank, float(off)
 
 
-def train(net, net_seed: int, epochs: int, eta: float, beta: float) -> None:
+def train(net, net_seed: int, epochs: int, eta: float, beta: float) -> list[float]:
+    fires = []
     for ep in range(epochs):
         hist = make_family_hist(ep % 8, 2000 + ep, 32, 4, "cpu", conc=0.7)
-        run_spont(
+        rates, _, _ = run_spont(
             net_seed,
             0.5,
             0,
@@ -82,6 +89,8 @@ def train(net, net_seed: int, epochs: int, eta: float, beta: float) -> None:
             inverse_modes=4,
             inv_eta=eta,
         )
+        fires.append(float(rates.mean()))
+    return fires
 
 
 def main() -> int:
@@ -92,9 +101,15 @@ def main() -> int:
     print("臂  训练后（关掉 β 与 η）核秩 / 非对角质量")
     for name, eta in (("B0 对照", 0.0), ("B1 η=0.02", 0.02)):
         net_seed, net = load(a.arc)
-        train(net, net_seed, a.epochs, eta, 0.8)
+        fires = train(net, net_seed, a.epochs, eta, 0.8)
         rank, off = rank_of(net, net_seed)
-        print(f"{name}: 核秩 {rank:.2f} | 非对角质量 {off:.3f}")
+        srank, soff = rank_of(net, net_seed, same=True)
+        import statistics as _st
+
+        print(
+            f"{name}: 真实族 核秩 {rank:.2f}/非对角 {off:.3f} | "
+            f"同世界 核秩 {srank:.2f}/非对角 {soff:.3f} | 训练发放中位 {_st.median(fires):.4f}"
+        )
     return 0
 
 
