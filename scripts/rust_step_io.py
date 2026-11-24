@@ -173,9 +173,11 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
         scal["rho"],
     )
     blob += struct.pack("<ffff", scal["decay"], scal["tgain"], scal["fat_rho"], scal["om_fat"])
-    blob += struct.pack("<fff", scal["pown"], scal["pfat"], scal["pcross"])
+    blob += struct.pack("<ffff", scal["pown"], scal["pfat"], scal["pcross"], scal["glocal"])
     blob += struct.pack("<d", float(state["f_run"]))
-    blob += struct.pack("<II", 1 if scope_pool else 0, int(scal["ref_mode"]))
+    blob += struct.pack(
+        "<III", 1 if scope_pool else 0, int(scal["ref_mode"]), 1 if scal.get("gain_spont", 0) else 0
+    )
     for key, dt in (
         ("leak", np.float32),
         ("v", np.float32),

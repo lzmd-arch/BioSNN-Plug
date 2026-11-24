@@ -788,3 +788,25 @@ C7 ref_mode=0 / C8 ref_mode=0+池项   ⇒ §8.3-1（逐位）: 8/8 通过
 **还有一条只在 N=8836 会咬人的**：`phk = z @ onehot` 用 `sum * (1/count)` 复刻，
 池大小是 2 的幂时（N=1024、K∈{1,2,4,8}）逐位相同；**2209 这种非 2 的幂还没验**，
 RK-4（N=8836）之前必须先验这一条。
+
+### hybrid 接进 `life_run`（2026-11-25）：分支已通，**默认个体还被局部场挡住**
+
+- `life_run` 的纪元循环加了 `--engine-impl hybrid` 分支（`_hybrid_epoch`），
+  不支持的配置**按名字拒绝**而不是换一套动力学；`--engine-parity N` 前 N 个纪元
+  两条引擎都跑并用 `torch.equal` 逐位对拍（差了当场停）。
+- 档案写 `engine_impl`，`--restore` 校验它（两个引擎成本不同，逐位相同不代表可以混存档）。
+- 内核 v4 补了两项后，`scripts/hybrid_parity.py` **12/12 逐位**：
+  ① `eta_gain >= 0` 时自发期的 `cur` 也乘增益；② `field_radius >= L` 时的**标量**局部场。
+
+**默认个体跑不了 hybrid，原因是一个具体的项**：
+
+```
+[engine-impl hybrid] 只支持纯前向子集，这些不是默认值：g_local_radius(r=12<L=32,g=2.23)
+```
+
+`radius < L` ⇒ `run_spont` 用的是**真邻域平均** `z[:, near_idx].mean(2)`，
+不是标量 `phi_g`。这一项没进内核 ⇒ 守卫拒绝。
+
+⇒ **RK-4（N=8836、L=94）的前提多了一条**：内核要先有真邻域局部场
+（`near_idx` 的 N×K 索引表 + 逐步求和），否则全量个体只能用 `g_local=0` 的配置跑 hybrid。
+这条比 `phk` 的 2 的幂问题更硬——后者只影响逐位，前者直接挡住主系统。

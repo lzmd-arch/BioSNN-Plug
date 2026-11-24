@@ -73,7 +73,7 @@ from scripts.genome_codec import (
 )
 from scripts.genome_history import HistoryAxis, fubini_study
 from scripts.hist_families import make_family_hist
-from scripts.m6_pools import build_pools, pool_rates, run_spont
+from scripts.m6_pools import T_LATE, L, build_pools, pool_rates, run_spont
 from scripts.qrng import BirthEntropy
 
 OUT = _pathlib.Path("sweep_results/life_run")
@@ -575,6 +575,115 @@ def welch(x: torch.Tensor, seg: int = 128, overlap: int = 64) -> tuple[float, fl
     ent = float(-(p_ * (p_ + 1e-12).log()).sum() / math.log(max(p_.numel(), 2)))
     peak = float(int(psd.argmax()) + 1) / float(seg)
     return round(peak, 5), round(ent, 4)
+
+
+def _hybrid_epoch(
+    *,
+    net,
+    hist_in,
+    t_spont,
+    scale,
+    gf,
+    g_local,
+    reset,
+    r,
+    rho,
+    decay,
+    tgain,
+    fat_rho,
+    pown,
+    pfat,
+    pcross,
+    f_target,
+    ref_mode,
+    seed,
+    p_pace,
+    i_pace,
+    hetero_tau,
+    eta_gain,
+    field_scope,
+    v_start,
+    record_len,
+    return_state,
+    refuse: dict,
+):
+    """`run_spont` 的 hybrid 替身（规格 §八）：只支持纯前向子集。
+
+    `refuse` 是「这一项不是默认值」的布尔表——**任何一项成立就拒绝运行**，
+    而不是悄悄换一套动力学（那会让档案里的数字不可比）。
+    """
+    off = sorted(k for k, v in refuse.items() if v)
+    if off:
+        raise SystemExit(
+            "[engine-impl hybrid] 只支持纯前向子集，这些不是默认值：" + ", ".join(off)
+        )
+    from scripts.hybrid_engine import make_pace, run_epoch
+
+    _, _, _, pid = net
+    n = int(pid.numel())
+    t_spont = int(t_spont)
+    cfg = {
+        "scale": float(scale),
+        "gf": float(gf),
+        "g_local": float(g_local),
+        "theta": 0.5,
+        "reset": float(reset),
+        "r": float(r),
+        "rho": float(rho),
+        "decay": float(decay),
+        "tgain": float(tgain),
+        "fat_rho": float(fat_rho),
+        "pown": float(pown),
+        "pfat": float(pfat),
+        "pcross": float(pcross),
+        "f_target": float(f_target),
+        "ref_mode": int(ref_mode),
+        "t_spont": t_spont,
+        "seed": int(seed),
+        "p_pace": float(p_pace),
+        "i_pace": float(i_pace),
+        "hetero_tau": float(hetero_tau),
+        "eta_gain": float(eta_gain),
+        "field_scope": str(field_scope),
+    }
+    state = None
+    if v_start is not None:
+        v0 = v_start.detach().to("cpu", torch.float32).reshape(-1).numpy().copy()
+        if v0.size == n:
+            from scripts.hybrid_engine import make_leak
+
+            cfg["leak"] = make_leak(cfg["seed"], n, cfg["hetero_tau"])
+            state = {
+                "v": v0,
+                "ref": np.zeros(n, np.float32),
+                "z": np.zeros(n, np.uint8),
+                "thr": np.zeros(n, np.float32),
+                "gain": np.ones(n, np.float32),
+                "leak": cfg["leak"],
+                "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
+                "f_run": np.float64(cfg["f_target"]),
+                "fat": np.zeros(int(pid.max().item()) + 1, np.float32),
+            }
+    out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
+    sp = out["snaps_sp"]  # (n, t_spont) uint8
+    t_sp = int(sp.shape[1])
+    rates = torch.zeros((1, n), dtype=torch.float32)
+    if t_sp > 0:
+        tail = sp[:, max(0, t_sp - T_LATE) :].astype(np.float32)
+        rates = torch.from_numpy(tail.sum(axis=1, dtype=np.float32)).reshape(1, n) / float(T_LATE)
+    early_steps = min(int(record_len), t_sp)
+    early = torch.zeros((1, n), dtype=torch.float32)
+    if early_steps > 0:
+        e = sp[:, :early_steps].astype(np.float32)
+        early = torch.from_numpy(e.sum(axis=1, dtype=np.float32)).reshape(1, n) / float(
+            max(int(record_len), 1)
+        )
+    keep = min(int(record_len), t_sp)
+    snaps = torch.from_numpy(sp[:, t_sp - keep :].astype(np.float32)).reshape(1, n, keep)
+    trio = (rates, snaps, early)
+    if return_state:
+        return (*trio, torch.from_numpy(out["state"]["v"]).reshape(1, n))
+    return trio
 
 
 def spectral(snaps: torch.Tensor) -> dict:
@@ -1366,6 +1475,13 @@ def main() -> int:
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
     )
     ap.add_argument(
+        "--engine-parity",
+        type=int,
+        default=0,
+        help="**自检**：前 N 个纪元同时跑 py 与 hybrid，逐位对拍（rates/snaps）。"
+        "0 = 不跑（默认）。只在 engine-impl=hybrid 时有意义。",
+    )
+    ap.add_argument(
         "--engine-impl",
         choices=("py", "rust", "hybrid"),
         default="py",
@@ -1968,12 +2084,13 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
-    # **红线守卫**：Rust 内核只到 P3.6（前向 9/10 逐位），P3.7（STDP/增益）与 P4 未过 ⇒
-    # 任何非 py 的实现一律拒绝运行，而不是"跑起来但结果没人验证过"。
-    if getattr(args, "engine_impl", "py") != "py":
+    # **红线守卫**：`rust`（整段 Rust、含 STDP）仍未实现 ⇒ 拒绝。
+    # `hybrid` 已过 §8.3-1（与 `run_spont` 10 配置逐位，见 `scripts/hybrid_parity.py`），
+    # 但**只支持纯前向子集**，由 `_hybrid_epoch` 逐项拒绝；端到端提速（§8.3-2）另行测量。
+    if str(getattr(args, "engine_impl", "py")) == "rust":
         raise SystemExit(
-            "[engine-impl] 只有 py 可用：Rust 前向已逐位（P0–P3.6），但 STDP/增益（P3.7）"
-            "与端到端（P4）未通过；见 research/sel/spec-rust-kernel-v1.md"
+            "[engine-impl] rust 仍不可用：STDP/增益整段 Rust 未实现。"
+            " hybrid 可用（纯前向子集，见 research/sel/spec-rust-kernel-v1.md §八）"
         )
     # **固定代谢平衡点的锁**（prereg-full14-ab-matrix-amend3.md）——
     # 放在**最早**的位置：不通过就不该走任何出生流程。
@@ -2396,6 +2513,9 @@ def main() -> int:
             # **引擎身份与 σ_ω 存在这里，不进碱基**（migration note §二路径 A）：
             # 引擎不是性状，是"她活在哪台机器上"。
             "engine": _want_engine,
+            # **步进实现**（§8.3-3）：hybrid 的读数与 py 逐位，但成本不同；
+            # 不记下来，两条命的耗时就没法对照。
+            "engine_impl": str(getattr(args, "engine_impl", "py")),
             "omega_sigma": round(float(_omega_sigma), 6),
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
@@ -3163,6 +3283,13 @@ def main() -> int:
     if args.restore is not None:
         # **引擎身份守卫**（设计 §4.3）：档案跑在哪台引擎上，就只能在那一台上恢复。
         # 把复值档恢复进实值引擎 = 她脑子里的虚部被静默截断，而且是"看起来成功"的那种。
+        _arc_impl = str(((arc.get("body") or {}).get("engine_impl")) or "py")
+        _want_impl = str(getattr(args, "engine_impl", "py"))
+        if _arc_impl != _want_impl:
+            raise SystemExit(
+                f"[engine-impl] 档案 engine_impl={_arc_impl}，命令行={_want_impl} ⇒ 拒绝 --restore。"
+                " 逐位相同不代表同一条轨迹的存档格式可以混用。"
+            )
         _arc_engine = str(((arc.get("body") or {}).get("engine")) or "real")
         _want_engine = "complex" if int(getattr(args, "complex", 0)) else "real"
         if _arc_engine != _want_engine:
@@ -4733,7 +4860,83 @@ def main() -> int:
             _early_snaps: list = []  # 早读旁路（KRL-1）；K=0 时它一直是空的
             _gain_box: list = []  # 逆元装置的末态（写档案用）
             _w_box: list = []  # 复值引擎的虚部末态（写意识海用）
-            _out = run_spont(
+            # **hybrid 分支**（规格 §八）：只换步进，其余一律照旧；不支持的配置在
+            # `_hybrid_epoch` 里按名字拒绝，不静默换一套动力学。
+            _out = None
+            if str(getattr(args, "engine_impl", "py")) == "hybrid":
+                _out = _hybrid_epoch(
+                    net=_net_view(),
+                    hist_in=toks,
+                    t_spont=(
+                        4 if _sleeping else (T_SPONT if args.t_spont < 0 else int(args.t_spont))
+                    ),
+                    scale=scale_eff,
+                    gf=g_field_eff,
+                    g_local=g_local_eff,
+                    reset=float(args.reset_coupling),
+                    r=(
+                        float(args.refractory)
+                        if float(args.refractory) >= 0.0
+                        else (float(rf_params["refractory"]) if rf_params else 2.0)
+                    ),
+                    rho=(
+                        float(args.ref_rho)
+                        if float(args.refractory) >= 0.0
+                        else (float(rf_params["ref_rho"]) if rf_params else 1.0)
+                    ),
+                    decay=float(args.thr_decay),
+                    tgain=float(args.thr_gain),
+                    fat_rho=0.9,
+                    pown=float(args.pool_own),
+                    pfat=float(args.pool_fat),
+                    pcross=float(args.pool_cross),
+                    f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
+                    ref_mode=int(args.ref_mode),
+                    seed=net_seed,
+                    p_pace=float(consts.get("p_pace", 0.02)),
+                    i_pace=float(consts.get("i_pace", 0.5)),
+                    hetero_tau=float(hetero_eff),
+                    eta_gain=float(_eta_run),
+                    field_scope=str(getattr(args, "field_scope", "all")),
+                    v_start=carry_v,
+                    record_len=REC,
+                    return_state=bool(args.carry_state),
+                    refuse={
+                        "stdp": float(stdp_eff) != 0.0,
+                        "law": bool(law),
+                        "law_expr": law_expr_fn is not None,
+                        "omega": _omega is not None,
+                        "inverse_phase": int(getattr(args, "inverse_phase", 0)) != 0,
+                        "conv": int(args.conv_radius) != 0 or float(args.conv_gain) != 0.0,
+                        "counter": int(args.counter_field) != 0 or bool(args.counter_auto),
+                        "delay": int(args.delay) != 0,
+                        "drive": float(args.drive_amp) != 0.0
+                        or int(args.drive_noise) != 0
+                        or float(args.drive_freq) != 0.0,
+                        "cur_add": sleeve_drive is not None,
+                        "basin": float(basin_depth) != 0.0,
+                        "noise": float(_noise) * float(dyn["s_noise"]) > 0.0,
+                        "gate": float(args.gate_w) != 0.0
+                        or float(args.amp_gate) != 0.0
+                        or int(args.stoch_hold) != 0,
+                        "hormone": float(args.hormone_tau) != 0.0
+                        or float(args.hormone_sweep) != 0.0,
+                        "inh_frac": float(args.inh_frac) != 0.0,
+                        # 局部场：只有 `radius >= L`（标量场）时内核能等价复刻；
+                        # 真邻域场（`radius < L`）还没进内核 ⇒ 名字里带上数，便于判读。
+                        f"g_local_radius(r={int(radius_eff)}<L={int(L)},"
+                        f"g={float(g_local_eff):.2f})":
+                        float(g_local_eff) != 0.0 and int(radius_eff) < int(L),
+                        "v_init": str(args.v_init) != "zeros" and carry_v is None,
+                        "record_phase": str(args.record_phase) != "spont",
+                        "latency": int(args.latency_readout) != 0,
+                        "alive": alive_mask is not None and not bool((alive_mask == 1).all()),
+                    },
+                )
+            _parity_n = int(getattr(args, "engine_parity", 0))
+            _parity = bool(_parity_n) and _out is not None and absep < _parity_n
+            if _out is None or _parity:
+                _out_py = run_spont(
                 net_seed,
                 0.5,
                 0,
@@ -4842,6 +5045,18 @@ def main() -> int:
                 # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                 # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
             )
+                # **逐位守卫**（§8.3-1）：parity 打开时两条引擎都跑，一位都不能差；
+                # 差了就当场停——继续跑下去只会得到一条没人验证过的轨迹。
+                if _parity:
+                    if len(_out) != len(_out_py) or not all(
+                        torch.equal(a.cpu(), b.cpu()) for a, b in zip(_out, _out_py, strict=False)
+                    ):
+                        raise SystemExit(
+                            f"[engine-parity] 纪元 {absep}：hybrid 与 py 不是逐位相同 ⇒ 停。"
+                        )
+                    print(f"  [engine-parity] 纪元 {absep}：hybrid 与 py 逐位相同")
+                else:
+                    _out = _out_py
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
                 carry_w = _w_box[-1] if _w_box else None

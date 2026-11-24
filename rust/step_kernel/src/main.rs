@@ -45,9 +45,12 @@ fn main() {
     let pown = rd_f32(&a, o); o += 4;
     let pfat = rd_f32(&a, o); o += 4;
     let pcross = rd_f32(&a, o); o += 4;
+    // 局部场：`field_radius >= L` 时 `loc == phi_g`（标量），所以只是一项标量增益
+    let glocal = rd_f32(&a, o); o += 4;
     let mut f_run = rd_f64(&a, o); o += 8;
     let scope_pool = rd_u32(&a, o) != 0; o += 4;
     let ref_mode = rd_u32(&a, o); o += 4;
+    let gain_spont = rd_u32(&a, o) != 0; o += 4;
 
     let leak = rv_f32(&a, o, n); o += n * 4;
     let mut v = rv_f32(&a, o, n); o += n * 4;
@@ -118,12 +121,22 @@ fn main() {
         let tok = if is_in { hist[t] as usize } else { 0 };
         // (f_run / f_target) 在 f64 里算，再降到 f32（与 torch 的"标量先算后降型"同形）
         let s_field = (gf as f64 * (f_run / f_target)) as f32;
+        // `_loc_k`：输入期带 (f_run/f_target)，自发期不带（run_spont 的两个循环不同）
+        let s_local = if glocal == 0.0 {
+            0.0f32
+        } else if is_in {
+            (glocal as f64 * (f_run / f_target)) as f32
+        } else {
+            glocal
+        };
         for i in 0..n {
             let fld = if scope_pool { phk[pid[i] as usize] } else { phi_g };
             let mut c = if is_in {
-                w_in[tok * n + i] * gain[i] - s_field * fld
+                w_in[tok * n + i] * gain[i] - s_field * fld - s_local * phi_g
             } else {
-                pace[i] - (gf as f32) * fld
+                let base = pace[i] - (gf as f32) * fld - s_local * phi_g;
+                // `eta_gain >= 0` 时自发期的 cur 也乘增益（run_spont 的原序：先 cur，再乘）
+                if gain_spont { base * gain[i] } else { base }
             };
             if pfat > 0.0 {
                 c = c - pfat * fat[pid[i] as usize];

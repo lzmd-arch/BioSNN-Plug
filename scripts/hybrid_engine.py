@@ -93,7 +93,12 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
             "fat": np.zeros(k_pools, np.float32),
         }
     f_target = np.float32(cfg["f_target"])
-    f_i = np.full(n, float(f_target), np.float32)
+    _eta = float(cfg.get("eta_gain", -1.0))
+    eta_hist = 2.0 if _eta < 0.0 else _eta
+    # **`exp` 必须用 torch**：`np.exp` 与 `torch.exp` 在 40% 的 f32 输入上位级不同，
+    # 而 `run_spont` 用的是 torch.exp ⇒ 这里换成同一实现，否则增益会悄悄分叉。
+    f_target_t = torch.tensor(float(f_target), dtype=torch.float32)
+    f_i = torch.full((n,), float(f_target), dtype=torch.float32)
     net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
     hp = {
         "gf": np.float32(cfg["gf"]),
@@ -110,18 +115,22 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         "pown": np.float32(cfg["pown"]),
         "pfat": np.float32(cfg["pfat"]),
         "pcross": np.float32(cfg["pcross"]),
+        "glocal": np.float32(cfg.get("g_local", 0.0)),
         "ref_mode": int(cfg["ref_mode"]),
+        # `eta_gain >= 0` ⇒ 自发期 cur 也乘增益；更新率 `eta_hist` 见下（Python 侧）
+        "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     snaps_in: list[np.ndarray] = []
     snaps_sp: list[np.ndarray] = []
-    t_global = 0
     hist_np = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
     for phase, nsteps, outlist in (
         ("in", int(hist_np.shape[-1]), snaps_in),
         ("sp", int(cfg["t_spont"]), snaps_sp),
     ):
+        # **增益时钟每个循环各自从 0 起**（run_spont 两个 for 各自 `t % 4 == 3`）
+        t_local = 0
         s0 = 0
         while s0 < nsteps:
             seg = min(SEG, nsteps - s0)
@@ -140,16 +149,16 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
                 zj = out["snaps"][j]
                 state["z"] = zj.copy()
                 # 增益更新必须在 Python（torch.exp 与 Rust f32::exp 位级不同）
-                f_i = np.float32(0.9) * f_i + np.float32(0.1) * zj.astype(np.float32)
-                if (t_global + j) % SEG == SEG - 1:
-                    state["gain"] = np.clip(
-                        state["gain"]
-                        * np.exp(np.float32(2.0) * (f_target - f_i)).astype(np.float32),
-                        np.float32(0.2),
-                        np.float32(5.0),
-                    ).astype(np.float32)
+                f_i = 0.9 * f_i + 0.1 * torch.from_numpy(zj.astype(np.float32))
+                if (t_local + j) % SEG == SEG - 1:
+                    state["gain"] = torch.clamp(
+                        torch.as_tensor(state["gain"], dtype=torch.float32)
+                        * torch.exp(eta_hist * (f_target_t - f_i)),
+                        0.2,
+                        5.0,
+                    )
                 outlist.append(zj.copy())
-            t_global += seg
+            t_local += seg
             s0 += seg
     snaps_in_a = np.stack(snaps_in, 1) if snaps_in else np.zeros((n, 0), np.uint8)
     snaps_sp_a = np.stack(snaps_sp, 1) if snaps_sp else np.zeros((n, 0), np.uint8)

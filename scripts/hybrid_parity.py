@@ -1,4 +1,4 @@
-# ruff: noqa: N803, N806, N812, C408, E731, SIM108
+# ruff: noqa: N803, N806, N812, C408, E731
 """§8.3 第 1 条：hybrid（`rust/step_kernel`）与 `run_spont` 的逐位对拍。
 
 对拍三样东西：
@@ -35,11 +35,14 @@ def reference(
     theta=0.5,
     hetero_tau=0.0,
     gf=1.0,
+    g_local=0.0,
     pown=0.0,
     pfat=0.0,
     pcross=0.0,
     field_scope="all",
     ref_mode=1,
+    eta_gain=-1.0,
+    gain_log=None,
     K=4,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集）。"""
@@ -75,9 +78,15 @@ def reference(
         phi_g = phk.mean()
         fld = phk[pid] if (field_scope == "pool" and K > 1) else phi_g
         if tok is None:
-            cur = pace - gf * fld
+            cur = pace - gf * fld - g_local * phi_g
+            if eta_gain >= 0.0:
+                cur = cur * gain
         else:
-            cur = w_in[tok] * gain - gf * (f_run / f_target) * fld
+            cur = (
+                w_in[tok] * gain
+                - gf * (f_run / f_target) * fld
+                - g_local * (f_run / f_target) * phi_g
+            )
         if pfat > 0.0:
             cur = cur - pfat * fat[pid]
         if pcross > 0.0:
@@ -93,16 +102,21 @@ def reference(
             thr = thr * decay + tgain * nz
         rf = torch.clamp(rf + r * nz - rho, 0.0, r)
         v, z = nv, nz
-        f_i = 0.9 * f_i + 0.1 * z.mean(0)
+        eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
+        # 本参考只做 B=1 ⇒ `z.mean(0)`（run_spont 里 z 是 (1,N)）就是 z 本身
+        f_i = 0.9 * f_i + 0.1 * z
         if t % 4 == 3:
-            gain = torch.clamp(gain * torch.exp(2.0 * (f_target - f_i)), 0.2, 5.0)
+            gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
+            if gain_log is not None:
+                gain_log.append(gain.clone())
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
 
     for t in range(hist.shape[1]):
         step(t, hist[0, t])
         out_in[:, t] = z.numpy().astype(np.uint8)
+    # **增益的时钟每个循环各自从 0 起**（run_spont 的两个 for 各自 `t % 4`）
     for t in range(t_spont):
-        step(hist.shape[1] + t, None)
+        step(t, None)
         out_sp[:, t] = z.numpy().astype(np.uint8)
     return out_in, out_sp, dict(v=v.numpy(), ref=rf.numpy(), thr=thr.numpy(), f_run=f_run)
 
@@ -116,11 +130,13 @@ def case(
     theta=0.5,
     hetero_tau=0.0,
     gf=1.0,
+    g_local=0.0,
     pown=0.0,
     pfat=0.0,
     pcross=0.0,
     scope="all",
     ref_mode=1,
+    eta_gain=-1.0,
 ):
     net = M.build_pools(seed, "cpu", K)
     hist = torch.randint(0, M.V, (1, TI), generator=torch.Generator().manual_seed(7))
@@ -136,9 +152,23 @@ def case(
         pool_own=pown,
         pool_fat=pfat,
         pool_cross=pcross,
+        g_local=g_local,
     )
     _r, s_sp, _ = M.run_spont(
-        seed, 0.5, 0, 0.5, 0.02, "cpu", K, scope, 0.0, 0.0, -1.0, t_spont=TS, record_len=TS, **kw
+        seed,
+        0.5,
+        0,
+        0.5,
+        0.02,
+        "cpu",
+        K,
+        scope,
+        0.0,
+        0.0,
+        eta_gain,
+        t_spont=TS,
+        record_len=TS,
+        **kw,
     )
     _r2, s_in, _ = M.run_spont(
         seed,
@@ -151,7 +181,7 @@ def case(
         scope,
         0.0,
         0.0,
-        -1.0,
+        eta_gain,
         t_spont=TS,
         record_len=TI,
         record_phase="input",
@@ -167,11 +197,13 @@ def case(
         theta=theta,
         hetero_tau=hetero_tau,
         gf=gf,
+        g_local=g_local,
         pown=pown,
         pfat=pfat,
         pcross=pcross,
         field_scope=scope,
         ref_mode=ref_mode,
+        eta_gain=eta_gain,
         K=K,
     )
     cfg = dict(
@@ -187,6 +219,7 @@ def case(
         pown=pown,
         pfat=pfat,
         pcross=pcross,
+        g_local=g_local,
         f_target=0.08,
         ref_mode=ref_mode,
         t_spont=TS,
@@ -195,6 +228,7 @@ def case(
         i_pace=0.5,
         hetero_tau=hetero_tau,
         field_scope=scope,
+        eta_gain=eta_gain,
     )
     out = run_epoch(net, hist, cfg)
     st = out["state"]
@@ -224,6 +258,10 @@ CASES = [
     ("C6 16+16 步", dict(seed=99, TI=16, TS=16)),
     ("C7 ref_mode=0", dict(ref_mode=0)),
     ("C8 ref_mode=0 + 池项", dict(ref_mode=0, pown=0.4, pfat=0.3, pcross=0.25)),
+    ("C9 eta=2（life_run 默认）", dict(eta_gain=2.0)),
+    ("C9b 标量局部场", dict(g_local=0.4)),
+    ("C9c 局部场 + eta=2", dict(g_local=0.4, eta_gain=2.0)),
+    ("C10 eta=2 + 池项 + 裂脑", dict(eta_gain=2.0, pown=0.4, pfat=0.3, pcross=0.25, scope="pool")),
 ]
 
 
