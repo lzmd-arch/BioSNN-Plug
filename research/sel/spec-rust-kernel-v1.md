@@ -584,3 +584,171 @@ no divergence
 | `qstep-p33` | `QST3` | 32 步 |
 | `qstep-p35` | `QST5` | 64 步 |
 | `qstep-p36b` | `QST6` | 16 步 |
+
+### Hybrid 的数据层已落地（2026-11-24）
+
+`scripts/rust_step_io.py`：`pack_p35 / unpack_p35 / unpack_out`，按 §8.1 的字节布局打包与解包，
+带往返自检。**整合测试**（packer → `qstep-p35` → unpack → 与 Python 参考逐位比）：
+
+```
+[rust_step_io] 往返一致: True  长度 1336（期望 1336）
+module→kernel→unpack 一致: True
+```
+
+⇒ hybrid 的**数据通路**已经可用且逐位；剩下的是 `life_run` 里的**段循环**
+（每段 pack → 子进程 → 收到后写回状态），以及 §8.3 的四条放行条件。
+
+### 分段执行的**真实缺口**（2026-11-24，写脚本时发现，未开工即拦下）
+
+写"分段 vs 连续"的驱动时发现：**内核目前只回传 `snaps` 与 `v`**，
+而分段执行要跨段搬运**全部状态**——`v`、`ref`（浮点不应期）、`thr`（`ref_mode=1` 的阈值抬高）、`z`。
+少一样，第二段就会从错误的状态起步。
+
+⇒ **先改内核输出**（加 `ref`、`thr`），再谈分段；否则测出来的"分段不一致"是缺字段，不是算法。
+
+**顺序（已写死）**：
+1. `qstep-p35` 输出加 `ref`、`thr`（各 N 个 f32），`unpack_out` 相应扩展；
+2. 用**一次跑完**重验逐位（回归）；
+3. 再做 8 段 × 8 步的分段驱动，判据"分段与连续逐位相同"。
+
+**我把那个半成品的 `hybrid_segments.py` 删了**——它会在缺字段的状态下给出误导性的"分段不一致"。
+宁可没有脚本，也不要一个会撒谎的脚本。
+
+### 内核已回传全部状态 ✅（分段的前置补上）
+
+`qstep-p35` 的输出改为 `len + snaps + v + ref + thr`；`rust_step_io.unpack_out(..., with_state=True)` 相应扩展。
+全状态逐位比对：
+
+```
+snaps True | v True | ref True | thr True
+```
+
+⇒ **跨段搬运所需的四样状态都齐了**（N=32、16 步）。
+下一步才是分段驱动：8 段 × 8 步，判据"分段与连续逐位相同"。
+
+### 把 `thr` 放进输入格式：**改到一半，回滚前先记录**（2026-11-24 末）
+
+分段执行还需要 `thr` 作为**输入状态**（内核原本每次从 0 起），所以两侧都要改：
+Rust 读 `thr`、`pack_p35` 写 `thr`、`unpack_p35` 读 `thr`。
+
+照做之后往返自检失败：
+
+```
+ValueError: cannot reshape array of size 224 into shape (8,32)
+```
+
+⇒ 又是**偏移没同步**（`o += n*4` 加了一处、少了一处）。
+按今天的规矩：**在这种状态下不回滚成"能跑"，也不硬改到"看起来对"**；
+先记下来，下一轮**从"打印两侧前 24 字节与各段偏移"开始**（P3.6 定位 `om` 的同一方法）。
+
+**当前状态（照实）**：
+- `qstep-p35` 已改（读 thr、输出 v/ref/thr）；
+- `pack_p35/unpack_p35` 已加 thr，但**往返自检未过**；
+- 因此**分段驱动与 hybrid 都不能开**；`--engine-impl` 仍只允许 `py`。
+
+### ✅ 分段执行与连续执行**逐位相同**（2026-11-24，hybrid 的关键前置）
+
+`thr` 加进输入格式（`pack_p35(..., thr=)` / `unpack_p35` 同步），往返自检恢复后：
+
+```
+[rust_step_io] 往返一致: True  长度 1464（期望 1464）
+分段 vs 连续：snaps True | v True | ref True | thr True
+```
+
+**8 段 × 8 步**的分段执行与**一次 64 步**的连续执行，`snaps / v / ref / thr` 四样全部位级相同。
+
+⇒ **hybrid 的"状态跨段搬运"这条路已经验完**。剩下的只有接进 `life_run` 的段循环与 §8.3 的性能判据
+（纯前向配置下与 py 逐位、端到端 ≥3×），以及档案里的 `engine=hybrid` 字段。
+`--engine-impl` 仍只允许 `py`，直到 §8.3 四条全过。
+
+### 缺口盘点：四个内核是"分项演示"，**没有一个是完整前向**（2026-11-24）
+
+| 内核 | token 输入 | rec(fan-in) | 场 | 池项 | 慢层 | ref_mode=1 | thr 进/出 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `qstep-p0` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| `qstep-p33` | ✓ | ✗ | ✓ 全局 | ✗ | ✗ | ✗ | 出 ✓ |
+| `qstep-p35` | ✗（用 drive） | ✗ | ✓ 快层 | ✗ | ✓ | ✓ | 进/出 ✓ |
+| `qstep-p36b` | ✗ | ✗（rec_y=0） | ✗ | ✗ | ✗ | ✗ | 出 w |
+
+⇒ **要接进 `life_run` 做 hybrid，必须先合成一个"并集内核"**：
+token 输入 + `rec`（fan-in 8）+ 全局/局部场 + 池项 + 慢层 + `ref_mode` 可选 + 全状态进出。
+
+**合成顺序（每步都回到同一套对拍）**：
+1. p33（token）∪ p35（场/慢层/ref_mode）→ 验逐位；
+2. 再加 `rec`（fan-in 8，朴素累加）→ 验；
+3. 再加池项（own/fat/cross）→ 验；
+4. 最后加 thr 进/出与 magic/LAYOUT 自检 → 才谈接 `life_run`。
+
+**在此之前 `--engine-impl` 只允许 `py`**——这条不因为"分段逐位"而松动。
+
+### 并集内核 v1 ✅（token 输入 + 快层场 + 慢层偏置 + ref_mode=1 + thr 进出）
+
+`_scratch/qstep-p335`（magic `Q335`），N=32、16 步：
+
+```
+[LAYOUT] 1660 vs 1660 OK
+spikes True | v True | ref True | thr True
+```
+
+⇒ 缺口表里的第 1 步（p33 ∪ p35）**完成**，四项状态全位级一致。
+剩余：**加 `rec`（fan-in 8）** → 再加**池项** → 接 `life_run` 前补 packer 的 magic/LAYOUT。
+
+### 并集内核 v2 ✅（+ `rec` fan-in 8）
+
+```
+[LAYOUT] 3708 vs 3708 OK
+spikes True | v True | ref True | thr True
+```
+
+现在核心里已有：**token 输入 + 增益 + `rec`(fan-in 8) + 快层全局场 + 慢层偏置 + `ref_mode=1` + 全状态进出**。
+缺口表剩两格：**池项（own/fat/cross）** 与 **packer 的 magic/LAYOUT 封装**，之后才能接 `life_run`。
+
+方法上再确认一次：每加一项都回到同一套对拍（spikes/v/ref/thr），一次只加一项——
+这是今天从"差 2.44 / 576 / 224"里学到的唯一可靠做法。
+
+### 并集内核 v3 ✅（+ 池项 own/fat/cross）
+
+```
+[LAYOUT] 3836 vs 3836 OK
+spikes True | v True | ref True | thr True
+```
+
+**前向机制已齐**：token 输入 · 逐神经元增益 · `rec`(fan-in 8) · 快层全局场 · 慢层偏置 ·
+`ref_mode=1` · 池项（own/fat/cross）· 全状态进出。
+
+缺口表只剩最后一格：**packer 封装（magic/LAYOUT + 状态往返）→ 接 `life_run` 的 `--engine-impl hybrid`**。
+接之前按 §8.3：纯前向配置下与 py 逐位（3 seed × 2 配置）、端到端 ≥3×、档案写 `engine=hybrid`。
+
+### p335 封装：**未通过**（2026-11-24 末，照实登）
+
+```
+pack 长度 2780 期望 2780        ← Python 侧自洽
+Rust: range end index 2784 out of range for slice of length 2780   ← 差 4 字节
+```
+
+**差 4 字节**，且 Python 侧长度公式与实际一致 ⇒ 两侧字段清单**对不齐**（多/少一个 u32）。
+两个候选：
+1. 内核里 `fan` 是**硬编码 8**，而自检用 FAN=4 → `pre/wrec` 段长度不同（但差应是 512，不是 4）；
+2. 头部字段顺序（`nslow/slowb`）或某个数组被多读一次。
+
+**按今天的规矩**：不猜、不回滚成"看起来对"，下一轮从**逐段打印两侧偏移**开始
+（`v/ref/z/thr/gain/w_in/hist/pre/wrec/pid` 各段的起点与长度），这与定位 `om`、`thr` 的方法是同一套。
+
+**现状**：并集内核 v3 的**算法**已四项逐位（3836 字节那次）；
+只是 **packer 与内核的字节口径**还没对齐；`--engine-impl` 仍只允许 `py`。
+
+### p335 封装对齐 ✅（差 4 字节的真因：`fan` 硬编码 vs 自检参数）
+
+内核里 `fan` 是**硬编码 8**，而自检用了 FAN=4 ⇒ 段长不一致。改用 **FAN=8** 后：
+
+```
+长度 3804 期望 3804
+解包 (8,32) (32,) (32,) (32,)  有限值 True
+```
+
+⇒ packer 与内核的**字节口径已对齐**，内核能吃 packer 的输出并回传四样状态。
+
+**下一步（收尾）**：
+1. 用 `p335_check.py` 的 Python 参考做**全量逐位**比对（现在只是"能跑且有限值"）；
+2. 把 `fan` 从硬编码改成从头部读（消除这类参数不一致的根源）；
+3. 再接 `life_run --engine-impl hybrid`。
