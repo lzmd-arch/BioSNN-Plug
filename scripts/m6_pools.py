@@ -230,6 +230,10 @@ def run_spont(
     counter_mode: int = 0,  # 逆元场（L-11）：0=关；2=减共模；3=**频域陷波**；4=**自模型回拉**
     counter_gain: float = 0.3,  # 逆元场强度 a（mode 3/4 用）
     counter_lag: int = 1,  # 陷波对准的**周期**（步）：1 = 周期 2（旧）；3 = 对准 T=1 那位的钟
+    inverse_beta: float = 0.0,  # **逆元 I-1**：主模态收缩强度（0 = 关，逐位不变）
+    inverse_modes: int = 8,  # 收缩几个主方向
+    inverse_every: int = 8,  # 每几步重估一次主方向
+    inverse_window: int = 64,  # 估协方差用多少步
     conv_radius: int = 0,  # **卷积场**半径（0 = 关）；在 32×32 环面上做高斯平滑
     conv_gain: float = 0.0,  # 卷积场强度：负 = 空间高通（减掉局部均值，保留全局驱动）
     reset_coupling: float = 0.5,  # 复位耦合（默认 0.5 = 旧行为）；0 = 不复位
@@ -518,6 +522,50 @@ def run_spont(
     _dg = torch.Generator(device=dev).manual_seed(seed + 1231)  # 白噪驱动专用
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
+
+    # **逆元 I-1**（2026-11-25）：主模态去相关——只压"偏离"里最强的几个方向，不碰共模。
+    _inv_on = float(inverse_beta) > 0.0
+    _inv_dirs = None
+    _inv_lam = None
+    _inv_mu = None
+    _inv_buf: list = []
+    _inv_n = 0
+    _inv_w = max(8, int(inverse_window))
+    _inv_every = max(1, int(inverse_every))
+
+    def _inv_apply(t_now, vv):
+        """每步对状态做功：把偏离的**主方向**按 λ_min/λ_j 收缩。β=0 时整段不执行。"""
+        nonlocal _inv_dirs, _inv_lam, _inv_mu, _inv_n
+        if not _inv_on:
+            return vv
+
+        _inv_buf.append(vv.detach().clone())
+        if len(_inv_buf) > _inv_w:
+            _inv_buf.pop(0)
+        _inv_n += 1
+        if _inv_n % _inv_every == 0 and len(_inv_buf) >= 8:
+            V = torch.stack(_inv_buf[-_inv_w:])  # (W, B, N)
+            V2 = V.reshape(-1, V.shape[-1])
+            mu = V2.mean(0, keepdim=True)
+            Dm = V2 - mu
+            try:
+                _u, _sv, _vh = torch.linalg.svd(Dm, full_matrices=False)
+                m = min(int(inverse_modes), _vh.shape[0])
+                _inv_dirs = _vh[:m]
+                _inv_lam = (_sv[:m] ** 2) / max(1, Dm.shape[0])
+                _inv_mu = mu
+            except Exception:
+                return vv
+        if _inv_dirs is None:
+            return vv
+        dev = vv - _inv_mu
+        lam_min = float(_inv_lam.min())
+        for j in range(_inv_dirs.shape[0]):
+            u = _inv_dirs[j]
+            shrink = float(inverse_beta) * max(0.0, 1.0 - lam_min / max(float(_inv_lam[j]), 1e-12))
+            c = (dev @ u).unsqueeze(1)
+            dev = dev - shrink * c * u.unsqueeze(0)
+        return _inv_mu + dev
 
     snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
     for t in range(t_hist):
@@ -867,6 +915,7 @@ def run_spont(
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        v = _inv_apply(t, v)
         if _cwx is not None:
             w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
@@ -1274,6 +1323,7 @@ def run_spont(
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
+        v = _inv_apply(t, v)
         if _cwx is not None:
             w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())

@@ -73,6 +73,11 @@ def main() -> int:
         help="族数 >8 时后半批用的集中度（None = 与 --conc 相同；0.3 ⇒ 一半均匀一半尖峰）",
     )
     ap.add_argument("--g-field", type=float, default=None, help="覆盖全局场耦合（None = 引擎默认）")
+    # **逆元 I-1**（2026-11-25）：主模态去相关。同一机体上换 β，不需要重新出生。
+    ap.add_argument("--inverse-beta", type=float, default=0.0, help="主模态收缩强度（0 = 关）")
+    ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument("--inverse-every", type=int, default=8, help="每几步重估主方向")
+    ap.add_argument("--inverse-window", type=int, default=64, help="估协方差用多少步")
     ap.add_argument(
         "--g-local", type=float, default=0.0, help="局部场耦合（引擎默认 0；她的工作点 gl≈0.96）"
     )
@@ -187,6 +192,13 @@ def main() -> int:
         _kw = {} if a.g_field is None else {"g_field": float(a.g_field)}
         _kw["g_local"] = float(a.g_local)
         _kw["field_radius"] = float(a.field_radius)
+        if float(a.inverse_beta) > 0.0:
+            _kw.update(
+                inverse_beta=float(a.inverse_beta),
+                inverse_modes=int(a.inverse_modes),
+                inverse_every=int(a.inverse_every),
+                inverse_window=int(a.inverse_window),
+            )
         if a.f_target is not None:
             _kw["f_target"] = float(a.f_target)
         _kw.update(

@@ -2185,6 +2185,16 @@ def main() -> int:
         "总乘子 0.2–6），把整体发放推向目标。0 = 关（默认）。",
     )
     ap.add_argument(
+        "--inverse-beta",
+        type=float,
+        default=0.0,
+        help="**逆元 I-1**（主模态去相关）的强度：0 = 关（默认，逐位不变）。"
+        "实测 β=0.8 把跨世界核秩从 1.04 抬到 3.47、相似度 0.98→0.40。",
+    )
+    ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument("--inverse-every", type=int, default=8, help="每几步重估主方向")
+    ap.add_argument("--inverse-window", type=int, default=64, help="估协方差用多少步")
+    ap.add_argument(
         "--field-homeostat",
         type=int,
         default=0,
@@ -5236,6 +5246,11 @@ def main() -> int:
                 liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
                 liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
                 liquid_target=float(getattr(args, "pool_tau_target", 0.06)),
+                # **逆元 I-1**（β=0 ⇒ 逐位不变）
+                inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
+                inverse_modes=int(getattr(args, "inverse_modes", 8)),
+                inverse_every=int(getattr(args, "inverse_every", 8)),
+                inverse_window=int(getattr(args, "inverse_window", 64)),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                     # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。

@@ -349,3 +349,13 @@ def test_sig8_pool_tau_mapping() -> None:
     assert on["liquid_mode"] == 3
     assert abs(on["liquid_kappa"] - 0.5) < 1e-12
     assert abs(on["liquid_target"] - 0.06) < 1e-12
+
+
+# ---- G17：逆元 I-1 在 β=0 时逐位等于不传 -----------------------------------
+def test_inverse_beta_zero_is_bitwise_off() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {"t_hist": 32, "t_spont": 64, "record_len": 64, "hist_in": hist, "net": net}
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_beta=0.0, inverse_modes=4, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
