@@ -217,6 +217,7 @@ def run_spont(
     # 用来检验"相位是否只是通过 |z| 调了有效增益"。
     phasor_norm: int = 0,
     inverse_phase: int = 0,
+    phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
@@ -690,6 +691,10 @@ def run_spont(
                         _pc = _zema
                     _ph = torch.angle(_pc)
                     _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                if float(phase_gain) != 1.0:
+                    # **幅度可调**：g=0 ⇒ 修正为零（与 `inverse_phase=0` 逐位同），g=1 ⇒ 现状
+                    _gpx = 1.0 + float(phase_gain) * (_gpx - 1.0)
+                    _gpy = float(phase_gain) * _gpy
         if ref_mode == 1:
             _thr_x = _thr_x * float(thr_decay) + float(thr_gain) * nz
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
@@ -1014,6 +1019,10 @@ def run_spont(
                         _pc = _zema
                     _ph = torch.angle(_pc)
                     _gpx, _gpy = torch.cos(_ph), -torch.sin(_ph)
+                if float(phase_gain) != 1.0:
+                    # **幅度可调**：g=0 ⇒ 修正为零（与 `inverse_phase=0` 逐位同），g=1 ⇒ 现状
+                    _gpx = 1.0 + float(phase_gain) * (_gpx - 1.0)
+                    _gpy = float(phase_gain) * _gpy
         if stdp_spont and stdp > 0.0:
             # **自发期也要可塑性**：原来 STDP 只在历史期跑，而"后果"发生在自发期
             # ⇒ **后果对权重没有直接通道**。默认关 ⇒ 旧行为逐位不变。

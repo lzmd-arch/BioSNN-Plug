@@ -525,7 +525,45 @@ SIG7_MAP = (
     # 现在她可以自己改主意。器给的是**她多会改主意**，不是"能不能"。
     ("goal_plasticity", 0.0, 1.0),
 )
-SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)  # law=instrument 器数上限（当前 143）
+SIG7_ORGANS = SIG7_BASE + len(SIG7_MAP)
+
+# ============================================================
+# SiG8（2026-11-25，**草案**：常量已落盘，**尚未进出生路径**）
+# ------------------------------------------------------------
+# 与 SiG7 的区别只有一件事：给"相位 / 振荡 / 慢层"这一族**已有的引擎旋钮**
+# 一个基因组入口。每个器都**必须**有一个现成读取点（`run_spont` 的形参），
+# 否则就是死旋钮——本仓的 `scripts/audit_organs.py` 专门抓这一类。
+# 缺省值全部映射到"关"（0）⇒ 旧个体与现有个体**逐位不变**。
+# ============================================================
+SIG8_BASE = SIG7_ORGANS  # law=instrument 器 149
+SIG8_MAP = (
+    # —— 慢层（run_spont: slow_frac / slow_tau / slow_bias）——
+    ("slow_fraction", 0.0, 1.0),  # law=genome 慢层比例（→ round(x*N)）
+    ("slow_tau", 0.0, 1.0),  # law=genome 慢层时间常数（→ 5..200 步）
+    ("slow_bias", 0.0, 1.0),  # law=genome 慢层偏置（→ −0.5..+0.5）
+    # —— 膜异质（run_spont: hetero_tau）——
+    ("hetero_tau", 0.0, 1.0),  # law=genome 膜时间常数异质性（→ 0..0.6）
+    # —— 相位装置（run_spont: inverse_phase / 逆元增益）——
+    ("phase_estimator", 0.0, 1.0),  # law=genome 0=关 1=瞬时场相位 2=脉冲 EMA
+    ("phase_gain", 0.0, 1.0),  # law=genome 反向旋转的强度（→ 0..1）
+    # —— 实体竞争（run_spont: pool_cross / pool_fat / pool_own）——
+    ("entity_cross", 0.0, 1.0),  # law=genome 池间抑制
+    ("entity_fatigue", 0.0, 1.0),  # law=genome 各自疲劳
+    ("entity_own", 0.0, 1.0),  # law=genome 各池自己的负反馈
+    # —— 卷积场（run_spont: conv_radius / conv_gain）——
+    ("conv_radius", 0.0, 1.0),  # law=genome 空间平滑半径（→ 0..12）
+    ("conv_gain", 0.0, 1.0),  # law=genome 高通强度（取负）
+    # —— 逆元场（run_spont: counter_field / counter_gain / counter_lag）——
+    ("counter_gain", 0.0, 1.0),  # law=genome 抵消强度
+    ("counter_lag", 0.0, 1.0),  # law=genome 陷波周期（→ 1..4）
+    # —— 几何与多井（run_spont: field_radius 的异向 / basins）——
+    ("aniso", 0.0, 1.0),  # law=genome 局部场各向异性
+    ("basin_depth", 0.0, 1.0),  # law=genome 多井深度
+)
+SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（草案；当前 164）
+
+#: 草案状态：`False` = **还没进出生路径**（`GEN_LADDER` 仍以 SiG7 为最新代）。
+SIG8_ACTIVE = False  # law=instrument 器数上限（当前 143）
 
 
 def sig7_of(segment: str):

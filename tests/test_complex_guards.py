@@ -14,8 +14,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.life_run import birth_lock_guard, engine_guard, omega_digest_guard  # noqa: E402
-from scripts.m6_pools import build_pools, run_spont  # noqa: E402
+from scripts.life_run import birth_lock_guard, engine_guard, omega_digest_guard
+from scripts.m6_pools import build_pools, run_spont
 
 
 # ---- G1：引擎身份不可跨代改变 ------------------------------------------------
@@ -119,3 +119,35 @@ def test_omega_depends_on_both_seed_and_sigma() -> None:
 def test_omega_zero_sigma_is_exactly_zero() -> None:
     """σ=0 时虚部必须恒为 0（CP-0 的前提）。"""
     assert torch.equal(_make_omega(613, 0.0), torch.zeros_like(_make_omega(613, 0.0)))
+
+
+# ---- G6：`phase_gain` 的两端（SiG8 草案的器，2026-11-25）---------------------
+def _run_with_phase(*, gain: float | None, inverse: int) -> tuple:
+    net = build_pools(613, "cpu", 1, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {
+        "t_hist": 4,
+        "t_spont": 4,
+        "record_len": 4,
+        "hist_in": hist,
+        "net": net,
+        "omega": _make_omega(613, 0.02),
+        "inverse_phase": inverse,
+    }
+    if gain is not None:
+        kw["phase_gain"] = gain
+    return run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 1, **kw)
+
+
+def test_phase_gain_one_is_bitwise_default() -> None:
+    """g=1 必须与不传逐位相同——默认路径不许被新旋钮碰。"""
+    a = _run_with_phase(gain=1.0, inverse=4)
+    b = _run_with_phase(gain=None, inverse=4)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+def test_phase_gain_zero_equals_off() -> None:
+    """g=0 ⇒ 修正项为零 ⇒ 与 `inverse_phase=0` 逐位相同。"""
+    a = _run_with_phase(gain=0.0, inverse=4)
+    b = _run_with_phase(gain=None, inverse=0)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
