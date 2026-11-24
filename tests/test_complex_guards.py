@@ -163,12 +163,12 @@ def test_sig8_absent_returns_empty() -> None:
     assert engine_params_sig8(seg) == {}
 
 
-def test_sig8_present_returns_all_fifteen() -> None:
+def test_sig8_present_returns_all_organs() -> None:
     from scripts.silicon_genome import SIG8_MAP, SIG8_ORGANS, birth, sig8_of
 
     seg = birth(11, n_organs=SIG8_ORGANS)
     got = sig8_of(seg)
-    assert got is not None and len(got) == len(SIG8_MAP) == 15
+    assert got is not None and len(got) == len(SIG8_MAP) == 17
     assert set(got) == {name for name, _, _ in SIG8_MAP}
 
 
@@ -192,6 +192,8 @@ def test_sig8_mapping_is_pinned() -> None:
         "counter_lag": 1.0,
         "aniso": 0.7,
         "basin_depth": 0.5,
+        "pool_tau_kappa": 0.0,
+        "pool_tau_target": 0.0,
     }
     m = map_sig8(p)
     assert m["slow_frac"] == 0.5
