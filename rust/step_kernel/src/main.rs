@@ -54,12 +54,12 @@ struct Session {
     leak: Vec<f32>,
     pace: Vec<f32>,
     w_in: Vec<f32>,
-    pre: Vec<u32>,
-    wrec: Vec<f32>,
     pid: Vec<u32>,
     nk: usize,
     recip: Vec<f32>,
     nidx: Vec<u32>,
+    pre_t: Vec<u32>,
+    wrec_t: Vec<f32>,
     gain: Vec<f32>,
     v: Vec<f32>,
     refc: Vec<f32>,
@@ -142,9 +142,9 @@ impl Session {
         o += b * steps_in * 4;
         let pace = rv_f32(a, o, n);
         o += n * 4;
-        let pre = rv_u32(a, o, n * fan);
+        let pre = rv_u32(a, o, n * fan);  // 只用来建 fan-major 副本
         o += n * fan * 4;
-        let wrec = rv_f32(a, o, n * fan);
+        let wrec = rv_f32(a, o, n * fan);  // 同上
         o += n * fan * 4;
         let pid = rv_u32(a, o, n);
         o += n * 4;
@@ -168,6 +168,15 @@ impl Session {
             pcnt[k as usize] += 1;
         }
         let recip: Vec<f32> = pcnt.iter().map(|c| 1.0f32 / (*c as f32).max(1.0)).collect();
+        // **fan-major 副本**：热循环里 `wrec/pre` 按 j 取一整行，连续访问比跨步快
+        let mut pre_t = vec![0u32; fan * n];
+        let mut wrec_t = vec![0f32; fan * n];
+        for i in 0..n {
+            for j in 0..fan {
+                pre_t[j * n + i] = pre[i * fan + j];
+                wrec_t[j * n + i] = wrec[i * fan + j];
+            }
+        }
         Session {
             n,
             b,
@@ -195,12 +204,12 @@ impl Session {
             leak,
             pace,
             w_in,
-            pre,
-            wrec,
             pid,
             nk,
             recip,
             nidx,
+            pre_t,
+            wrec_t,
             gain,
             v,
             refc,
@@ -216,131 +225,188 @@ impl Session {
 
     /// 跑 `steps_in + steps_sp` 步，把 `snaps`（B*N 每步）追加到 `out`。
     fn run(&mut self, steps_in: usize, steps_sp: usize, hist: &[u32], out: &mut Vec<u8>) {
-        let (n, b, bn) = (self.n, self.b, self.bn);
+        // **热循环**：把标量、标志、切片都提到循环外，z 先转成 f32 缓冲。
+        // 这一步不改任何算式（逐位规则 2 仍然成立），只改访问方式。
+        let Self {
+            n,
+            b,
+            bn,
+            fan,
+            gf,
+            f_target,
+            theta,
+            reset,
+            rr,
+            rho,
+            decay,
+            tgain,
+            fat_rho,
+            om_fat,
+            pown,
+            pfat,
+            pcross,
+            glocal,
+            scope_pool,
+            ref_mode,
+            gain_spont,
+            nidx_k,
+            leak,
+            pace,
+            w_in,
+            pid,
+            nk,
+            recip,
+            nidx,
+            pre_t,
+            wrec_t,
+            gain,
+            v,
+            refc,
+            z,
+            thr,
+            fat,
+            rec,
+            psum,
+            phk,
+            fsum,
+            ..
+        } = self;
+        let (n, b, bn, fan) = (*n, *b, *bn, *fan);
+        let (theta, reset, rr, rho, decay, tgain) = (*theta, *reset, *rr, *rho, *decay, *tgain);
+        let (fat_rho, om_fat, pown, pfat, pcross) = (*fat_rho, *om_fat, *pown, *pfat, *pcross);
+        let (scope_pool, gain_spont, nidx_k, nk) = (*scope_pool, *gain_spont, *nidx_k, *nk);
+        let ref_mode = *ref_mode;
         let steps = steps_in + steps_sp;
-        let inv_bk = 1.0f32 / ((b * self.nk) as f32);
+        let inv_bk = 1.0f32 / ((b * nk) as f32);
+        let mut zf = vec![0.0f32; bn];
+        let mut f_run = self.f_run;
+
         for t in 0..steps {
             let is_in = t < steps_in;
             // `_loc_k`：输入期带 (f_run/f_target)，自发期不带（run_spont 的两个循环不同）
-            let s_local = if self.glocal == 0.0 {
+            let s_local = if *glocal == 0.0 {
                 0.0f32
             } else if is_in {
-                (self.glocal * (self.f_run / self.f_target)) as f32
+                (*glocal * (f_run / *f_target)) as f32
             } else {
-                self.glocal as f32
+                *glocal as f32
             };
-            let s_field = (self.gf * (self.f_run / self.f_target)) as f32;
+            let s_field = (*gf * (f_run / *f_target)) as f32;
+            for j in 0..bn {
+                zf[j] = z[j] as f32;
+            }
 
-            for x in self.rec.iter_mut() {
+            for x in rec.iter_mut() {
                 *x = 0.0;
             }
-            for j in 0..self.fan {
-                for i in 0..n {
-                    let w = self.wrec[i * self.fan + j];
-                    let src = self.pre[i * self.fan + j] as usize;
-                    for bb in 0..b {
-                        self.rec[bb * n + i] += w * self.z[bb * n + src] as f32;
+            for j in 0..fan {
+                let wj = &wrec_t[j * n..j * n + n];
+                let pj = &pre_t[j * n..j * n + n];
+                for bb in 0..b {
+                    let base = bb * n;
+                    for i in 0..n {
+                        rec[base + i] += wj[i] * zf[base + pj[i] as usize];
                     }
                 }
             }
-            for x in self.psum.iter_mut() {
+            for x in psum.iter_mut() {
                 *x = 0.0;
             }
             for bb in 0..b {
                 for i in 0..n {
-                    self.psum[bb * self.nk + self.pid[i] as usize] += self.z[bb * n + i] as f32;
+                    psum[bb * nk + pid[i] as usize] += zf[bb * n + i];
                 }
             }
-            for j in 0..b * self.nk {
-                self.phk[j] = self.psum[j] * self.recip[j % self.nk];
+            for j in 0..b * nk {
+                phk[j] = psum[j] * recip[j % nk];
             }
-            if self.pfat > 0.0 || self.pcross > 0.0 {
-                for j in 0..b * self.nk {
-                    self.fat[j] = self.fat_rho * self.fat[j] + self.om_fat * self.phk[j];
+            if pfat > 0.0 || pcross > 0.0 {
+                for j in 0..b * nk {
+                    fat[j] = fat_rho * fat[j] + om_fat * phk[j];
                 }
             }
             let mut acc = 0.0f32;
-            for j in 0..b * self.nk {
-                acc += self.phk[j];
+            for j in 0..b * nk {
+                acc += phk[j];
             }
             let phi_g = acc * inv_bk;
             for bb in 0..b {
                 let mut s = 0.0f32;
-                for k in 0..self.nk {
-                    s += self.fat[bb * self.nk + k];
+                for k in 0..nk {
+                    s += fat[bb * nk + k];
                 }
-                self.fsum[bb] = s;
+                fsum[bb] = s;
             }
 
             for bb in 0..b {
                 let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
+                let wrow = &w_in[tok * n..tok * n + n];
+                let mut idx = bb * n;
                 for i in 0..n {
-                    let idx = bb * n + i;
-                    let fld = if self.scope_pool {
-                        self.phk[bb * self.nk + self.pid[i] as usize]
-                    } else {
-                        phi_g
-                    };
-                    let loc = if self.nidx_k > 0 {
+                    let k = pid[i] as usize;
+                    let fld = if scope_pool { phk[bb * nk + k] } else { phi_g };
+                    let loc = if nidx_k > 0 {
                         let mut acc_i = 0.0f32;
-                        for k in 0..self.nidx_k {
-                            acc_i += self.z[bb * n + self.nidx[i * self.nidx_k + k] as usize] as f32;
+                        let row = &nidx[i * nidx_k..i * nidx_k + nidx_k];
+                        for &src in row {
+                            acc_i += zf[bb * n + src as usize];
                         }
-                        acc_i / (self.nidx_k as f32)
+                        acc_i / (nidx_k as f32)
                     } else {
                         phi_g
                     };
                     let mut c = if is_in {
-                        self.w_in[tok * n + i] * self.gain[i] - s_field * fld - s_local * loc
+                        wrow[i] * gain[i] - s_field * fld - s_local * loc
                     } else {
-                        let base = self.pace[i] - (self.gf as f32) * fld - s_local * loc;
-                        if self.gain_spont {
-                            base * self.gain[i]
+                        let base = pace[i] - (*gf as f32) * fld - s_local * loc;
+                        if gain_spont {
+                            base * gain[i]
                         } else {
                             base
                         }
                     };
-                    if self.pfat > 0.0 {
-                        c = c - self.pfat * self.fat[bb * self.nk + self.pid[i] as usize];
+                    if pfat > 0.0 {
+                        c = c - pfat * fat[bb * nk + k];
                     }
-                    if self.pcross > 0.0 {
-                        c = c
-                            - self.pcross
-                                * (self.fsum[bb] - self.fat[bb * self.nk + self.pid[i] as usize]);
+                    if pcross > 0.0 {
+                        c = c - pcross * (fsum[bb] - fat[bb * nk + k]);
                     }
-                    if self.pown > 0.0 {
-                        c = c - self.pown * self.phk[bb * self.nk + self.pid[i] as usize];
+                    if pown > 0.0 {
+                        c = c - pown * phk[bb * nk + k];
                     }
-                    let nv = self.leak[i] * self.v[idx] + c + self.rec[idx]
-                        - self.z[idx] as f32 * self.reset;
-                    let fresh = if self.ref_mode == 1 {
-                        if nv > (self.theta + self.thr[idx]) {
+                    let nv = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                    let fresh = if ref_mode == 1 {
+                        if nv > (theta + thr[idx]) {
                             1.0f32
                         } else {
                             0.0f32
                         }
-                    } else if (nv - self.theta) / self.theta > 0.0f32 {
+                    } else if (nv - theta) / theta > 0.0f32 {
                         1.0f32
                     } else {
                         0.0f32
                     };
-                    let nz = if self.refc[idx] > 0.0f32 { 0.0f32 } else { fresh };
-                    if self.ref_mode == 1 {
-                        self.thr[idx] = self.decay * self.thr[idx] + self.tgain * nz;
+                    let nz = if refc[idx] > 0.0f32 { 0.0f32 } else { fresh };
+                    if ref_mode == 1 {
+                        thr[idx] = decay * thr[idx] + tgain * nz;
                     }
-                    self.refc[idx] = (self.refc[idx] + self.rr * nz - self.rho).clamp(0.0, self.rr);
-                    self.v[idx] = nv;
-                    self.z[idx] = if nz != 0.0 { 1 } else { 0 };
-                    out.push(self.z[idx]);
+                    refc[idx] = (refc[idx] + rr * nz - rho).clamp(0.0, rr);
+                    v[idx] = nv;
+                    z[idx] = if nz != 0.0 { 1 } else { 0 };
+                    idx += 1;
                 }
+                // 整批一次写入（避免逐元素 push 的容量检查）
+                out.extend_from_slice(&z[bb * n..bb * n + n]);
             }
-            let mut zc = 0u32;
+            // **计数必须在更新之后**（f_run 用的是本步的新发放，不是上一步的）
+            let mut zc: u32 = 0;
             for j in 0..bn {
-                zc += self.z[j] as u32;
+                zc += z[j] as u32;
             }
             let m = (zc as f32) / (bn as f32);
-            self.f_run = 0.9f64 * self.f_run + 0.1f64 * (m as f64);
+            f_run = 0.9f64 * f_run + 0.1f64 * (m as f64);
         }
+        self.f_run = f_run;
     }
 
     fn push_state(&self, out: &mut Vec<u8>) {
