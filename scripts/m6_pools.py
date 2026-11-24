@@ -220,6 +220,7 @@ def run_spont(
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
+    phase_axis: int = 0,  # 0 = 实部与虚部都动（现状）；1 = **只动虚部**（保住驱动）
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
@@ -700,6 +701,10 @@ def run_spont(
                         _d = torch.where(_d.abs() >= float(phase_select), _d, torch.zeros_like(_d))
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                    if int(phase_axis) == 1:
+                        # **只动虚部**（2026-11-25 第五改）：实部原样 ⇒ 驱动
+                        # `Re(inp·e^{iθ})` 不被削，池不会因为旋转而失活。
+                        _gpx = torch.ones_like(_gpx)
                 elif int(inverse_phase) == 4:
                     # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
                     # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
@@ -1048,6 +1053,10 @@ def run_spont(
                         _d = torch.where(_d.abs() >= float(phase_select), _d, torch.zeros_like(_d))
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                    if int(phase_axis) == 1:
+                        # **只动虚部**（2026-11-25 第五改）：实部原样 ⇒ 驱动
+                        # `Re(inp·e^{iθ})` 不被削，池不会因为旋转而失活。
+                        _gpx = torch.ones_like(_gpx)
                 elif int(inverse_phase) == 4:
                     # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
                     # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
