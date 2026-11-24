@@ -139,7 +139,7 @@ def main() -> int:
         omega = torch.randn(N, generator=g) * 0.02
         pid = net[3]
         for a in ALPHAS:
-            kw = dict(omega=omega, inverse_phase=0 if a == 0.0 else 5, phase_gain=a)
+            kw = {"omega": omega, "inverse_phase": 0 if a == 0.0 else 5, "phase_gain": a}
             rates, snaps, _ = run_spont(
                 seed,
                 0.5,
@@ -160,15 +160,15 @@ def main() -> int:
             pl = plv_matrix(snaps, pid, K)
             pairs = [float(pl[i, j]) for i in range(K) for j in range(K) if i < j]
             rows.setdefault(a, []).append(
-                dict(
-                    seed=seed,
-                    plv=st.median(pairs),
-                    align=pool_align(snaps, pid, K),
-                    R=vec_strength(snaps),
-                    firing=float(rates.mean()),
-                    D=dim(snaps),
-                    valid=valid,
-                )
+                {
+                    "seed": seed,
+                    "plv": st.median(pairs),
+                    "align": pool_align(snaps, pid, K),
+                    "R": vec_strength(snaps),
+                    "firing": float(rates.mean()),
+                    "D": dim(snaps),
+                    "valid": valid,
+                }
             )
     base = {r["seed"]: r for r in rows[0.0]}
     print("α     种子   R_pool   R       发放     D       | 对齐比  R比  发放比")
