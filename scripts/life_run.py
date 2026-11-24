@@ -2178,6 +2178,19 @@ def main() -> int:
         "想让能量成为真约束，把它调到**低于**她的实际发放。默认 0.08 = 旧行为逐位不变",
     )
     ap.add_argument(
+        "--pool-tau-kappa",
+        type=float,
+        default=0.0,
+        help="**按池自适应的 τ**（2026-11-25 实测：4 池合格率 6/30 → 28/30）。"
+        "0 = 关（默认）；建议 0.5。目标发放见 --pool-tau-target。",
+    )
+    ap.add_argument(
+        "--pool-tau-target",
+        type=float,
+        default=0.06,
+        help="按池自适应 τ 的每池目标发放（默认 0.06）",
+    )
+    ap.add_argument(
         "--field-e-couple",
         type=int,
         default=1,
@@ -5189,6 +5202,10 @@ def main() -> int:
                     pool_fat=float(args.pool_fat),
                     pool_own=float(args.pool_own),
                     pool_fat_rho=float(args.pool_rho),
+                # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
+                liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
+                liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
+                liquid_target=float(getattr(args, "pool_tau_target", 0.06)),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                     # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
