@@ -24,7 +24,7 @@
 | `arousal` | `0.35·状态机 + 0.35·min(1, firing_var/0.05) + 0.30·min(1, multi/8)` | 状态机/发放方差/多峰维 |
 | `valence_base` | `valence` 的 EMA（`0.995·b + 0.005·v`，τ≈200 纪元） | 历史慢变量 |
 | `trauma` | `min(0, valence_base)`（负基线深度） | 同上 |
-| `mind_state` 新增 `oscillating` | 近 7 纪元 ΔD 中 ≥4 次 |ΔD|≥0.3 且方向反复 ≥3 次 | D 窗口 |
+| `mind_state` 新增 `oscillating` | 近 7 纪元 ΔD 中 ≥4 次 \|ΔD\|≥0.3 且方向反复 ≥3 次 | D 窗口 |
 
 **所有系数都是仪器常数（`law=instrument`），未标定。** 这不是缺陷——它们是
 "先把量记下来"的那一步；下面的判据决定它们能不能升级成机制。

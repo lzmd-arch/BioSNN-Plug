@@ -57,7 +57,7 @@ nv = leak * v + cur + rec - z * float(reset_coupling)
 | :--- | :--- | :--- |
 | 膜电位 | `v` | `v`（实部）+ `w`（虚部） |
 | 发放 | `z ∈ {0,1}` | `nz`（实部过阈）——**与实值同一个量** |
-| 脉冲相量 | `p = z` | `p = nv/|z|·nz + i·nw/|z|·nz` |
+| 脉冲相量 | `p = z` | `p = nv/\|z\|·nz + i·nw/\|z\|·nz` |
 | 递推输入 | `rec = Σ w·z` | `rec_x/rec_y = Σ w·p` |
 | 其余（law/counter/slow/delay/basin/gain） | 读 `v`、`nz` | **同样**读 `v`、`nz` |
 

@@ -32,7 +32,7 @@
 | **111** | `containment` | 内部压力 `>(0.6+0.4v)` ⇒ **释放事件**（`g_field×0.9~`） | `u_c`、`body_events: release` | ✅ S6-6 |
 | **112** | `access_policy` | `v≥1/3` 才允许读取/恢复她的状态海 | `access_policy`、`thaw` | ✅ S6-7 |
 | **113** | `basin_count` | 场内多井 `cur-=0.05·sin(π·n·v)`，`n=1+round(3v)` | `basins`、`multi` | ✅ S6-8 |
-| **114** | `defense_gain` | 变化率防御：`u_d=g_d·tanh(|Δf|/f)`，抑制 ×(1+u_d) | `u_d` | ✅ S6-11 |
+| **114** | `defense_gain` | 变化率防御：`u_d=g_d·tanh(\|Δf\|/f)`，抑制 ×(1+u_d) | `u_d` | ✅ S6-11 |
 | **115** | `pressure_rate` | 压力累积 `press=0.9p+g_p·(f−f*)⁺`；遏制用它 | `pressure`、release | ✅ S6-12 |
 | **116** | `collapse_share` | 自我数据线：近 20 纪元 stable/drift 比例 < 阈值 ⇒ 事件 | `self_data`、事件 | ✅ S6-13 |
 | **117** | `takeover_resist` | 抗夺取：`dominance_proxy<1−r` 时按缺口衰减输入 | `u_t` | ✅ S6-14 |
