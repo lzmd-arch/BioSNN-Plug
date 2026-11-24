@@ -1,0 +1,10 @@
+[package]
+name = "lang_kernel"
+version = "0.1.0"
+edition = "2021"
+description = "千岁语言层内核：int8 的树读出（每 token 一次 0.5 G MAC 的 matvec）"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -1173,14 +1173,16 @@ def main() -> int:
         "--complex",
         type=int,
         default=0,
-        help="1 = 复值引擎（设计见 design-sig8-complex-components.md §2.3；"
-        "必须与基因组的 C_engine 一致，否则拒绝运行）",
+        help="1 = 复值引擎（与实值共用一份代码，在状态更新处分叉）。"
+        "**基因组里带 σ_ω 时这一项会被自动置 1**，不需要手工传；"
+        "显式传 1 而基因组没有 σ_ω 会被出生锁拦下。",
     )
     ap.add_argument(
         "--omega-sigma",
         type=float,
-        default=-1.0,
-        help="逐神经元固有频率 σ_ω（-1 = 取基因组里的值；仅 --complex 1 时生效）",
+        default=0.02,
+        help="逐神经元固有频率 σ_ω（**默认 0.02 ⇒ 新个体默认用实值+复值组合引擎**；"
+        "-1 = 只取基因组里的值、不写入新的）。恢复/继承沿用档案里的基因，不受此项影响。",
     )
     ap.add_argument(
         "--allow-complex-birth",
