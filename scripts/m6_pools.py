@@ -43,6 +43,103 @@ G_FIELD = 1.0
 B_BATCH = 32
 
 
+def _dims4d(n: int) -> tuple[int, int, int, int]:
+    """把 N 分解成四个尽量接近的因子（N=1024 → 4×4×8×8）。"""
+    best = None
+    for a in range(2, 17):
+        if n % a:
+            continue
+        for b in range(2, 17):
+            if (n // a) % b:
+                continue
+            for c in range(2, 17):
+                if (n // a // b) % c:
+                    continue
+                d = n // a // b // c
+                if d < 2:
+                    continue
+                spread = max(a, b, c, d) / min(a, b, c, d)
+                if best is None or spread < best[0]:
+                    best = (spread, (a, b, c, d))
+    return best[1] if best else (2, 2, 2, n // 8)
+
+
+def build_pools_4d(
+    seed: int,
+    dev: str,
+    K: int = 1,
+    beta: float = 0.0,
+    p_long: float = 0.0,
+    dims: tuple[int, int, int, int] | None = None,
+    r: int = 2,
+):
+    """**四维环面上的接线**（2026-11-25 用户提案：拓扑 4 维、内外互通）。
+
+    与 `build_pools` 的唯一差别是**邻域的定义**：坐标从 2 维变成 4 维，
+    每个轴都在环面上回绕 ⇒ "内"与"外"通过第四个轴直接相连。
+    `dims` 默认由 N 自动分解（N=1024 → 4×4×8×8）；`r` 是四维半径（r=2 时 80 个候选）。
+
+    池号按**后两个轴**分成 K 份（inner/outer × 另一轴），因此"池"在 4 维里是相邻的块。
+    """
+    a, b, c, d4 = dims or _dims4d(N)
+    assert a * b * c * d4 == N, f"dims {dims} 与 N={N} 不符"
+    dev_t = lambda t: t.to(dev)  # noqa: E731
+    gen = torch.Generator().manual_seed(seed)
+    idx = torch.arange(N)
+    c0 = idx % a
+    c1 = (idx // a) % b
+    c2 = (idx // (a * b)) % c
+    c3 = (idx // (a * b * c)) % d4
+    offs = [
+        (o0, o1, o2, o3)
+        for o0 in range(-r, r + 1)
+        for o1 in range(-r, r + 1)
+        for o2 in range(-r, r + 1)
+        for o3 in range(-r, r + 1)
+        if 0 < (o0 * o0 + o1 * o1 + o2 * o2 + o3 * o3) <= r * r
+    ]
+    C = len(offs)
+    oo = dev_t(torch.tensor(offs, dtype=torch.float32))
+    dist = oo.pow(2).sum(1).sqrt()
+    lin = torch.empty((N, C), dtype=torch.long, device=dev)
+    for k, (o0, o1, o2, o3) in enumerate(offs):
+        lin[:, k] = (
+            ((c3 + o3) % d4) * (a * b * c)
+            + ((c2 + o2) % c) * (a * b)
+            + ((c1 + o1) % b) * a
+            + ((c0 + o0) % a)
+        )
+    dist2 = dist.unsqueeze(0).expand(N, C)
+    w = torch.exp(-dist2 / 4.0)
+    score = w * (1.0 + 0.5 * torch.rand(N, C, generator=gen).to(dev))
+    pid4 = ((c3 >= d4 // 2).long() + 2 * (c2 >= c // 2).long()).to(dev)
+    if K == 1:
+        pid4 = torch.zeros_like(pid4)
+    elif K == 2:
+        pid4 = (c3 >= d4 // 2).long().to(dev)
+    elif K == 8:
+        pid4 = (
+            (c3 >= d4 // 2).long()
+            + 2 * (c2 >= c // 2).long()
+            + 4 * (c1 >= b // 2).long()
+        ).to(dev)
+    if beta > 0.0 and K > 1:
+        same = pid4.unsqueeze(1) == pid4[lin]
+        score = score * torch.where(same, 1.0 + beta, 1.0)
+    idx_top = score.topk(DEG, dim=1).indices
+    pre = lin.gather(1, idx_top)
+    if p_long > 0.0:
+        nl = max(1, round(DEG * p_long))
+        far = (dist2 > float(r)).float()
+        rnd = torch.rand(N, C, generator=gen).to(dev) * far
+        far_idx = rnd.topk(nl, dim=1).indices
+        pre[:, -nl:] = lin.gather(1, far_idx)
+    wrec = torch.rand(N, DEG, generator=gen).to(dev)
+    wrec = wrec * (1.2 / wrec.sum(1, keepdim=True))
+    w_in = (torch.randn(V, N, generator=gen) / N**0.5).to(dev)
+    return w_in, pre, wrec, pid4
+
+
 def pool_id(dev: str, K: int):
     """连续空间分区。K=1/2/4/8，池大小均分。"""
     idx = torch.arange(N)
