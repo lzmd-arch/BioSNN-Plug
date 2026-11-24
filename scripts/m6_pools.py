@@ -221,6 +221,7 @@ def run_spont(
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
     phase_axis: int = 0,  # 0 = 实部与虚部都动（现状）；1 = **只动虚部**（保住驱动）
+    phase_compensate: int = 0,  # 1 = 旋转后按 1/cos δ **放大输入**（驱动补齐；代价另行记账）
     w_start: torch.Tensor | None = None,
     w_out: list | None = None,
     phasor_out: list | None = None,
@@ -701,6 +702,13 @@ def run_spont(
                         _d = torch.where(_d.abs() >= float(phase_select), _d, torch.zeros_like(_d))
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                    if int(phase_compensate) == 1:
+                        # **补偿**（2026-11-25 用户提案）：旋转后按 1/cos δ 放大，
+                        # 让 `Re(inp·e^{-iδ})` 回到原值（对齐时精确；失配时是放大）。
+                        # 这份"多出来的功"不在动力学里白给——调用方按 Σ|Δ| 记到端粒/账本上。
+                        _k5 = 1.0 / _d.cos().clamp(min=0.25)  # (B,K)
+                        _gpx = _gpx * _k5[:, pid]
+                        _gpy = _gpy * _k5[:, pid]
                     if int(phase_axis) == 1:
                         # **只动虚部**（2026-11-25 第五改）：实部原样 ⇒ 驱动
                         # `Re(inp·e^{iθ})` 不被削，池不会因为旋转而失活。
@@ -1053,6 +1061,13 @@ def run_spont(
                         _d = torch.where(_d.abs() >= float(phase_select), _d, torch.zeros_like(_d))
                     _c5, _s5 = torch.cos(_d), -torch.sin(_d)
                     _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                    if int(phase_compensate) == 1:
+                        # **补偿**（2026-11-25 用户提案）：旋转后按 1/cos δ 放大，
+                        # 让 `Re(inp·e^{-iδ})` 回到原值（对齐时精确；失配时是放大）。
+                        # 这份"多出来的功"不在动力学里白给——调用方按 Σ|Δ| 记到端粒/账本上。
+                        _k5 = 1.0 / _d.cos().clamp(min=0.25)  # (B,K)
+                        _gpx = _gpx * _k5[:, pid]
+                        _gpy = _gpy * _k5[:, pid]
                     if int(phase_axis) == 1:
                         # **只动虚部**（2026-11-25 第五改）：实部原样 ⇒ 驱动
                         # `Re(inp·e^{iθ})` 不被削，池不会因为旋转而失活。
