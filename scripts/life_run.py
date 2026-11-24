@@ -2178,6 +2178,13 @@ def main() -> int:
         "想让能量成为真约束，把它调到**低于**她的实际发放。默认 0.08 = 旧行为逐位不变",
     )
     ap.add_argument(
+        "--field-e-couple",
+        type=int,
+        default=1,
+        help="1 = **账本 E 调制全局场增益**（旧行为：g_field × (1 + 2(1−E))）；"
+        "0 = 断开（场强只由基因组给）。用户的判断：真实世界的代价只有电，电不构成约束。",
+    )
+    ap.add_argument(
         "--metab-v2",
         type=int,
         default=0,
@@ -4460,7 +4467,11 @@ def main() -> int:
         if sig6 is not None:
             # **器 107 主导权**：自模型项的权重由她的基因给（0.5–1.5）。
             g_local_eff = g_local_eff * (0.5 + float(sig6["dominance_gain"]))
-        if args.metab_v2:
+        if int(getattr(args, "field_e_couple", 1)) == 0:
+            # **断开 E → 场增益的耦合**（2026-11-25 用户提醒：真实世界的代价只有电，
+            # 而电不构成约束 ⇒ 账本不该改动她的场强）。关掉后场强只由基因组给。
+            g_field_eff = sig_p["g_field"]
+        elif args.metab_v2:
             # **双向**稳态反馈：低于工作点就减弱抑制，高于就加强。
             # `E` 只调回路增益（饿的时候更不容忍偏离），**不决定方向**。
             # **不能叫 `dev`**：那是设备名，会被遮蔽成浮点（当场炸过一次）。
