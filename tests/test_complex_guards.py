@@ -204,3 +204,32 @@ def test_sig8_mapping_is_pinned() -> None:
     assert m["conv_radius"] == 6 and m["conv_gain"] == -0.4
     assert m["counter_gain"] == 0.6 and m["counter_lag"] == 4
     assert m["aniso"] == 0.7 and abs(m["basin_depth"] - 0.1) < 1e-12
+
+
+# ---- G8：池间相位装置（IR-3-3：α=0 必须逐位等于不开）------------------------
+def test_pool_phase_zero_gain_is_bitwise_off() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    om = _make_omega(613, 0.02)
+    kw = dict(
+        t_hist=8,
+        t_spont=16,
+        record_len=16,
+        hist_in=hist,
+        net=net,
+        omega=om,
+    )
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.0, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+def test_pool_phase_changes_dynamics_when_on() -> None:
+    """α>0 且 K>1 时必须真的改变动力学（否则装置是死的）。"""
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    om = _make_omega(613, 0.02)
+    kw = dict(t_hist=8, t_spont=16, record_len=16, hist_in=hist, net=net, omega=om)
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.5, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
+    assert not torch.equal(a[1], b[1])

@@ -385,7 +385,7 @@ def run_spont(
     # 用她自己脉冲相量的滑动平均估计每个神经元的系统性相位 φ_i，输入按 e^{-iφ_i} 反向转。
     # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
     _gpx, _gpy = 1.0, 0.0
-    _use_phase = int(inverse_phase) in (2, 3, 4)
+    _use_phase = int(inverse_phase) in (2, 3, 4, 5)
     _zema = torch.zeros(N, dtype=torch.complex64, device=dev) if int(inverse_phase) == 2 else None
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
@@ -678,7 +678,19 @@ def run_spont(
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:
-                if int(inverse_phase) == 4:
+                if int(inverse_phase) == 5:
+                    # **mode 5（2026-11-25，IR-3）：只动池间相对相位**。
+                    # φ_k = arg⟨v+iw⟩_k；δ_k = α(φ_k − φ̄)；按 e^{-iδ_k} 旋。
+                    # α=0 ⇒ 全部 δ=0 ⇒ e^0−1=0 ⇒ **与不开逐位相同**（IR-3-3 的守卫）。
+                    _pc5 = torch.complex(v, w) @ onehot.to(torch.complex64)  # (B,K) 每池平均相量
+                    _ang = torch.angle(_pc5)  # (B,K)
+                    _bar = torch.angle(
+                        torch.complex(torch.cos(_ang), torch.sin(_ang)).mean(1, keepdim=True)
+                    )  # (B,1) 圆均值
+                    _d = (_ang - _bar) * float(phase_gain)  # (B,K)
+                    _c5, _s5 = torch.cos(_d), -torch.sin(_d)
+                    _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                elif int(inverse_phase) == 4:
                     # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
                     # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
                     _ph = torch.atan2(w.mean(), v.mean())
@@ -1006,7 +1018,19 @@ def run_spont(
             pxs = nv / _mag * nz
             pys = nw / _mag * nz
             if _use_phase:
-                if int(inverse_phase) == 4:
+                if int(inverse_phase) == 5:
+                    # **mode 5（2026-11-25，IR-3）：只动池间相对相位**。
+                    # φ_k = arg⟨v+iw⟩_k；δ_k = α(φ_k − φ̄)；按 e^{-iδ_k} 旋。
+                    # α=0 ⇒ 全部 δ=0 ⇒ e^0−1=0 ⇒ **与不开逐位相同**（IR-3-3 的守卫）。
+                    _pc5 = torch.complex(v, w) @ onehot.to(torch.complex64)  # (B,K) 每池平均相量
+                    _ang = torch.angle(_pc5)  # (B,K)
+                    _bar = torch.angle(
+                        torch.complex(torch.cos(_ang), torch.sin(_ang)).mean(1, keepdim=True)
+                    )  # (B,1) 圆均值
+                    _d = (_ang - _bar) * float(phase_gain)  # (B,K)
+                    _c5, _s5 = torch.cos(_d), -torch.sin(_d)
+                    _gpx, _gpy = _c5[:, pid], _s5[:, pid]  # (B,N)
+                elif int(inverse_phase) == 4:
                     # **mode 4（2026-11-24）：瞬时场相位**——直接取当前状态均值相量的相位，
                     # 不做脉冲 EMA（AMEND-15 怀疑 EMA 在锁相态上把 φ 抹平）。
                     _ph = torch.atan2(w.mean(), v.mean())
