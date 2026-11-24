@@ -247,3 +247,16 @@ def test_pool_phase_select_still_off_at_zero_gain() -> None:
     )
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G10：夹幅度在 α=0 时仍是"关" -------------------------------------------
+def test_pool_phase_clip_still_off_at_zero_gain() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    om = _make_omega(613, 0.02)
+    kw = {"t_hist": 8, "t_spont": 32, "record_len": 32, "hist_in": hist, "net": net, "omega": om}
+    a = run_spont(
+        613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=5, phase_gain=0.0, phase_clip=0.1, **kw
+    )
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_phase=0, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
