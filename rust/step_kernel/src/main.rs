@@ -338,6 +338,95 @@ impl Session {
                 fsum[bb] = s;
             }
 
+            let simple = pown == 0.0 && pfat == 0.0 && pcross == 0.0 && nidx_k == 0 && !scope_pool;
+            // **最快路径**（2026-11-25 第三层）：`simple` 且 `ref_mode=0`（life_run 默认）时，
+            // 状态数组的索引全部在 `0..n` 内（由 `n` 与切片长度保证），用裸指针去掉边界检查。
+            // 算术与安全路径**逐字同形**；逐位对拍（14/16 + 3/3）是这条 unsafe 的守卫。
+            let simplest = pown == 0.0
+                && pfat == 0.0
+                && pcross == 0.0
+                && nidx_k == 0
+                && !scope_pool
+                && ref_mode == 0;
+            if simplest {
+                for bb in 0..b {
+                    let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
+                    let wrow = &w_in[tok * n..tok * n + n];
+                    let base = bb * n;
+                    // SAFETY: `base + n <= bn`（bb < b），所有下标 < n ⇒ 全部在切片内。
+                    unsafe {
+                        let vp = v.as_mut_ptr().add(base);
+                        let rp = refc.as_mut_ptr().add(base);
+                        let zp = z.as_mut_ptr().add(base);
+                        let cp = rec.as_ptr().add(base);
+                        for i in 0..n {
+                            let c = if is_in {
+                                wrow[i] * gain[i] - s_field * phi_g - s_local * phi_g
+                            } else {
+                                let b0 = pace[i] - *gf as f32 * phi_g - s_local * phi_g;
+                                if gain_spont {
+                                    b0 * gain[i]
+                                } else {
+                                    b0
+                                }
+                            };
+                            let zi = *zp.add(i);
+                            let nv = leak[i] * *vp.add(i) + c + *cp.add(i) - zi as f32 * reset;
+                            let fresh = if (nv - theta) / theta > 0.0f32 {
+                                1.0f32
+                            } else {
+                                0.0f32
+                            };
+                            let nz = if *rp.add(i) > 0.0f32 { 0.0f32 } else { fresh };
+                            *rp.add(i) = (*rp.add(i) + rr * nz - rho).clamp(0.0, rr);
+                            *vp.add(i) = nv;
+                            *zp.add(i) = if nz != 0.0 { 1 } else { 0 };
+                        }
+                    }
+                    out.extend_from_slice(&z[base..base + n]);
+                }
+            } else if simple {
+                // `fld` 与 `loc` 都退化成 `phi_g`，逐神经元不再查 `pid`/`nidx`；
+                // 算术与慢路径**逐字同形**（仍是两次减法），只去掉查表。
+                for bb in 0..b {
+                    let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
+                    let wrow = &w_in[tok * n..tok * n + n];
+                    let mut idx = bb * n;
+                    for i in 0..n {
+                        let c = if is_in {
+                            wrow[i] * gain[i] - s_field * phi_g - s_local * phi_g
+                        } else {
+                            let base = pace[i] - (*gf as f32) * phi_g - s_local * phi_g;
+                            if gain_spont {
+                                base * gain[i]
+                            } else {
+                                base
+                            }
+                        };
+                        let nv = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                        let fresh = if ref_mode == 1 {
+                            if nv > (theta + thr[idx]) {
+                                1.0f32
+                            } else {
+                                0.0f32
+                            }
+                        } else if (nv - theta) / theta > 0.0f32 {
+                            1.0f32
+                        } else {
+                            0.0f32
+                        };
+                        let nz = if refc[idx] > 0.0f32 { 0.0f32 } else { fresh };
+                        if ref_mode == 1 {
+                            thr[idx] = decay * thr[idx] + tgain * nz;
+                        }
+                        refc[idx] = (refc[idx] + rr * nz - rho).clamp(0.0, rr);
+                        v[idx] = nv;
+                        z[idx] = if nz != 0.0 { 1 } else { 0 };
+                        idx += 1;
+                    }
+                    out.extend_from_slice(&z[bb * n..bb * n + n]);
+                }
+            } else {
             for bb in 0..b {
                 let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
                 let wrow = &w_in[tok * n..tok * n + n];
@@ -397,6 +486,7 @@ impl Session {
                 }
                 // 整批一次写入（避免逐元素 push 的容量检查）
                 out.extend_from_slice(&z[bb * n..bb * n + n]);
+            }
             }
             // **计数必须在更新之后**（f_run 用的是本步的新发放，不是上一步的）
             let mut zc: u32 = 0;
