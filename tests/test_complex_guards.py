@@ -306,3 +306,13 @@ def test_liquid_ltc_zero_eta_is_bitwise_off() -> None:
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, liquid_tau=0.0, liquid_mode=2, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G15：按池自适应 τ 在 κ=0 时逐位等于不传 ------------------------------
+def test_pool_tau_zero_kappa_is_bitwise_off() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {"t_hist": 8, "t_spont": 32, "record_len": 32, "hist_in": hist, "net": net}
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, liquid_mode=3, liquid_kappa=0.0, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
