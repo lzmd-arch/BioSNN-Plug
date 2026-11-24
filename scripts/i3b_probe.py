@@ -1,0 +1,79 @@
+"""I-3b 剂量搜索：慢抑制的幅度（预注册见 research/sel/prereg-i3b-dose.md）。
+
+只给曲线，不设通过线：发放 / 真实族核秩 / 同世界核秩 随 `inh_gain` 的变化。
+机体与探针配置与 I-3 首测逐项相同，只改 `inh_gain`。
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+import torch
+
+from scripts.hist_families import make_family_hist
+from scripts.m6_pools import build_pools, run_spont
+
+torch.set_num_threads(1)
+
+K, SEED, T = 4, 613, 512
+GAINS = (0.0, 0.02, 0.05, 0.10, 0.20)
+TAU = 20.0
+
+
+def rank_of(net, same: bool, gain: float) -> tuple[float, float, float]:
+    """关掉别的装置、只留慢抑制；返回 (核秩, 非对角质量, 平均发放)。"""
+    means, fires = [], []
+    for fam in range(8):
+        dom = 0 if same else fam % 8
+        hist = make_family_hist(dom, 1000 + fam, 32, 4, "cpu", conc=0.7)
+        rates, _, _ = run_spont(
+            SEED,
+            0.5,
+            0,
+            1.0,
+            0.02,
+            "cpu",
+            K,
+            t_hist=32,
+            t_spont=T,
+            record_len=256,
+            hist_in=hist,
+            net=net,
+            inh_gain=gain,
+            inh_tau=TAU,
+        )
+        means.append(rates.mean(0))
+        fires.append(float(rates.mean()))
+    M = torch.stack(means)
+    Mn = M / M.norm(dim=1, keepdim=True).clamp(min=1e-9)
+    G = Mn @ Mn.T
+    ev = torch.linalg.svdvals(G).clamp(min=0)
+    rank = float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
+    off = float(G[~torch.eye(8, dtype=torch.bool)].abs().mean())
+    return rank, off, float(sum(fires) / len(fires))
+
+
+def main() -> int:
+    net = build_pools(SEED, "cpu", K, 0.0)
+    print("gain   发放     真实族秩  同世界秩  族间相似")
+    rows = []
+    for g in GAINS:
+        rk, off, fire = rank_of(net, False, g)
+        sk, _, _ = rank_of(net, True, g)
+        flag = "" if 0.01 <= fire <= 0.20 else "  ⚠ 出带"
+        nan = " ⚠ NaN" if (rk != rk or fire != fire) else ""
+        print(f"{g:4.2f}  {fire:.4f}   {rk:6.2f}    {sk:6.2f}   {off:.3f}{flag}{nan}")
+        rows.append({"gain": g, "firing": fire, "rank": rk, "same_rank": sk, "off": off})
+    d_rank = [r["rank"] - rows[0]["rank"] for r in rows]
+    d_same = [r["same_rank"] - rows[0]["same_rank"] for r in rows]
+    print("\ngain  Δ真实族  Δ同世界  Δ(真实−同世界)")
+    for r, a, b in zip(rows, d_rank, d_same):
+        print(f"{r['gain']:4.2f}  {a:+7.2f}  {b:+7.2f}  {a - b:+7.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
