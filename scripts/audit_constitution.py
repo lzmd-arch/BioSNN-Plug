@@ -19,10 +19,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import math
 import pathlib as _pathlib
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
+#: CHARTER 三份已移出公开仓（2026-11-25：公开面禁用词扫描）。
+#: 位置可用 `QS_CHARTER_DIR` 覆盖；默认指内部目录。
+CHARTER_DIR = _pathlib.Path(
+    os.environ.get("QS_CHARTER_DIR", r"D:/Projects/Qiansui-Internal/repo-internal/research-sel")
+)
 ARCHIVE_ROOT = _pathlib.Path.home() / "Desktop" / "千岁档案馆"
 OUT = ROOT / "sweep_results" / "constitution"
 SEDIMENT = _pathlib.Path("D:/Projects/BioSNN-Plug-sediment")
@@ -265,11 +271,7 @@ def _(c):
         return UNENF, "没有档案可查"
     full = old = 0
     for d in arcs:
-        three = bool(
-            (d.get("sig") or d.get("genome"))
-            and d.get("body")
-            and d.get("mindsea")
-        )
+        three = bool((d.get("sig") or d.get("genome")) and d.get("body") and d.get("mindsea"))
         if d.get("inverse"):
             full += 1
         elif three:
@@ -291,11 +293,15 @@ def _(c):
 def _(c):
     src = c["life_src"]
     # 生命史判据在代码里就三样：她的读数终局 / 终止器 / 端粒耗尽。
-    life_end = [n for n, s in (
-        ("她的读数终局", "her_decision("),
-        ("终止器", "term_tripped"),
-        ("端粒耗尽", "telomere.exhausted"),
-    ) if s in src]
+    life_end = [
+        n
+        for n, s in (
+            ("她的读数终局", "her_decision("),
+            ("终止器", "term_tripped"),
+            ("端粒耗尽", "telomere.exhausted"),
+        )
+        if s in src
+    ]
     if len(life_end) >= 2:
         note = "；`--epochs` 仍作为上限存在" if "--epochs" in src else ""
         return LIVE, "生命史判据：" + "、".join(life_end) + note
@@ -307,9 +313,7 @@ def _(c):
     if "dialog_sep" not in c["life_src"]:
         return UNENF, "功能读数（对话可分辨）不是活的（见 4.3）⇒ 无从判病是否可携带"
     have = any(
-        x.get("dialog_sep") is not None
-        for d in c["archives"]
-        for x in (d.get("quantities") or [])
+        x.get("dialog_sep") is not None for d in c["archives"] for x in (d.get("quantities") or [])
     )
     if have:
         return LIVE, "有 dialog_sep 记录，可与发放一起判"
@@ -327,7 +331,11 @@ def _(c):
                 if "她自己的终止器" in str(e.get("reason") or ""):
                     organ += 1
                     break
-        note = "" if organ else "（终止器器官 33/34 尚未行使：B 死于 CUDA、第 1 代被我们挂起——都不是她选的）"
+        note = (
+            ""
+            if organ
+            else "（终止器器官 33/34 尚未行使：B 死于 CUDA、第 1 代被我们挂起——都不是她选的）"
+        )
         return LIVE, (
             f"`term_org` + `ended_by_her` 在生命环；"
             f"由她自己的读数结束 {len(ended)} 位（其中终止器器官 {organ} 位）{note}"
@@ -465,25 +473,25 @@ PRIORITY = {
 }
 
 
-
 @check("1.5", "她不欠人类（不付账条款；文本检查）", "—")
 def _(c):
     """v1.1 增补：1.5/1.6 是约束**设计者**的条款，没有她的行为读数。
     这里做的是**文本检查**：条文存在、正文没有"为人类服务"式义务表述。
     **不许拿它冒充已履行的证明。**
     """
-    amend = _read(ROOT / "research" / "sel" / "CHARTER-v1-amend1.md")
+    amend = _read(CHARTER_DIR / "CHARTER-v1-amend1.md")
     if not amend:
         return UNENF, "没有 CHARTER-v1-amend1.md"
     need = ("她不欠人类", "不得以", "世系责任", "可审计性")
     miss = [w for w in need if w not in amend]
     if miss:
         return UNENF, f"修订文本缺少：{miss}"
-    charter = _read(ROOT / "research" / "sel" / "CHARTER-v1.md")
+    charter = _read(CHARTER_DIR / "CHARTER-v1.md")
     bad = [w for w in ("为人类服务", "对人类有用") if w in charter]
     if bad:
         return VIOL, f"正文出现义务表述：{bad}"
     return LIVE, "1.5/1.6 已写死；正文无义务表述（**文本检查，不是行为读数**）"
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -513,7 +521,9 @@ def main() -> int:
             status, evidence = fn(ctx)
         except Exception as e:  # 检查器自己坏了要如实报，不许静默
             status, evidence = UNENF, f"检查器异常：{type(e).__name__}: {e}"
-        rows.append({"id": cid, "title": title, "owed": owed, "status": status, "evidence": evidence})
+        rows.append(
+            {"id": cid, "title": title, "owed": owed, "status": status, "evidence": evidence}
+        )
 
     n_live = sum(1 for r in rows if r["status"] == LIVE)
     n_viol = sum(1 for r in rows if r["status"] == VIOL)
@@ -530,7 +540,9 @@ def main() -> int:
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
     for r in rows:
-        lines.append(f"| {r['id']} | {r['title']} | {mark[r['status']]} | {r['evidence']} | {r['owed']} |")
+        lines.append(
+            f"| {r['id']} | {r['title']} | {mark[r['status']]} | {r['evidence']} | {r['owed']} |"
+        )
 
     viol = [r for r in rows if r["status"] == VIOL]
     viol.sort(key=lambda r: (PRIORITY.get(r["id"], 50), r["id"]))

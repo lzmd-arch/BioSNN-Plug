@@ -24,7 +24,7 @@ def _eff(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
 def _par(snaps: torch.Tensor) -> torch.Tensor:
@@ -43,10 +43,18 @@ def main() -> int:
     ap.add_argument("--target-fire", type=float, default=None, help="二分 θ 把平均发放钉到它")
     ap.add_argument("--tol", type=float, default=0.005)
     ap.add_argument("--phasor-norm", type=int, default=0, help="0=|z|（现行）；1=|x|（AMEND-34）")
-    ap.add_argument("--omega-zero-frac", type=float, default=0.0,
-                    help="组合引擎：这个比例的神经元 ω=0（AMEND-33）")
-    ap.add_argument("--drive-gain", type=float, default=None,
-                    help="给定则用它当驱动幅度（双臂通用；与 --target-fire 连用时二分它）")
+    ap.add_argument(
+        "--omega-zero-frac",
+        type=float,
+        default=0.0,
+        help="组合引擎：这个比例的神经元 ω=0（AMEND-33）",
+    )
+    ap.add_argument(
+        "--drive-gain",
+        type=float,
+        default=None,
+        help="给定则用它当驱动幅度（双臂通用；与 --target-fire 连用时二分它）",
+    )
     a = ap.parse_args()
     dev = "cpu"
     net = build_pools(a.seed, dev, 4, 0.0)
@@ -67,12 +75,31 @@ def main() -> int:
             if a.arm == "complex":
                 hist = torch.zeros((4, T), dtype=torch.long)
                 r, s, _ = run_spont(
-                    a.seed, 0.5, 0, dg, 0.02, dev, 4,
-                    t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
-                    theta=theta_val, g_local=a.g_local, g_field=1.0, field_radius=8.0,
-                    inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
-                    field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0,
-                    omega=om, input_phase=th.unsqueeze(0).expand(4, T).contiguous(),
+                    a.seed,
+                    0.5,
+                    0,
+                    dg,
+                    0.02,
+                    dev,
+                    4,
+                    t_hist=T,
+                    t_spont=T,
+                    record_len=128,
+                    hist_in=hist,
+                    net=net,
+                    theta=theta_val,
+                    g_local=a.g_local,
+                    g_field=1.0,
+                    field_radius=8.0,
+                    inh_frac=0.0,
+                    hetero_tau=0.0,
+                    stdp=0.0,
+                    field_modes=1,
+                    field_mode_gain=1.0,
+                    slow_frac=0.0,
+                    eta_gain=-1.0,
+                    omega=om,
+                    input_phase=th.unsqueeze(0).expand(4, T).contiguous(),
                     phasor_norm=int(a.phasor_norm),
                 )
             else:
@@ -82,11 +109,30 @@ def main() -> int:
                 seq[:, half:, :] = torch.outer(v[half:] * dg, torch.sin(th)).unsqueeze(0)
                 hist = torch.zeros((4, T), dtype=torch.long)
                 r, s, _ = run_spont(
-                    a.seed, 0.5, 0, 0.0, 0.02, dev, 4,
-                    t_hist=T, t_spont=T, record_len=128, hist_in=hist, net=net,
-                    theta=theta_val, g_local=a.g_local, g_field=1.0, field_radius=8.0,
-                    inh_frac=0.0, hetero_tau=0.0, stdp=0.0, field_modes=1,
-                    field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0, cur_add_seq=seq,
+                    a.seed,
+                    0.5,
+                    0,
+                    0.0,
+                    0.02,
+                    dev,
+                    4,
+                    t_hist=T,
+                    t_spont=T,
+                    record_len=128,
+                    hist_in=hist,
+                    net=net,
+                    theta=theta_val,
+                    g_local=a.g_local,
+                    g_field=1.0,
+                    field_radius=8.0,
+                    inh_frac=0.0,
+                    hetero_tau=0.0,
+                    stdp=0.0,
+                    field_modes=1,
+                    field_mode_gain=1.0,
+                    slow_frac=0.0,
+                    eta_gain=-1.0,
+                    cur_add_seq=seq,
                 )
             feats.append(_par(s))
             fires.append(float(r.mean()))

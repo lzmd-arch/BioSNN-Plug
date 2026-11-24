@@ -333,7 +333,13 @@ def main() -> int:
             _w = _weight(rec["arc"])
             _meta = _asc_meta(rec["arc"])
             pool.append(
-                {"idx": rec["idx"], "arc": rec["arc"], "w": _w, "sens": _meta["sens"], "patience": _meta["patience"]}
+                {
+                    "idx": rec["idx"],
+                    "arc": rec["arc"],
+                    "w": _w,
+                    "sens": _meta["sens"],
+                    "patience": _meta["patience"],
+                }
             )
             if _w is not None and _w > best_w:
                 best_w, stagnant = _w, 0

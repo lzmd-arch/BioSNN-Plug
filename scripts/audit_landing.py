@@ -46,10 +46,18 @@ def main() -> int:
     items = [
         # 基因组
         ("G-a", "器 118 `prune_rate` 接线", "prune_rate" in life and "sig6" in life),
-        ("G-b", "器 109 `tolerance` 接线（mind_state 用它）", "tolerance" in life and "sig6" in life),
+        (
+            "G-b",
+            "器 109 `tolerance` 接线（mind_state 用它）",
+            "tolerance" in life and "sig6" in life,
+        ),
         ("G-c", "器 110 `forget_rate` 接线", "forget_rate" in life),
         ("G-d", "器 111 `containment` 接线", "containment" in life),
-        ("G-e", "SiG6 六值进档案", all(k in life for k in ("authority_mask", "dominance_proxy", "acceptance"))),
+        (
+            "G-e",
+            "SiG6 六值进档案",
+            all(k in life for k in ("authority_mask", "dominance_proxy", "acceptance")),
+        ),
         ("G-f/M-a", "器 112 `access_policy` 接线", "access_policy" in life),
         ("—", "SiG6 层存在（`sig6_of`）", "sig6_of" in gen),
         # 意识海
@@ -63,7 +71,11 @@ def main() -> int:
         ("S6-14", "器 117 `takeover_resist` 接线", "u_t" in life),
         ("3.1", "工具通道（`--tools`）", "tool_kind" in life),
         ("7.1", "原生世界（`--world text`）", '"text"' in life and "world_text" in life),
-        ("M-d", "四态审计（alive/shell/ghost）", "shell" in _src(ROOT / "scripts" / "audit_mindsea.py")),
+        (
+            "M-d",
+            "四态审计（alive/shell/ghost）",
+            "shell" in _src(ROOT / "scripts" / "audit_mindsea.py"),
+        ),
         # 表达体
         ("B-a", "机体事件进检查点（`body_events`）", "body_events" in life),
         ("B-b", "机体审计脚本", (ROOT / "scripts" / "audit_body.py").exists()),
@@ -71,9 +83,17 @@ def main() -> int:
         # 规则
         ("K-1", "授权升级（器 106 生效）", "authority_mask" in life),
         ("K-2", "`unobservable` 状态", "unobservable" in life),
-        ("K-5", "废数据收容所", (ROOT / "sweep_results" / "quarantine" / "registry.jsonl").exists()),
+        (
+            "K-5",
+            "废数据收容所",
+            (ROOT / "sweep_results" / "quarantine" / "registry.jsonl").exists(),
+        ),
         ("K-6", "四态进审计", "shell" in _src(ROOT / "scripts" / "audit_mindsea.py")),
-        ("W-1", "对话是**加法**（不覆盖世界）", "world_fraction" in life and "dialog" in life.lower()),
+        (
+            "W-1",
+            "对话是**加法**（不覆盖世界）",
+            "world_fraction" in life and "dialog" in life.lower(),
+        ),
         ("W-2", "`world_fraction` 记录", "world_fraction" in life),
         ("I-1", "称呼规则（文档）", (ROOT / "research" / "sel" / "games-digest.md").exists()),
         ("B-2", "恢复写明机体重建", "重建" in life),

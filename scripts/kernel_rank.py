@@ -55,9 +55,11 @@ def main() -> int:
         "--t-hist",
         type=int,
         default=0,
-        help="历史期长度（0 = 与 --t 相同）；把它固定、只改 --t 才能分辨\"输入看得少\"与\"动力学忘得快\"",
+        help='历史期长度（0 = 与 --t 相同）；把它固定、只改 --t 才能分辨"输入看得少"与"动力学忘得快"',
     )
-    ap.add_argument("--conc", type=float, default=0.7, help="族内主导符号的集中度（1.0 = 纯 one-hot）")
+    ap.add_argument(
+        "--conc", type=float, default=0.7, help="族内主导符号的集中度（1.0 = 纯 one-hot）"
+    )
     ap.add_argument(
         "--concs",
         type=str,
@@ -71,14 +73,20 @@ def main() -> int:
         help="族数 >8 时后半批用的集中度（None = 与 --conc 相同；0.3 ⇒ 一半均匀一半尖峰）",
     )
     ap.add_argument("--g-field", type=float, default=None, help="覆盖全局场耦合（None = 引擎默认）")
-    ap.add_argument("--g-local", type=float, default=0.0, help="局部场耦合（引擎默认 0；她的工作点 gl≈0.96）")
-    ap.add_argument("--field-radius", type=float, default=8.0, help="局部场半径（≥L=32 时退化为全局）")
+    ap.add_argument(
+        "--g-local", type=float, default=0.0, help="局部场耦合（引擎默认 0；她的工作点 gl≈0.96）"
+    )
+    ap.add_argument(
+        "--field-radius", type=float, default=8.0, help="局部场半径（≥L=32 时退化为全局）"
+    )
     ap.add_argument("--inh-frac", type=float, default=0.0, help="抑制性神经元比例（E/I 平衡）")
     ap.add_argument("--hetero-tau", type=float, default=0.0, help="膜时间常数异质性")
     ap.add_argument("--stdp", type=float, default=0.0, help="STDP 强度（学习）")
     ap.add_argument("--slow-frac", type=float, default=0.0, help="慢层神经元比例（I-5）")
     ap.add_argument("--slow-tau", type=float, default=500.0, help="慢层膜时间常数")
-    ap.add_argument("--slow-isolated", type=int, default=0, help="1 = 收快层发放；2 = 只收 w_in + 偏置")
+    ap.add_argument(
+        "--slow-isolated", type=int, default=0, help="1 = 收快层发放；2 = 只收 w_in + 偏置"
+    )
     ap.add_argument("--slow-bias", type=float, default=0.0, help="慢层常数偏置（mode 2 用）")
     ap.add_argument("--ref-mode", type=int, default=0, help="1 = 阈值动力学（发放后抬高阈值）")
     ap.add_argument("--thr-gain", type=float, default=0.3, help="阈值抬高幅度（ref-mode=1）")
@@ -198,9 +206,20 @@ def main() -> int:
         )
         _gb: list = []
         rates, _snaps, _ = run_spont(
-            net_seed, 0.5, 0, float(a.scale), 0.02, dev, k0,
-            t_hist=_th, t_spont=t_spont,
-            record_len=128, hist_in=hist, net=net, gain_out=_gb, **_kw,
+            net_seed,
+            0.5,
+            0,
+            float(a.scale),
+            0.02,
+            dev,
+            k0,
+            t_hist=_th,
+            t_spont=t_spont,
+            record_len=128,
+            hist_in=hist,
+            net=net,
+            gain_out=_gb,
+            **_kw,
         )
         r = rates.mean(dim=0)
         if int(a.ortho_read) > 0 and _snaps is not None:
@@ -223,9 +242,7 @@ def main() -> int:
             # 测到的就不是"两层一起能分多少"而是"幅度大的那层能分多少"。
             ns = round(float(a.slow_frac) * r.numel())
             f, sl = r[ns:], r[:ns]
-            r = torch.cat(
-                [f / f.norm().clamp(min=1e-24), sl / sl.norm().clamp(min=1e-24)]
-            )
+            r = torch.cat([f / f.norm().clamp(min=1e-24), sl / sl.norm().clamp(min=1e-24)])
             _meas.append((float(f.mean()), float(sl.mean())))
         return r
 
@@ -236,9 +253,7 @@ def main() -> int:
         # 这里把多个窗口的率特征**拼接**成一个更高维的 φ —— 核是相对 φ 定义的。
         # 每个尺度先各自归一化：否则末窗的绝对值（~0.15）会把早期（~0.007）压成噪声
         _blocks = [_measure(fam, ts) for ts in _scales]
-        feats.append(
-            torch.cat([b / b.norm().clamp(min=1e-24) for b in _blocks])
-        )
+        feats.append(torch.cat([b / b.norm().clamp(min=1e-24) for b in _blocks]))
     r_feats = torch.stack(feats)
     # **诊断**（2026-11-22）：秩低有两种成因——特征确实同向，或特征全是零/常数被归一化糊成同一个。
     # 把每一族的均值发放率打出来，才能把这两种分开。
@@ -249,8 +264,10 @@ def main() -> int:
         _fm = sum(x[0] for x in _meas) / len(_meas)
         _sm = sum(x[1] for x in _meas) / len(_meas)
         print(f"  快层发放均值 {_fm:.4f}｜慢层发放均值 {_sm:.4f}")
-    print(f"  各族均值发放率范围 {min(float(r.mean()) for r in r_feats):.6f}"
-          f" – {max(float(r.mean()) for r in r_feats):.6f}")  # (K, N)
+    print(
+        f"  各族均值发放率范围 {min(float(r.mean()) for r in r_feats):.6f}"
+        f" – {max(float(r.mean()) for r in r_feats):.6f}"
+    )  # (K, N)
     rn = r_feats / r_feats.norm(dim=1, keepdim=True).clamp(min=1e-24)
     gram = rn @ rn.T
     off = gram - torch.eye(len(feats)) * gram.diagonal()

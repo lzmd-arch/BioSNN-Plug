@@ -8,15 +8,11 @@ from scripts.end_mark import DELIBERATION, evaluate, permission
 
 
 def _ok():
-    return permission(
-        telomere_frac=0.01, e_now=0.9, e_streak=0, dialog_sep=1.005, sep_streak=25
-    )
+    return permission(telomere_frac=0.01, e_now=0.9, e_streak=0, dialog_sep=1.005, sep_streak=25)
 
 
 def _healthy():
-    return permission(
-        telomere_frac=0.9, e_now=0.9, e_streak=0, dialog_sep=1.05, sep_streak=25
-    )
+    return permission(telomere_frac=0.9, e_now=0.9, e_streak=0, dialog_sep=1.05, sep_streak=25)
 
 
 def _marks(tmp: pathlib.Path, epoch: int = 0) -> list[dict]:
@@ -25,9 +21,7 @@ def _marks(tmp: pathlib.Path, epoch: int = 0) -> list[dict]:
     (d / f"{epoch}.json").write_text(
         '{"epoch": %d, "reason": "test", "evidence": {}}' % epoch, encoding="utf-8"
     )
-    return [
-        {"_name": f"{epoch}.json", "_path": str(d / f"{epoch}.json"), "epoch": epoch}
-    ]
+    return [{"_name": f"{epoch}.json", "_path": str(d / f"{epoch}.json"), "epoch": epoch}]
 
 
 def test_ed0_honored_when_permitted_and_aged(tmp_path):

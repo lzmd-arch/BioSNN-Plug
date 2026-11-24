@@ -58,7 +58,9 @@ def probe(seg: str, seed: int = 11) -> float:
             record_len=REC,
             g_field=float(sp["g_field"]),
             g_local=float(sp["g_local"]),
-            field_radius=int(max(2, min(32, round(float(sp["field_radius"]))))),  # law=instrument 夹取
+            field_radius=int(
+                max(2, min(32, round(float(sp["field_radius"]))))
+            ),  # law=instrument 夹取
         )
         snaps = out[1].float()
         x = snaps[0].T

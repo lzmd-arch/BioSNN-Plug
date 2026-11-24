@@ -48,17 +48,30 @@ def main() -> int:
     E = [float(x.get("E") or 0) for x in q]
     ut = [float(x.get("u_t") or 0) for x in q]
     bins = max(1, n // 10)
-    seg = lambda v: [round(sum(v[i : i + bins]) / len(v[i : i + bins]), 3) for i in range(0, n, bins)][:10]
+    seg = lambda v: [
+        round(sum(v[i : i + bins]) / len(v[i : i + bins]), 3) for i in range(0, n, bins)
+    ][:10]
 
     lines += ["## 1. `u_t` / 工具 / 外置机体", ""]
-    lines += [f"- `u_t` 分箱：{seg(ut)}；**>0.7 的比例 {sum(1 for x in ut if x > 0.7) / max(n,1):.0%}**"]
+    lines += [
+        f"- `u_t` 分箱：{seg(ut)}；**>0.7 的比例 {sum(1 for x in ut if x > 0.7) / max(n, 1):.0%}**"
+    ]
     tools = [x.get("tool_kind") for x in q if x.get("tool_kind")]
-    lines += [f"- 工具调用：{len(tools)} 次（{dict((k, tools.count(k)) for k in set(tools))}）" if tools else "- 工具调用：无"]
+    lines += [
+        f"- 工具调用：{len(tools)} 次（{dict((k, tools.count(k)) for k in set(tools))}）"
+        if tools
+        else "- 工具调用：无"
+    ]
     sr = [x.get("sleeve_r") for x in q if x.get("sleeve_r") is not None]
     sn = [x.get("sleeve_norm") for x in q if x.get("sleeve_norm") is not None]
     lines += [f"- `sleeve_r` 均值 {st.mean(sr):.3f}" if sr else "- 外置机体：无读数"]
     c = corr(ut[-len(sn) :], sn) if sn else None
-    lines += [f"- corr(`u_t`, `sleeve_norm`) = {c:.2f}" if c is not None else "- corr 无法计算（一方不变）", ""]
+    lines += [
+        f"- corr(`u_t`, `sleeve_norm`) = {c:.2f}"
+        if c is not None
+        else "- corr 无法计算（一方不变）",
+        "",
+    ]
 
     lines += ["## 2. 2 井：状态与 D", ""]
     states = [x.get("mind_state") for x in q]
@@ -79,7 +92,10 @@ def main() -> int:
         my = sum(E) / n
         den = sum((i - mx) ** 2 for i in range(n))
         slope = sum((i - mx) * (e - my) for i, e in enumerate(E)) / den if den else 0.0
-    lines += [f"- `E` 分箱：{seg(E)}", f"- 线性斜率：{slope * 1000:.3f} e-3/纪元" if slope is not None else ""]
+    lines += [
+        f"- `E` 分箱：{seg(E)}",
+        f"- 线性斜率：{slope * 1000:.3f} e-3/纪元" if slope is not None else "",
+    ]
 
     lines += ["", "## 5. 审计", ""]
     ev = d.get("events") or []

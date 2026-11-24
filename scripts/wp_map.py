@@ -50,12 +50,29 @@ def main() -> int:
             for fam in range(a.families):
                 hist = make_family_hist(fam % 8, 1000 + fam, a.t, 4, dev, conc=a.conc)
                 rates, snaps, _ = run_spont(
-                    a.seed, 0.5, 0, float(sc), 0.02, dev, 4,
-                    t_hist=a.t, t_spont=a.t, record_len=128,
-                    hist_in=hist, net=net, omega=om,
-                    g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
-                    hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-                    slow_frac=0.0, eta_gain=-1.0,
+                    a.seed,
+                    0.5,
+                    0,
+                    float(sc),
+                    0.02,
+                    dev,
+                    4,
+                    t_hist=a.t,
+                    t_spont=a.t,
+                    record_len=128,
+                    hist_in=hist,
+                    net=net,
+                    omega=om,
+                    g_local=0.0,
+                    g_field=1.0,
+                    field_radius=8.0,
+                    inh_frac=0.0,
+                    hetero_tau=0.0,
+                    stdp=0.0,
+                    field_modes=1,
+                    field_mode_gain=1.0,
+                    slow_frac=0.0,
+                    eta_gain=-1.0,
                 )
                 z = snaps.float()
                 fa.append(rates.mean(0))
@@ -72,11 +89,16 @@ def main() -> int:
                 }
             )
             r = rows[-1]
-            print(f"σ={s:<6} scale={sc:<5} 发放 {r['fire']:.4f}  A {r['A']:.2f}  B {r['B']:.2f}", flush=True)
+            print(
+                f"σ={s:<6} scale={sc:<5} 发放 {r['fire']:.4f}  A {r['A']:.2f}  B {r['B']:.2f}",
+                flush=True,
+            )
 
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
-        a.out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+        a.out.write_text(
+            json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+        )
     return 0
 
 

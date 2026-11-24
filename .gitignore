@@ -110,6 +110,7 @@ ToolsRuby/
 
 # Rust 构建产物
 rust/**/target/
+firmware/**/target/
 sweep_results/**/ckpt/
 *.safetensors
 
@@ -132,3 +133,6 @@ sweep_results/v2_s0/raw.json
 sweep_results/v2_s0/raw_q6.json
 research/cognitive/prereg-consciousness-proxies.md
 _scratch/
+
+# ---- 模型产物（训练检查点，不入库）----
+sweep_results/mouth/lora*/

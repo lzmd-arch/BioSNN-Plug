@@ -48,9 +48,11 @@ def main() -> int:
         n = max(len(by_f.get(organ, [])), len(by_s.get(organ, [])), len(by_d.get(organ, [])))
         if n < 2:
             continue
+
         def med(bucket):
             v = bucket.get(organ, [])
             return st.median(v) if v else float("nan")
+
         print(f"{organ:>4} {n:>4} {med(by_f):>+10.4f} {med(by_s):>+11.4f} {med(by_d):>+9.4f}")
     return 0
 

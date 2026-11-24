@@ -65,7 +65,9 @@ def main() -> int:
     ap.add_argument("--sky", action="store_true", help="用 SkyPile 的 run05b（9.5% 训练）")
     ap.add_argument("--n", type=int, default=3, help="生成几个样本")
     ap.add_argument("--k", type=int, default=16, help="每个样本续写多少 token")
-    ap.add_argument("--temp", type=float, default=0.8, help="采样温度（0.8；旧脚本用基因组里的 0.119）")
+    ap.add_argument(
+        "--temp", type=float, default=0.8, help="采样温度（0.8；旧脚本用基因组里的 0.119）"
+    )
     a = ap.parse_args()
     global CKPT, COUNTS, CORPUS, BPE_DIR, SUBSET, TREE
     if a.sky:

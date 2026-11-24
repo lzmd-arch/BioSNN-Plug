@@ -21,11 +21,33 @@ from scripts.m6_pools import I_PACE, N, T_HIST, T_LATE, T_SPONT, pool_id
 
 #: 这一版支持的 kwargs。列表之外的**一律报错**。
 _SUPPORTED = {
-    "t_hist", "t_spont", "hist_in", "net", "record_len", "record_phase",
-    "return_state", "gain_start", "gain_out", "early_out", "early_len",
-    "g_field", "refractory", "ref_rho", "ref_mode", "thr_gain", "thr_decay",
-    "noise_sigma", "reset_coupling", "f_target", "alive", "omega_sigma",
-    "gain_route", "field_radius", "beta", "leak", "theta",
+    "t_hist",
+    "t_spont",
+    "hist_in",
+    "net",
+    "record_len",
+    "record_phase",
+    "return_state",
+    "gain_start",
+    "gain_out",
+    "early_out",
+    "early_len",
+    "g_field",
+    "refractory",
+    "ref_rho",
+    "ref_mode",
+    "thr_gain",
+    "thr_decay",
+    "noise_sigma",
+    "reset_coupling",
+    "f_target",
+    "alive",
+    "omega_sigma",
+    "gain_route",
+    "field_radius",
+    "beta",
+    "leak",
+    "theta",
 }
 #: 允许出现但**必须是默认值**（否则报错）。
 _MUST_DEFAULT = {
@@ -64,7 +86,9 @@ def run_complex_spont(
         raise SystemExit(f"[complex] 不支持的参数：{bad}（CL-v1 明确不支持，不许静默忽略）")
     for k, default in _MUST_DEFAULT.items():
         if k in kw and kw[k] != default:
-            raise SystemExit(f"[complex] {k}={kw[k]!r} 不是默认值；CL-v1 不支持（要支持请先改预注册）")
+            raise SystemExit(
+                f"[complex] {k}={kw[k]!r} 不是默认值；CL-v1 不支持（要支持请先改预注册）"
+            )
 
     t_hist = int(kw.get("t_hist", T_HIST))
     t_spont = int(kw.get("t_spont", T_SPONT))
@@ -96,8 +120,11 @@ def run_complex_spont(
 
     w_in, pre, wrec, pid = net
     w_in = w_in * float(scale)
-    leak = float(getattr(__import__("scripts.m6_pools", fromlist=["LEAK"]), "LEAK", 0.95)) \
-        if False else 0.95
+    leak = (
+        float(getattr(__import__("scripts.m6_pools", fromlist=["LEAK"]), "LEAK", 0.95))
+        if False
+        else 0.95
+    )
     theta = 0.5
 
     B, T = hist_in.shape

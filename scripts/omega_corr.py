@@ -62,24 +62,46 @@ def main() -> int:
         hist = make_family_hist(0, 1000, 512, a.families, dev, conc=0.7)
         ps: list = []
         rates, _, _ = run_spont(
-            a.seed, 0.5, 0, 1.0, 0.02, dev, 4,
-            t_hist=512, t_spont=512, record_len=64,
-            hist_in=hist, net=net, omega=om, theta=a.theta,
-            g_local=a.g_local, g_field=1.0, field_radius=8.0, inh_frac=0.0,
-            hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-            slow_frac=0.0, eta_gain=-1.0, phasor_snaps=ps,
+            a.seed,
+            0.5,
+            0,
+            1.0,
+            0.02,
+            dev,
+            4,
+            t_hist=512,
+            t_spont=512,
+            record_len=64,
+            hist_in=hist,
+            net=net,
+            omega=om,
+            theta=a.theta,
+            g_local=a.g_local,
+            g_field=1.0,
+            field_radius=8.0,
+            inh_frac=0.0,
+            hetero_tau=0.0,
+            stdp=0.0,
+            field_modes=1,
+            field_mode_gain=1.0,
+            slow_frac=0.0,
+            eta_gain=-1.0,
+            phasor_snaps=ps,
         )
-        p = torch.stack(ps, 2).mean(0)          # (N,T)
+        p = torch.stack(ps, 2).mean(0)  # (N,T)
         amp = p.abs()
         unit = p / amp.clamp(min=1e-9)
         spatial = float(1.0 - unit.mean(0).abs().mean())
         ph = torch.angle(p)
-        ok = (amp > 1e-3)
+        ok = amp > 1e-3
         okr = ok & ok[right]
         okd = ok & ok[down]
         vr = float((wrap(ph[right] - ph) ** 2 * okr).sum() / okr.sum().clamp(min=1))
         vd = float((wrap(ph[down] - ph) ** 2 * okd).sum() / okd.sum().clamp(min=1))
-        print(f"{al:>5} {float(rates.mean()):>8.4f} {spatial:>16.4f} {vr:>10.4f} {vd:>8.4f}", flush=True)
+        print(
+            f"{al:>5} {float(rates.mean()):>8.4f} {spatial:>16.4f} {vr:>10.4f} {vd:>8.4f}",
+            flush=True,
+        )
     return 0
 
 

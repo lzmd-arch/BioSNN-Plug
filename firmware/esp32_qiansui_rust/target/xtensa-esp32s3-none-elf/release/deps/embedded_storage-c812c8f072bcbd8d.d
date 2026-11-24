@@ -1,9 +1,0 @@
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\embedded_storage-c812c8f072bcbd8d.d: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\iter.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\nor_flash.rs
-
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembedded_storage-c812c8f072bcbd8d.rlib: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\iter.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\nor_flash.rs
-
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembedded_storage-c812c8f072bcbd8d.rmeta: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\iter.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\nor_flash.rs
-
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\lib.rs:
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\iter.rs:
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embedded-storage-0.3.2\src\nor_flash.rs:

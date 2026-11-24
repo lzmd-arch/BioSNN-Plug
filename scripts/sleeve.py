@@ -52,7 +52,9 @@ class Sleeve:
         n_acc = 0
         for t in range(T):
             cur = self.emb[tokens[:, t]] @ self.proj
-            cur = cur - 0.113 * z.mean(dim=1, keepdim=True)  # law=instrument 场（她的 g_field 量级）
+            cur = cur - 0.113 * z.mean(
+                dim=1, keepdim=True
+            )  # law=instrument 场（她的 g_field 量级）
             nv = ALPHA * v + cur - z * THETA
             fresh = ((nv - THETA) / THETA > 0).to(torch.float32)
             nz = torch.where(ref > 0, torch.zeros_like(fresh), fresh)
@@ -83,7 +85,9 @@ def main() -> int:
     g = torch.Generator().manual_seed(3)
     toks = torch.randint(0, 64, (2, 256), generator=g)
     p = s.run(toks)
-    print(f"sleeve N={s.n} pooled {tuple(p.shape)} mean={float(p.mean()):.4f} std={float(p.std()):.4f}")
+    print(
+        f"sleeve N={s.n} pooled {tuple(p.shape)} mean={float(p.mean()):.4f} std={float(p.std()):.4f}"
+    )
     her = torch.zeros(1, 1024)
     her[0, :10] = p.mean(0)[:10]
     for a in (0.2, 1.0):

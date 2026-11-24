@@ -27,8 +27,16 @@ ARMS: dict[str, list[str]] = {
     "A1": ["--world", "text"],
     "A2": ["--amp-gate", "2.0", "--hormone-tau", "50", "--hormone-gain", "0.5"],
     "A3": [
-        "--law-self", "1", "--host-channel", "1", "--struct-edit", "1",
-        "--free-write", "1", "--time-sense", "10",
+        "--law-self",
+        "1",
+        "--host-channel",
+        "1",
+        "--struct-edit",
+        "1",
+        "--free-write",
+        "1",
+        "--time-sense",
+        "10",
     ],
 }
 ARMS["B"] = ARMS["A1"] + ARMS["A2"] + ARMS["A3"]
@@ -45,7 +53,9 @@ def _gpu_free_mib() -> int:
     """**看卡不看人**（2026-11-22 修）：FULL13 可以继续活着，只要显存够就并行跑。"""
     out = subprocess.run(
         ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     try:
         return int(out.stdout.strip().splitlines()[0])
@@ -55,10 +65,16 @@ def _gpu_free_mib() -> int:
 
 def _arm_running(tag: str) -> bool:
     out = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         "(Get-CimInstance Win32_Process -Filter \"Name like '%python%'\" | "
-         f"Where-Object {{$_.CommandLine -like '*{tag}*'}}).Count"],
-        capture_output=True, text=True, timeout=60,
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "(Get-CimInstance Win32_Process -Filter \"Name like '%python%'\" | "
+            f"Where-Object {{$_.CommandLine -like '*{tag}*'}}).Count",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     try:
         return int(out.stdout.strip() or 0) > 0
@@ -117,19 +133,30 @@ def main() -> int:
         tag = f"FULL14{arm}"
         out_dir = ROOT / "sweep_results" / "full" / tag
         args = [
-            str(PY), "-u", str(ROOT / "scripts" / "supervise.py"),
-            "--max-restarts", "3",
-            "--log", f"D:/Projects/_scratch/{tag}_supervise.log",
+            str(PY),
+            "-u",
+            str(ROOT / "scripts" / "supervise.py"),
+            "--max-restarts",
+            "3",
+            "--log",
+            f"D:/Projects/_scratch/{tag}_supervise.log",
             "--",
             *_strip_net_seed(base),
-            "--epochs", "600",
-            "--tag", tag,
-            "--out", str(out_dir),
-            "--net-seed", seeds[arm],
-            "--tool-formulas", "1",
-            "--metab-f-eq", "0",
+            "--epochs",
+            "600",
+            "--tag",
+            tag,
+            "--out",
+            str(out_dir),
+            "--net-seed",
+            seeds[arm],
+            "--tool-formulas",
+            "1",
+            "--metab-f-eq",
+            "0",
             # **相位分辨 D 只记不管**（AMEND-14 的 DIM-1）：控制回路仍读 D。
-            "--phase-dim-log", "1",
+            "--phase-dim-log",
+            "1",
             *extra,
         ]
         res_json = out_dir / "result.json"
@@ -151,7 +178,7 @@ def main() -> int:
         log(f"--- {arm} 开始（{tag}），显存空闲 {_gpu_free_mib()} MiB")
         t0 = time.perf_counter()
         rc = subprocess.run(args, cwd=str(ROOT)).returncode
-        log(f"--- {arm} 结束 rc={rc} 用时 {(time.perf_counter()-t0)/60:.1f} 分钟")
+        log(f"--- {arm} 结束 rc={rc} 用时 {(time.perf_counter() - t0) / 60:.1f} 分钟")
     log("=== 队列完成 ===")
     return 0
 

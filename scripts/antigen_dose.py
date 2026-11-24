@@ -50,8 +50,13 @@ def measure(net, seed: int, dev: str, sigma: float) -> dict:
     d = float(sv.sum() ** 2 / max(float((sv**2).sum()), 1e-24))
     multi, _bc = cloud_bc(snaps)
     sp = spectral(snaps)
-    return {"D": d, "multi": multi, "f_peak": sp["f_peak"], "spec_ent": sp["spec_ent"],
-            "v_std": float(snaps.std())}
+    return {
+        "D": d,
+        "multi": multi,
+        "f_peak": sp["f_peak"],
+        "spec_ent": sp["spec_ent"],
+        "v_std": float(snaps.std()),
+    }
 
 
 def main() -> int:
@@ -60,7 +65,9 @@ def main() -> int:
     base = [measure(net, s, dev, 0.0) for s in (1, 2)]
     vstd = sum(b["v_std"] for b in base) / len(base)
     print(f"基线 v_std = {vstd:.5f}")
-    print(f"{'σ/v_std':>8} {'σ':>9} {'D':>7} {'multi':>6} {'f_peak':>7} {'spec_ent':>9} {'v_std':>8}")
+    print(
+        f"{'σ/v_std':>8} {'σ':>9} {'D':>7} {'multi':>6} {'f_peak':>7} {'spec_ent':>9} {'v_std':>8}"
+    )
     table = []
     for f in FRACS:
         rows = [measure(net, s, dev, f * vstd) for s in (1, 2)]

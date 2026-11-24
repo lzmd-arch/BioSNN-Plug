@@ -48,9 +48,17 @@ def fig_genome(organs: list[float], out: pathlib.Path) -> None:
     ax.bar(xs, organs, color=colors, width=0.9, linewidth=0)
     # **前 5 个器挤在一起**，用文本框列出来，不用箭头（会叠成一团）
     _lines = "\n".join(f"{i} {name} = {organs[i]:.3f}" for i, name in mapped.items())
-    ax.text(0.30, 0.95, _lines, transform=ax.transAxes, fontsize=7, color="#d62728",
-            va="top", family="monospace",
-            bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": "#d62728", "lw": 0.6})
+    ax.text(
+        0.30,
+        0.95,
+        _lines,
+        transform=ax.transAxes,
+        fontsize=7,
+        color="#d62728",
+        va="top",
+        family="monospace",
+        bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": "#d62728", "lw": 0.6},
+    )
     ax.set_xlim(-1, len(organs))
     ax.set_ylim(0, 1.05)
     ax.set_xlabel("器的下标（共 149 个；红色 = 经 ORGAN_MAP 映射到引擎参数）", fontsize=8)
@@ -65,8 +73,7 @@ def fig_genome(organs: list[float], out: pathlib.Path) -> None:
 def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
     side = 32
     r = rates.reshape(side, side).numpy()
-    fig, axes = plt.subplots(1, 2, figsize=(9.0, 3.6),
-                             gridspec_kw={"width_ratios": [1.15, 1.0]})
+    fig, axes = plt.subplots(1, 2, figsize=(9.0, 3.6), gridspec_kw={"width_ratios": [1.15, 1.0]})
     im = axes[0].imshow(r, cmap="viridis", interpolation="nearest")
     axes[0].set_title("意识海：32×32 环面上的逐神经元发放率", fontsize=10)
     axes[0].set_xticks([])
@@ -90,8 +97,14 @@ def fig_spectrum(pop: torch.Tensor, out: pathlib.Path) -> None:
     fig, ax = plt.subplots(figsize=(9.0, 2.9))
     ax.plot(freqs, pw, color="#4c72b0", lw=1.2)
     ax.axvline(0.5, color="#d62728", ls="--", lw=1.0)
-    ax.annotate("奈奎斯特 0.5", (0.5, 0.85), xytext=(0.36, 0.9), fontsize=8,
-                color="#d62728", arrowprops={"arrowstyle": "->", "lw": 0.6, "color": "#d62728"})
+    ax.annotate(
+        "奈奎斯特 0.5",
+        (0.5, 0.85),
+        xytext=(0.36, 0.9),
+        fontsize=8,
+        color="#d62728",
+        arrowprops={"arrowstyle": "->", "lw": 0.6, "color": "#d62728"},
+    )
     ax.set_xlabel("频率（每步）", fontsize=8)
     ax.set_ylabel("归一化功率", fontsize=8)
     ax.set_title("频谱：群体发放率的功率谱（真实仿真，512 步）", fontsize=10)
@@ -115,8 +128,20 @@ def main() -> int:
     print(f"✅ genome.png（{len(organs)} 器）")
 
     hist = make_family_hist(0, 11, 256, 4, "cpu", conc=1.0)
-    out = run_spont(ns, 0.5, 0, 1.0, 0.02, "cpu", 4, t_hist=256, t_spont=512,
-                    record_len=512, hist_in=hist, net=net)
+    out = run_spont(
+        ns,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        "cpu",
+        4,
+        t_hist=256,
+        t_spont=512,
+        record_len=512,
+        hist_in=hist,
+        net=net,
+    )
     rates, snaps, _ = out[0], out[1], out[2]
     fig_mindsea(rates.mean(0), a.out / "mindsea.png")
     print("✅ mindsea.png")

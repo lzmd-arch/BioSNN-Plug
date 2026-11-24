@@ -77,10 +77,22 @@ def main() -> int:
 
     def run(bias_vec, g_field):
         out = run_spont(
-            ns, 0.5, 0, 1.0, 0.02, dev, 4,
-            t_hist=256, t_spont=128, record_len=64,
-            hist_in=hist, net=net, g_field=float(g_field), eta_gain=float(a.eta),
-            v_add=bias_vec, return_state=True,
+            ns,
+            0.5,
+            0,
+            1.0,
+            0.02,
+            dev,
+            4,
+            t_hist=256,
+            t_spont=128,
+            record_len=64,
+            hist_in=hist,
+            net=net,
+            g_field=float(g_field),
+            eta_gain=float(a.eta),
+            v_add=bias_vec,
+            return_state=True,
         )
         r = out[1].float().mean(dim=(0, 2))  # (N,) 窗口内逐神经元平均发放
         v = out[-1].float().reshape(-1)
@@ -130,7 +142,9 @@ def main() -> int:
         vy = sum((ry[i] - my) ** 2 for i in range(n)) ** 0.5
         rho = cov / max(vx * vy, 1e-12)
         gs = [r[4] for r in ok]
-        print(f"\nDE-1：Spearman(IPR, 结构增益) = {rho:+.3f}（H1 预测 **负**；判据取 |ρ|>0.5，n={n}）")
+        print(
+            f"\nDE-1：Spearman(IPR, 结构增益) = {rho:+.3f}（H1 预测 **负**；判据取 |ρ|>0.5，n={n}）"
+        )
         print(f"DE-2：增益最高/最低 = {max(gs) / max(min(gs), 1e-12):.2f}×（判据 ≥2×）")
         print(
             f"DE-3：结构 / 全体 = "

@@ -79,9 +79,19 @@ def test_inverse_phase_without_omega_rejected() -> None:
     hist = torch.zeros((2, 8), dtype=torch.long)
     with pytest.raises(SystemExit):
         run_spont(
-            613, 0.5, 0, 1.0, 0.0, "cpu", 1,
-            t_hist=4, t_spont=2, record_len=2,
-            hist_in=hist, net=net, inverse_phase=2,
+            613,
+            0.5,
+            0,
+            1.0,
+            0.0,
+            "cpu",
+            1,
+            t_hist=4,
+            t_spont=2,
+            record_len=2,
+            hist_in=hist,
+            net=net,
+            inverse_phase=2,
         )
 
 

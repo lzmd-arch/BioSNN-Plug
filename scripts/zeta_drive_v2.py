@@ -111,8 +111,16 @@ def main() -> int:
     zeros_f = _from_gaps(_gue_gaps(zs))
     n_f = N_FREQ - 1
     uniform_f = [F_LO + (F_HI - F_LO) * i / (n_f - 1) for i in range(n_f)]
-    base = dict(alpha=0.5, hist_seed=0, scale=1.0, p=0.02, dev="cpu",
-                t_hist=a.t_hist, t_spont=a.t_spont, record_len=128)
+    base = dict(
+        alpha=0.5,
+        hist_seed=0,
+        scale=1.0,
+        p=0.02,
+        dev="cpu",
+        t_hist=a.t_hist,
+        t_spont=a.t_spont,
+        record_len=128,
+    )
     n = a.t_hist + a.t_spont
     res: dict[tuple[str, float], list[tuple[float, float, float]]] = {}
     for amp in (0.15, 0.35, 0.70):
@@ -130,8 +138,10 @@ def main() -> int:
     for amp in (0.15, 0.35, 0.70):
         for name in ("zeros", "poisson", "uniform"):
             v = res[(name, amp)]
-            print(f"  {amp:.2f} {name:8s} D={st.median(x[0] for x in v):.3f} "
-                  f"H={st.median(x[1] for x in v):.3f} L={st.median(x[2] for x in v):.1f}")
+            print(
+                f"  {amp:.2f} {name:8s} D={st.median(x[0] for x in v):.3f} "
+                f"H={st.median(x[1] for x in v):.3f} L={st.median(x[2] for x in v):.1f}"
+            )
     print("\n判据核对（zeros / control，逐格；≥1.2 或 ≤0.8 才算）")
     verdict = "无"
     for amp in (0.15, 0.35, 0.70):
@@ -141,8 +151,10 @@ def main() -> int:
             u = [x[idx] for x in res[("uniform", amp)]]
             wins = sum(1 for i in range(len(z)) if z[i] >= 1.2 * max(p_[i], u[i], 1e-9))
             rev = sum(1 for i in range(len(z)) if z[i] <= 0.8 * min(p_[i], u[i], 1e-9))
-            print(f"  amp={amp:.2f} {label}: zeros中位/泊松中位={st.median(z)/max(st.median(p_),1e-9):.2f} "
-                  f"/均匀={st.median(z)/max(st.median(u),1e-9):.2f}  满足≥1.2的种子数 {wins}/{len(z)}，反向 {rev}")
+            print(
+                f"  amp={amp:.2f} {label}: zeros中位/泊松中位={st.median(z) / max(st.median(p_), 1e-9):.2f} "
+                f"/均匀={st.median(z) / max(st.median(u), 1e-9):.2f}  满足≥1.2的种子数 {wins}/{len(z)}，反向 {rev}"
+            )
             if wins >= 2:
                 verdict = "间隔统计有影响"
             elif rev >= 2 and verdict == "无":

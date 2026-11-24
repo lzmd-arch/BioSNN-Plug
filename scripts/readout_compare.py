@@ -45,12 +45,30 @@ def main() -> int:
         hist = make_family_hist(fam % 8, 1000 + fam, a.t, 4, dev, conc=a.conc)
         ps: list = []
         rates, snaps, _ = run_spont(
-            a.seed, 0.5, 0, 1.0, 0.02, dev, 4,
-            t_hist=a.t, t_spont=a.t, record_len=128,
-            hist_in=hist, net=net, omega=om, phasor_snaps=ps,
-            g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
-            hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-            slow_frac=0.0, eta_gain=-1.0,
+            a.seed,
+            0.5,
+            0,
+            1.0,
+            0.02,
+            dev,
+            4,
+            t_hist=a.t,
+            t_spont=a.t,
+            record_len=128,
+            hist_in=hist,
+            net=net,
+            omega=om,
+            phasor_snaps=ps,
+            g_local=0.0,
+            g_field=1.0,
+            field_radius=8.0,
+            inh_frac=0.0,
+            hetero_tau=0.0,
+            stdp=0.0,
+            field_modes=1,
+            field_mode_gain=1.0,
+            slow_frac=0.0,
+            eta_gain=-1.0,
         )
         s = snaps.float()
         fa.append(rates.mean(0))

@@ -1,9 +1,0 @@
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\embassy_usb_driver-71f3583213a11a75.d: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\host.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\../README.md
-
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembassy_usb_driver-71f3583213a11a75.rlib: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\host.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\../README.md
-
-D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembassy_usb_driver-71f3583213a11a75.rmeta: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\host.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\../README.md
-
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\lib.rs:
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\host.rs:
-C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-usb-driver-0.2.2\src\../README.md:

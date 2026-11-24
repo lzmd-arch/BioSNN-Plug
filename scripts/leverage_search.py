@@ -23,7 +23,7 @@ def _eff(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
 def main() -> int:
@@ -40,10 +40,22 @@ def main() -> int:
     base = build_pools(a.seed, dev, 4, 0.0)
     om = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 60601)) * a.omega_sigma
     kw = dict(
-        t_hist=a.t, t_spont=a.t, record_len=64, net=None, omega=om, theta=a.theta,
-        g_local=a.g_local, g_field=1.0, field_radius=8.0, inh_frac=0.0,
-        hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-        slow_frac=0.0, eta_gain=-1.0,
+        t_hist=a.t,
+        t_spont=a.t,
+        record_len=64,
+        net=None,
+        omega=om,
+        theta=a.theta,
+        g_local=a.g_local,
+        g_field=1.0,
+        field_radius=8.0,
+        inh_frac=0.0,
+        hetero_tau=0.0,
+        stdp=0.0,
+        field_modes=1,
+        field_mode_gain=1.0,
+        slow_frac=0.0,
+        eta_gain=-1.0,
     )
     print(f"{'r':>6} {'发放':>8} {'A-秩':>6} {'B-秩':>6}  判定")
     for r in [float(x) for x in a.scales.split(",") if x.strip()]:
@@ -52,7 +64,7 @@ def main() -> int:
             _sc = 1.0
         else:
             kw["net"] = base
-            _sc = float(r)   # **AMEND-27**：放大 w_in（引擎里 w_in = w_in * scale）
+            _sc = float(r)  # **AMEND-27**：放大 w_in（引擎里 w_in = w_in * scale）
         # A-秩：8 个输入族，相位固定 0
         fa = []
         for fam in range(8):
@@ -72,7 +84,9 @@ def main() -> int:
             fb.append(rr.mean(0))
         rB = _eff(torch.stack(fb))
         ok = (0.002 <= fire <= 0.20) and rA >= 2.0 and rB >= 2.0
-        print(f"{r:>6} {fire:>8.4f} {rA:>6.2f} {rB:>6.2f}  {'✅ 输入主导' if ok else ''}", flush=True)
+        print(
+            f"{r:>6} {fire:>8.4f} {rA:>6.2f} {rB:>6.2f}  {'✅ 输入主导' if ok else ''}", flush=True
+        )
     return 0
 
 

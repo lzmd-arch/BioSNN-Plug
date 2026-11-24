@@ -98,7 +98,9 @@ def main() -> int:
     ]
     (OUT / "KNIFE.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"档案 {len(rows)} 份；刀口 {len(knife)} 份（{len(knife) / len(rows):.0%}）")
-    print(f"刀口寿命中位 {_med([r['epochs'] for r in knife])}；非刀口 {_med([r['epochs'] for r in safe])}")
+    print(
+        f"刀口寿命中位 {_med([r['epochs'] for r in knife])}；非刀口 {_med([r['epochs'] for r in safe])}"
+    )
     print(f"→ {OUT / 'KNIFE.md'}")
     return 0
 

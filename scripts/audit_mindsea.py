@@ -51,12 +51,17 @@ def main() -> int:
                     "lineage_hash": ms.get("lineage_hash"),
                     "has_body": bool(d.get("body")),
                     "body_recorded": "body" in d,
-                    "thaw": [e.get("reason", "") for e in (d.get("events") or []) if e.get("kind") == "thaw"],
+                    "thaw": [
+                        e.get("reason", "")
+                        for e in (d.get("events") or [])
+                        if e.get("kind") == "thaw"
+                    ],
                 }
             )
 
     lines = ["# 意识海审计", "", f"扫描到 {len(rows)} 份带 `mindsea` 的档案。", ""]
     if rows:
+
         def _status(r):
             # 四态（K-6）：身=body 摘要，海=mindsea 块；旧档两者皆无 ⇒ unknown
             if not r["body_recorded"]:
@@ -81,8 +86,11 @@ def main() -> int:
         bad = [r for r in rows if not r["ok"]]
         lines += ["", f"**自验通过 {len(rows) - len(bad)}/{len(rows)}**。"]
         if bad:
-            lines += ["", "> 不一致的档案多半是 2026-11-20 之前的旧口径（digest 对未舍入的张量算）。"
-                          "**旧档案不改**：它们本来就不可自验，如实记。"]
+            lines += [
+                "",
+                "> 不一致的档案多半是 2026-11-20 之前的旧口径（digest 对未舍入的张量算）。"
+                "**旧档案不改**：它们本来就不可自验，如实记。",
+            ]
     else:
         lines += ["没有找到带 `mindsea` 的档案（`--carry-state` 尚未在长跑里启用）。"]
 
@@ -97,7 +105,11 @@ def main() -> int:
     )
     if with_branch:
         dup_b = {k: v for k, v in Counter(r["branch"] for r in with_branch).items() if v > 1}
-        lines += ["", "| 个体 | branch_id | parent_digest | lineage_hash |", "| :--- | :--- | :--- | :--- |"]
+        lines += [
+            "",
+            "| 个体 | branch_id | parent_digest | lineage_hash |",
+            "| :--- | :--- | :--- | :--- |",
+        ]
         for r in with_branch:
             lines.append(
                 f"| {r['individual']} | `{r['branch']}` | `{r['parent_digest'] or 'root'}` | "
@@ -105,12 +117,16 @@ def main() -> int:
             )
         lines.append("")
         if dup_b:
-            lines.append("⚠ **同一 branch_id 出现在多份档案里**（禁止并存；检查是否并发恢复/复制）：")
+            lines.append(
+                "⚠ **同一 branch_id 出现在多份档案里**（禁止并存；检查是否并发恢复/复制）："
+            )
             for k, v in dup_b.items():
                 lines.append(f"- `{k}` × {v}")
         else:
             lines.append("**没有重复的 branch_id**。")
-    dup_d = {k: v for k, v in Counter(r["digest"] for r in rows if r.get("digest")).items() if v > 1}
+    dup_d = {
+        k: v for k, v in Counter(r["digest"] for r in rows if r.get("digest")).items() if v > 1
+    }
     if dup_d:
         lines += ["", "⚠ **同一检查点 digest 出现在多份档案里**（可能在生时被恢复过）："]
         for k, v in dup_d.items():

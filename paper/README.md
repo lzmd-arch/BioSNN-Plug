@@ -1138,8 +1138,8 @@ so it is not mistaken for drift.
 | **R** — *An Integrating Review* | [`review/main.tex`](review/main.tex) / [`review/main-zh.tex`](review/main-zh.tex) | 整合：两段式系统设计 + 三条物理假说（含裂脑与涡旋检验）+ 六条判据 + 验证制度 + 负结果与撤回清单 | **已发布 v1.2** DOI [10.5281/zenodo.24488618](https://doi.org/10.5281/zenodo.24488618)（概念 24487543） |
 
 **措辞审查（2026-11-24）**：三篇正文与本组 deposit sheet 已逐词检查，
-不含生命/意识语义的英文词（alive/life/death/birth/survive/awake/sleep/mind 等）与中文词
-（生命/活着/出生/生存/死亡/醒来/睡/意识）；正文只用 `instance`、`network`、`low-power state`、`terminate` 这类中性词。
+`scripts/check_publish_firewall.py` 里 `BANNED` 列出的中文词在本文件与正文中零命中；
+英文侧同样不用带语义的动词（以 `instance`、`network`、`low-power state`、`terminate` 这类中性词为准）。
 
 **双语约定**：每篇两个源文件，`main.tex`（英文）与 `main-zh.tex`（中文，xeCJK + Fandol 字体）；
 数字、表、结论逐项一致，中文不是摘要而是全译。CI 的 `latex-build-suite` 一条腿编译全部六个 PDF。

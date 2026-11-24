@@ -385,18 +385,12 @@ def run_spont(
     # φ≡0 时 cos=1、sin=0 ⇒ 注入恰好为 0，与不开**逐位相同**（IR-0）。
     _gpx, _gpy = 1.0, 0.0
     _use_phase = int(inverse_phase) in (2, 3, 4)
-    _zema = (
-        torch.zeros(N, dtype=torch.complex64, device=dev)
-        if int(inverse_phase) == 2
-        else None
-    )
+    _zema = torch.zeros(N, dtype=torch.complex64, device=dev) if int(inverse_phase) == 2 else None
     ref = torch.zeros((B, N), device=dev)
     # 池级疲劳状态 (B, K)：只有开启实体机制时才更新（默认不出现 ⇒ 旧行为不变）
     fat = torch.zeros((B, K), device=dev)
     # **逆元装置**的四件之一：逐神经元增益。它是**状态**，不是参数 ⇒ 必须能存档、能接回。
-    gain = (
-        torch.ones(N, device=dev) if gain_start is None else gain_start.to(dev).clone()
-    )
+    gain = torch.ones(N, device=dev) if gain_start is None else gain_start.to(dev).clone()
     if gain.shape != (N,):
         gain = torch.ones(N, device=dev)  # 换档后形状不符 ⇒ 按新档重建
     # **资格痕迹**：`tau>0` 时启用，跨历史期与自发期累积 ——
@@ -492,9 +486,7 @@ def run_spont(
         # 于是 k 之间只差**秩**，不差**大小**。
         # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
         _fld = (
-            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
-            if _P is not None
-            else phi_g
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P) if _P is not None else phi_g
         )
         if str(field_scope) == "pool" and K > 1:
             # **裂脑类比**：切掉跨池共模，只留每个池自己的共模；局部场完全不动。
@@ -551,9 +543,7 @@ def run_spont(
             cur = cur + float(drive_signal[int(t)])
         if drive_amp > 0.0 and drive_noise:
             # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
-            cur = cur + float(drive_amp) * torch.randn(
-                cur.shape, generator=_dg, device=cur.device
-            )
+            cur = cur + float(drive_amp) * torch.randn(cur.shape, generator=_dg, device=cur.device)
         elif drive_amp > 0.0 and drive_freq > 0.0:
             # **唤醒音**（2026-11-20）：一个频率可选的外部扰动。
             # 生物上低频/高频都能把人从睡眠里叫起来——**关键在频率，不只是幅度**。
@@ -601,12 +591,7 @@ def run_spont(
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = (
-                leak * (_swx * v + _cwx * w)
-                + rec_y
-                - pys * float(reset_coupling)
-                + _inp * _gpy
-            )
+            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
                 leak * (_cwx * v - _swx * w)
                 + cur
@@ -633,15 +618,15 @@ def run_spont(
             # 每一项都带固定尺度（sq/cub ×0.1），免得系数一上调就炸。
             _lt = None
             for _k, _a in law.items():
-                if _k == 'tanh':
+                if _k == "tanh":
                     _term = torch.tanh(nv)
-                elif _k == 'sq':
+                elif _k == "sq":
                     _term = 0.1 * nv * nv
-                elif _k == 'cub':
+                elif _k == "cub":
                     _term = -0.1 * nv * nv * nv
-                elif _k == 'drive2':
+                elif _k == "drive2":
                     _term = torch.tanh(cur) ** 2
-                elif _k == 'bias':
+                elif _k == "bias":
                     _term = torch.ones_like(nv)
                 else:
                     continue
@@ -714,9 +699,7 @@ def run_spont(
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
         if len(_r_hist) > 16:
             _r_hist.pop(0)
-        _v_slow = (
-            v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
-        )
+        _v_slow = v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
         if delay > 0:
             _z_hist.append(z)
             if len(_z_hist) > int(delay):
@@ -822,9 +805,7 @@ def run_spont(
             w_g, w_l = 1.0 - lam, lam
         # 共模 + (k−1) 个额外正交方向；`_P=None` ⇒ 只有共模，逐位不变
         _fld = (
-            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P)
-            if _P is not None
-            else phi_g
+            phi_g + float(field_mode_gain) * ((z @ _P.T).mean(0) @ _P) if _P is not None else phi_g
         )
         if str(field_scope) == "pool" and K > 1:
             # **裂脑类比**：切掉跨池共模，只留每个池自己的共模；局部场完全不动。
@@ -886,9 +867,7 @@ def run_spont(
             cur = cur + float(drive_signal[int(step)])
         if drive_amp > 0.0 and drive_noise:
             # **负对照**：同幅度白噪——如果它也"有效"，说明不是频率在起作用。
-            cur = cur + float(drive_amp) * torch.randn(
-                cur.shape, generator=_dg, device=cur.device
-            )
+            cur = cur + float(drive_amp) * torch.randn(cur.shape, generator=_dg, device=cur.device)
         elif drive_amp > 0.0 and drive_freq > 0.0:
             # **唤醒音**（2026-11-20）：一个频率可选的外部扰动。
             # 生物上低频/高频都能把人从睡眠里叫起来——**关键在频率，不只是幅度**。
@@ -936,12 +915,7 @@ def run_spont(
         if _cwx is None:
             nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = (
-                leak * (_swx * v + _cwx * w)
-                + rec_y
-                - pys * float(reset_coupling)
-                + _inp * _gpy
-            )
+            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
                 leak * (_cwx * v - _swx * w)
                 + cur
@@ -968,15 +942,15 @@ def run_spont(
             # 每一项都带固定尺度（sq/cub ×0.1），免得系数一上调就炸。
             _lt = None
             for _k, _a in law.items():
-                if _k == 'tanh':
+                if _k == "tanh":
                     _term = torch.tanh(nv)
-                elif _k == 'sq':
+                elif _k == "sq":
                     _term = 0.1 * nv * nv
-                elif _k == 'cub':
+                elif _k == "cub":
                     _term = -0.1 * nv * nv * nv
-                elif _k == 'drive2':
+                elif _k == "drive2":
                     _term = torch.tanh(cur) ** 2
-                elif _k == 'bias':
+                elif _k == "bias":
                     _term = torch.ones_like(nv)
                 else:
                     continue
@@ -1065,9 +1039,7 @@ def run_spont(
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
         if len(_r_hist) > 16:
             _r_hist.pop(0)
-        _v_slow = (
-            v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
-        )
+        _v_slow = v.detach().clone() if _v_slow is None else 0.99 * _v_slow + 0.01 * v.detach()
         if delay > 0:
             _z_hist.append(z)
             if len(_z_hist) > int(delay):

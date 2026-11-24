@@ -14,23 +14,27 @@
 
 用法：python scripts/inverse_phase_probe.py --seeds 3
 """
+
 from __future__ import annotations
 import argparse, math, pathlib, statistics as st, sys
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import torch
 from scripts.m6_pools import run_spont
+
 
 def _pr(snaps):
     z = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     g = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(g).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
+
 
 def _vec_strength(snaps):
     """用群体发放率主频的相位当参考，量脉冲落相的合相量长度。"""
-    s = snaps.float()                       # (B,N,T)
-    rate = s.mean(1)[0]                     # (T,)
+    s = snaps.float()  # (B,N,T)
+    rate = s.mean(1)[0]  # (T,)
     if rate.numel() < 8:
         return 0.0
     spec = torch.fft.rfft(rate - rate.mean())
@@ -42,14 +46,23 @@ def _vec_strength(snaps):
     q = (torch.sin(theta) * rate).sum()
     return float(torch.sqrt(c * c + q * q) / rate.sum().clamp(min=1e-9))
 
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--t-hist", type=int, default=256)
     ap.add_argument("--t-spont", type=int, default=512)
     a = ap.parse_args()
-    base = dict(alpha=0.5, hist_seed=0, scale=1.0, p=0.02, dev="cpu",
-                t_hist=a.t_hist, t_spont=a.t_spont, record_len=128)
+    base = dict(
+        alpha=0.5,
+        hist_seed=0,
+        scale=1.0,
+        p=0.02,
+        dev="cpu",
+        t_hist=a.t_hist,
+        t_spont=a.t_spont,
+        record_len=128,
+    )
     _r, snaps0, _ = run_spont(1, **base)
     N = snaps0.shape[1]
     # IR-0'：ω=0 的逐位守卫
@@ -65,15 +78,23 @@ def main():
             om = torch.randn(N, generator=g) * sig
             for inv in (0, 2):
                 _r3, sn, _ = run_spont(41 + s, omega=om, inverse_phase=inv, **base)
-                res.setdefault((sig, inv), []).append((round(_pr(sn), 3), round(_vec_strength(sn), 4)))
+                res.setdefault((sig, inv), []).append(
+                    (round(_pr(sn), 3), round(_vec_strength(sn), 4))
+                )
     for sig in (0.02, 0.05):
-        off = res[(sig, 0)]; on = res[(sig, 2)]
-        d_off = st.median(x[0] for x in off); d_on = st.median(x[0] for x in on)
-        r_off = st.median(x[1] for x in off); r_on = st.median(x[1] for x in on)
+        off = res[(sig, 0)]
+        on = res[(sig, 2)]
+        d_off = st.median(x[0] for x in off)
+        d_on = st.median(x[0] for x in on)
+        r_off = st.median(x[1] for x in off)
+        r_on = st.median(x[1] for x in on)
         wins = sum(1 for i in range(len(on)) if on[i][1] >= 1.2 * max(off[i][1], 1e-9))
-        print(f"σ={sig}: D {d_off:.3f}→{d_on:.3f}；R {r_off:.4f}→{r_on:.4f}"
-              f"（比值 {r_on/max(r_off,1e-9):.2f}，逐种子胜 {wins}/{len(on)}）")
+        print(
+            f"σ={sig}: D {d_off:.3f}→{d_on:.3f}；R {r_off:.4f}→{r_on:.4f}"
+            f"（比值 {r_on / max(r_off, 1e-9):.2f}，逐种子胜 {wins}/{len(on)}）"
+        )
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

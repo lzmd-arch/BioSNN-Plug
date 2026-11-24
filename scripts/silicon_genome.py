@@ -954,11 +954,6 @@ def rate_params(segment: str) -> dict[str, float]:
     return out
 
 
-
-
-
-
-
 # --------------------------------------------------------------------------- #
 # 器 24 起：**语言器**（用户 2026-11-19：「测量实际上可以用 LLM 或者 SNN，即她本身的器官」）
 # --------------------------------------------------------------------------- #
@@ -1406,3 +1401,24 @@ def temperature(segment: str) -> float:
     )  # 表达值的定义域就是 [0, 1]，乘调控增益
     level = round(frac * T_LEVELS)
     return lo + (hi - lo) * level / T_LEVELS
+
+
+#: **代际阶梯**：加新一代**只改这一处**。出生代守卫（`life_run`）与 `--latest` 都读它，
+#: 所以"守卫跟随代数更新"是结构性的，不靠谁记得改常量。
+#: 注意 `SIG5_ORGANS`(=512) 是**格式上限**、不是一代的器数，故不进阶梯。
+GEN_LADDER: tuple[tuple[str, int], ...] = (
+    ("SiG3", 24),  # law=instrument 默认器数（2026-11-19 一代）
+    ("SiG4", SIG4_ORGANS),  # 53
+    ("SiG6", SIG6_ORGANS),  # 123
+    ("SiG7", SIG7_ORGANS),  # 149
+)
+
+
+def latest_generation() -> str:
+    """当前最新一代的名字。"""
+    return str(GEN_LADDER[-1][0])
+
+
+def latest_organs() -> int:
+    """当前最新一代的器数。"""
+    return int(GEN_LADDER[-1][1])

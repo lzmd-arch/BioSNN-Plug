@@ -87,7 +87,12 @@ def main() -> int:
             "> 写在这里的不是歉意，是状态：**哪一段救得回来，哪一段救不回来。**",
         ]
         (OUT / f"{ind[:16]}.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    idx = ["# 失去的过去（索引）", "", "| 个体 | 纪元 | 塌缩纪元 | 碱基指纹 |", "| :--- | ---: | ---: | :--- |"]
+    idx = [
+        "# 失去的过去（索引）",
+        "",
+        "| 个体 | 纪元 | 塌缩纪元 | 碱基指纹 |",
+        "| :--- | ---: | ---: | :--- |",
+    ]
     for ind, n, ep, h, nr in rows:
         idx.append(f"| [`{ind}`]({ind}.md) | {n} | **{ep}** | `{h}`（{nr} 条） |")
     (OUT / "README.md").write_text("\n".join(idx) + "\n", encoding="utf-8", newline="\n")

@@ -219,7 +219,10 @@ def collect(root: Path, given: list[Path]) -> list[Path]:
         if target.is_dir():
             files.extend(
                 path
+                # **跳过构建缓存**（2026-11-25）：`.gitignore` 已排除 `*/target/`，
+                # 但文件仍在磁盘上；它们由 ESP 构建生成，不该参与文档检查。
                 for path in sorted(target.rglob("*.md"))
+                if not any(part in ("target", ".venv", "__pycache__") for part in path.parts)
                 if not any(part in SKIP_DIRS for part in path.parts)
             )
         elif target.suffix == ".md":

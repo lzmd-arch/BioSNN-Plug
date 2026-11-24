@@ -54,8 +54,18 @@ def _run_modes(k: int):
     net = build_pools(7, dev, 1, 0.0)
     hist = make_family_hist(0, 11, 32, 4, dev, conc=1.0)
     rates, snaps, _e = run_spont(
-        7, 0.5, 0, 1.0, 0.02, dev, 1,
-        t_hist=32, t_spont=8, record_len=4, hist_in=hist, net=net,
+        7,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        dev,
+        1,
+        t_hist=32,
+        t_spont=8,
+        record_len=4,
+        hist_in=hist,
+        net=net,
         field_modes=k,
     )
     return rates, snaps
@@ -68,8 +78,18 @@ def test_field_modes_one_is_the_old_path():
     net = build_pools(7, dev, 1, 0.0)
     hist = make_family_hist(0, 11, 32, 4, dev, conc=1.0)
     rates, snaps, _e = run_spont(
-        7, 0.5, 0, 1.0, 0.02, dev, 1,
-        t_hist=32, t_spont=8, record_len=4, hist_in=hist, net=net,
+        7,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        dev,
+        1,
+        t_hist=32,
+        t_spont=8,
+        record_len=4,
+        hist_in=hist,
+        net=net,
     )
     assert torch.equal(r0, rates)
     assert torch.equal(s0, snaps)
@@ -88,9 +108,21 @@ def _run_gain(gain_start=None, want_out=True):
     hist = make_family_hist(0, 11, 32, 4, dev, conc=1.0)
     box = [] if want_out else None
     rates, snaps, _e = run_spont(
-        7, 0.5, 0, 1.0, 0.02, dev, 1,
-        t_hist=32, t_spont=16, record_len=4, hist_in=hist, net=net,
-        eta_gain=1.0, gain_start=gain_start, gain_out=box,
+        7,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        dev,
+        1,
+        t_hist=32,
+        t_spont=16,
+        record_len=4,
+        hist_in=hist,
+        net=net,
+        eta_gain=1.0,
+        gain_start=gain_start,
+        gain_out=box,
     )
     return rates, snaps, box
 

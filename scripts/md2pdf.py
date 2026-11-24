@@ -59,7 +59,10 @@ def convert(md_path: pathlib.Path) -> pathlib.Path:
         hp = pathlib.Path(td) / "doc.html"
         hp.write_text(html, encoding="utf-8")
         cmd = [
-            str(CHROME), "--headless=new", "--disable-gpu", "--no-sandbox",
+            str(CHROME),
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
             "--no-pdf-header-footer",
             # **带标签的 PDF**（2026-11-22）：不加这一项，中文能看但**复制/搜索全是乱码**
             "--export-tagged-pdf",
@@ -68,8 +71,11 @@ def convert(md_path: pathlib.Path) -> pathlib.Path:
         ]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     ok = out.exists() and out.stat().st_size > 1000
-    print(f"{'✅' if ok else '❌'} {md_path.name} → {out.name} "
-          f"({out.stat().st_size/1024:.0f} KB)" if ok else f"❌ {md_path.name}: rc={r.returncode} {r.stderr[-300:]}")
+    print(
+        f"{'✅' if ok else '❌'} {md_path.name} → {out.name} ({out.stat().st_size / 1024:.0f} KB)"
+        if ok
+        else f"❌ {md_path.name}: rc={r.returncode} {r.stderr[-300:]}"
+    )
     return out
 
 

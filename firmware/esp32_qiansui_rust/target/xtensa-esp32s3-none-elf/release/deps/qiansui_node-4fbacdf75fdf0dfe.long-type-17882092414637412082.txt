@@ -1,1 +1,0 @@
-Builder<SpiInterface<'_, esp_hal::spi::master::Spi<'_, Blocking>, Output<'_>>, ST7789, NoResetPin>

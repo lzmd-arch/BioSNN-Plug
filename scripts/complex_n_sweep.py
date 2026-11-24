@@ -31,10 +31,12 @@ def _eff(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
-def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="scale", fp=0, gl=0.0):
+def _measure(
+    seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="scale", fp=0, gl=0.0
+):
     """返回 (发放中位, D, D_phase, |w| 末)。"""
     net = build_pools(seed, dev, 4, 0.0)
     # **AMEND-19**：`scale` 走 run_spont 的 scale 参数（乘 W_in）；`wrec` 乘递推。
@@ -55,13 +57,32 @@ def _measure(seed, dev, gain, omega_sigma, families, t, conc, target_kw, knob="s
     box: list = []
     wbox: list = []
     rates, snaps, _ = run_spont(
-        seed, 0.5, 0, _scale, 0.02, dev, 4,
-        t_hist=t, t_spont=t, record_len=min(128, t),
-        hist_in=hist, net=net, omega=om, w_out=wbox, theta=_theta,
+        seed,
+        0.5,
+        0,
+        _scale,
+        0.02,
+        dev,
+        4,
+        t_hist=t,
+        t_spont=t,
+        record_len=min(128, t),
+        hist_in=hist,
+        net=net,
+        omega=om,
+        w_out=wbox,
+        theta=_theta,
         field_phase=int(fp),
-        g_field=1.0, field_radius=8.0, inh_frac=0.0,
-        hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-        slow_frac=0.0, eta_gain=-1.0, **target_kw,
+        g_field=1.0,
+        field_radius=8.0,
+        inh_frac=0.0,
+        hetero_tau=0.0,
+        stdp=0.0,
+        field_modes=1,
+        field_mode_gain=1.0,
+        slow_frac=0.0,
+        eta_gain=-1.0,
+        **target_kw,
     )
     d_hist = _eff(rates.float())
     s = snaps.float()
@@ -80,7 +101,10 @@ def main() -> int:
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--conc", type=float, default=0.7)
     ap.add_argument(
-        "--knob", type=str, default="scale", choices=("scale", "wrec", "theta"),
+        "--knob",
+        type=str,
+        default="scale",
+        choices=("scale", "wrec", "theta"),
         help="二分哪个量：scale=外部驱动（引擎里 W_in*scale）；wrec=递推（AMEND-19）",
     )
     ap.add_argument("--field-phase", type=int, default=0)
@@ -96,8 +120,17 @@ def main() -> int:
     def ev(gain):
         if gain not in got:
             got[gain] = _measure(
-                a.seed, dev, gain, a.omega_sigma, a.families, a.t, a.conc,
-                {"g_local": float(a.g_local)}, a.knob, int(a.field_phase), float(a.g_local)
+                a.seed,
+                dev,
+                gain,
+                a.omega_sigma,
+                a.families,
+                a.t,
+                a.conc,
+                {"g_local": float(a.g_local)},
+                a.knob,
+                int(a.field_phase),
+                float(a.g_local),
             )
         return got[gain]
 
@@ -136,8 +169,17 @@ def main() -> int:
                 hi = gain
 
     row = dict(
-        N=N, L=L, omega_sigma=a.omega_sigma, knob=a.knob, gain=gain, fire=fire,
-        fire_hit=hit, D=dh, D_phase=dp, w_abs=wm, evals=len(got),
+        N=N,
+        L=L,
+        omega_sigma=a.omega_sigma,
+        knob=a.knob,
+        gain=gain,
+        fire=fire,
+        fire_hit=hit,
+        D=dh,
+        D_phase=dp,
+        w_abs=wm,
+        evals=len(got),
     )
     out = a.out or pathlib.Path(f"sweep_results/complex_life/n_{N}_s{a.omega_sigma}.json")
     out.parent.mkdir(parents=True, exist_ok=True)

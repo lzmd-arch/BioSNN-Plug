@@ -21,9 +21,7 @@ def write(root: pathlib.Path, epoch: int, **fields) -> pathlib.Path:
     d = pathlib.Path(root) / "world"
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{int(epoch)}.json"
-    p.write_text(
-        json.dumps({"epoch": int(epoch), **fields}, ensure_ascii=False), encoding="utf-8"
-    )
+    p.write_text(json.dumps({"epoch": int(epoch), **fields}, ensure_ascii=False), encoding="utf-8")
     return p
 
 

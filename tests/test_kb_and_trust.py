@@ -18,7 +18,7 @@ def test_exec_inside_trust_is_auto_applied(tmp_path):
 def test_exec_outside_trust_needs_human(tmp_path):
     tr = (tmp_path / "kbroot").resolve()
     tr.mkdir()
-    other = (tmp_path / "outside" / "x.py")
+    other = tmp_path / "outside" / "x.py"
     req = {"kind": "exec", "command": f'python "{other}"', "target": ""}
     status, why = audit(req, tmp_path, (tr,))
     assert status == "needs_human", why

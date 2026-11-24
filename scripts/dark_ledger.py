@@ -33,8 +33,12 @@ def report(path: pathlib.Path) -> None:
     coh = [s for dd, s in rows if dd <= 1.2]  # 相干（低维）
     exp = [s for dd, s in rows if dd > 1.2]  # 展开
     print(f"\n{path.parent.name}（{len(rows)} 纪元）")
-    print(f"  相干纪元（D≤1.2）：{len(coh)} 个，支出中位 {st.median(coh) if coh else float('nan'):.4f}")
-    print(f"  展开纪元（D>1.2） ：{len(exp)} 个，支出中位 {st.median(exp) if exp else float('nan'):.4f}")
+    print(
+        f"  相干纪元（D≤1.2）：{len(coh)} 个，支出中位 {st.median(coh) if coh else float('nan'):.4f}"
+    )
+    print(
+        f"  展开纪元（D>1.2） ：{len(exp)} 个，支出中位 {st.median(exp) if exp else float('nan'):.4f}"
+    )
     if coh and exp:
         print(f"  **展开/相干 的支出比** = {st.median(exp) / max(st.median(coh), 1e-12):.2f}×")
     # 每点 D 的单价

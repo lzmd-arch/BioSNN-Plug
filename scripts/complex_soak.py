@@ -52,7 +52,7 @@ def _eff(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
 def _run(seed, sigma, gain, t, families, dev):
@@ -64,12 +64,30 @@ def _run(seed, sigma, gain, t, families, dev):
         om = torch.randn(N, generator=torch.Generator().manual_seed(seed + 60601)) * sigma
     wb: list = []
     out = run_spont(
-        seed, 0.5, 0, 1.0, 0.02, dev, 4,
-        t_hist=t, t_spont=t, record_len=min(64, t),
-        hist_in=hist, net=net, omega=om, w_out=wb,
-        g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0,
-        hetero_tau=0.0, stdp=0.0, field_modes=1, field_mode_gain=1.0,
-        slow_frac=0.0, eta_gain=-1.0,
+        seed,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        dev,
+        4,
+        t_hist=t,
+        t_spont=t,
+        record_len=min(64, t),
+        hist_in=hist,
+        net=net,
+        omega=om,
+        w_out=wb,
+        g_local=0.0,
+        g_field=1.0,
+        field_radius=8.0,
+        inh_frac=0.0,
+        hetero_tau=0.0,
+        stdp=0.0,
+        field_modes=1,
+        field_mode_gain=1.0,
+        slow_frac=0.0,
+        eta_gain=-1.0,
     )
     rates, snaps = out[0], out[1]
     s = snaps.float()
@@ -89,9 +107,21 @@ def _mg0(base, seed, t, families, dev) -> bool:
     net = build_pools(seed, dev, 4, 0.0)
     hist = make_family_hist(0, 1000, t, families, dev, conc=0.7)
     kw = dict(
-        t_hist=t, t_spont=t, record_len=min(64, t), hist_in=hist, net=net,
-        g_local=0.0, g_field=1.0, field_radius=8.0, inh_frac=0.0, hetero_tau=0.0,
-        stdp=0.0, field_modes=1, field_mode_gain=1.0, slow_frac=0.0, eta_gain=-1.0,
+        t_hist=t,
+        t_spont=t,
+        record_len=min(64, t),
+        hist_in=hist,
+        net=net,
+        g_local=0.0,
+        g_field=1.0,
+        field_radius=8.0,
+        inh_frac=0.0,
+        hetero_tau=0.0,
+        stdp=0.0,
+        field_modes=1,
+        field_mode_gain=1.0,
+        slow_frac=0.0,
+        eta_gain=-1.0,
     )
     a = base.run_spont(seed, 0.5, 0, 1.0, 0.02, dev, 4, return_state=True, **kw)
     b = run_spont(seed, 0.5, 0, 1.0, 0.02, dev, 4, return_state=True, **kw)
@@ -104,12 +134,17 @@ def main() -> int:
     ap.add_argument("--sleep", type=float, default=5.0)
     ap.add_argument("--t", type=int, default=192)
     ap.add_argument("--families", type=int, default=4)
-    ap.add_argument("--out", type=pathlib.Path, default=pathlib.Path("sweep_results/complex_life/soak.jsonl"))
+    ap.add_argument(
+        "--out", type=pathlib.Path, default=pathlib.Path("sweep_results/complex_life/soak.jsonl")
+    )
     a = ap.parse_args()
     dev = "cpu"
     a.out.parent.mkdir(parents=True, exist_ok=True)
     base = _load_baseline()
-    print(f"基准（主树 m6_pools）：{'已加载' if base else '**加载失败 —— MG-0 会记 False**'}", flush=True)
+    print(
+        f"基准（主树 m6_pools）：{'已加载' if base else '**加载失败 —— MG-0 会记 False**'}",
+        flush=True,
+    )
 
     grid = [(0.0, 1.0), (0.02, 0.85), (0.05, 0.75), (0.1, 0.7)]
     bad = 0

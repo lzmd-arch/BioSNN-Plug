@@ -41,7 +41,10 @@ def main() -> int:
             q = [x for x in (d.get("quantities") or []) if x.get("epoch") is not None]
             if len(q) < 20:
                 continue
-            seq = [state_of(float(x.get("D") or 0), float(x.get("firing") or 0), x.get("dialog_sep")) for x in q]
+            seq = [
+                state_of(float(x.get("D") or 0), float(x.get("firing") or 0), x.get("dialog_sep"))
+                for x in q
+            ]
             counts = {}
             for s in seq:
                 counts[s] = counts.get(s, 0) + 1
@@ -67,17 +70,22 @@ def main() -> int:
 
     lines = ["# 意识海状态占用（离线）", "", f"扫描到 {len(rows)} 位个体（≥20 纪元的档案）。", ""]
     if rows:
-        lines += ["| 个体 | 纪元 | stable | drift | frozen | boiling | corrupted | 最长一段 | 切换次数 |",
-                  "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: |"]
+        lines += [
+            "| 个体 | 纪元 | stable | drift | frozen | boiling | corrupted | 最长一段 | 切换次数 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- | ---: |",
+        ]
         for r in rows:
             c = r["counts"]
             lines.append(
-                f"| {r['individual']} | {r['epochs']} | {c.get('stable',0)} | {c.get('drift',0)} | "
-                f"{c.get('frozen',0)} | {c.get('boiling',0)} | {c.get('corrupted',0)} | "
+                f"| {r['individual']} | {r['epochs']} | {c.get('stable', 0)} | {c.get('drift', 0)} | "
+                f"{c.get('frozen', 0)} | {c.get('boiling', 0)} | {c.get('corrupted', 0)} | "
                 f"{r['longest'][0]}×{r['longest'][1]} | {r['switches']} |"
             )
-        lines += ["", "> 旧档案没有 `dialog_sep`（该读数 2026-11-19 才进生命环），",
-                  "> 所以 `corrupted` 在这些个体上**不可判**——不是 0，是**无数据**。"]
+        lines += [
+            "",
+            "> 旧档案没有 `dialog_sep`（该读数 2026-11-19 才进生命环），",
+            "> 所以 `corrupted` 在这些个体上**不可判**——不是 0，是**无数据**。",
+        ]
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "STATUS.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"{len(rows)} 位个体 → {OUT / 'STATUS.md'}")

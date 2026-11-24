@@ -50,11 +50,21 @@ def _chrome(html: str, out: pathlib.Path, w: int = 1600, h: int = 900) -> None:
         hp = pathlib.Path(td) / "f.html"
         hp.write_text(html, encoding="utf-8")
         subprocess.run(
-            [str(CHROME), "--headless=new", "--disable-gpu", "--no-sandbox",
-             "--hide-scrollbars", f"--screenshot={out}", f"--window-size={w},{h}",
-             "--force-device-scale-factor=1.5", "--virtual-time-budget=3000",
-             f"file:///{hp.as_posix()}"],
-            capture_output=True, text=True, timeout=180,
+            [
+                str(CHROME),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--hide-scrollbars",
+                f"--screenshot={out}",
+                f"--window-size={w},{h}",
+                "--force-device-scale-factor=1.5",
+                "--virtual-time-budget=3000",
+                f"file:///{hp.as_posix()}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
         )
 
 
@@ -64,6 +74,7 @@ def _chrome(html: str, out: pathlib.Path, w: int = 1600, h: int = 900) -> None:
 def fig_genome(out: pathlib.Path) -> None:
     w, h = 1600, 900
     n = 220
+
     def wave(phase: float, amp: float = 130, y0: float = 470) -> str:
         pts = []
         for i in range(n):
@@ -75,11 +86,14 @@ def fig_genome(out: pathlib.Path) -> None:
     a, b, q = wave(0.0), wave(2.094), wave(4.189)
     rungs = []
     import math
+
     for i in range(0, n, 9):
         x = 220 + i * (1260 / (n - 1))
         y1 = 470 + 130 * math.sin(i / 14.0 + 0.0)
         y2 = 470 + 130 * math.sin(i / 14.0 + 2.094)
-        rungs.append(f'<line x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y2:.1f}" stroke="#2b4a7a" stroke-width="2" opacity="0.55"/>')
+        rungs.append(
+            f'<line x1="{x:.1f}" y1="{y1:.1f}" x2="{x:.1f}" y2="{y2:.1f}" stroke="#2b4a7a" stroke-width="2" opacity="0.55"/>'
+        )
 
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>{BASE_CSS}
     .strandA {{ fill:none; stroke:#38e8ff; stroke-width:5; filter:url(#glowC); }}
@@ -99,7 +113,7 @@ def fig_genome(out: pathlib.Path) -> None:
         <filter id="glowY" x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       </defs>
-      {''.join(rungs)}
+      {"".join(rungs)}
       <polyline class="strandA" points="{a}"/>
       <polyline class="strandB" points="{b}"/>
       <polyline class="strandQ" points="{q}"/>
@@ -136,15 +150,15 @@ def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
             rad = 2.0 + 6.5 * v
             op = 0.25 + 0.75 * v
             cells.append(
-                f'<circle cx="{x0 + j*cell + 9}" cy="{y0 + i*cell + 9}" r="{rad:.1f}" '
+                f'<circle cx="{x0 + j * cell + 9}" cy="{y0 + i * cell + 9}" r="{rad:.1f}" '
                 f'fill="rgba({col},{op:.2f})"/>'
             )
     quads = []
     for qi, (qx, qy) in enumerate([(0, 0), (1, 0), (0, 1), (1, 1)]):
         quads.append(
-            f'<rect x="{x0 + qx*16*cell}" y="{y0 + qy*16*cell}" width="{16*cell}" height="{16*cell}" '
+            f'<rect x="{x0 + qx * 16 * cell}" y="{y0 + qy * 16 * cell}" width="{16 * cell}" height="{16 * cell}" '
             f'fill="none" stroke="#2f4d7d" stroke-width="2" stroke-dasharray="8 6"/>'
-            f'<text x="{x0 + qx*16*cell + 10}" y="{y0 + qy*16*cell + 26}" fill="#7f9ac4" font-size="16" paint-order="stroke" stroke="#0a1226" stroke-width="4">池 {qi+1}</text>'
+            f'<text x="{x0 + qx * 16 * cell + 10}" y="{y0 + qy * 16 * cell + 26}" fill="#7f9ac4" font-size="16" paint-order="stroke" stroke="#0a1226" stroke-width="4">池 {qi + 1}</text>'
         )
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>{BASE_CSS}
     .note {{ font-size:16px; fill:#8aa0c8; }}
@@ -153,10 +167,10 @@ def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
     <div class="title"><h1>意识海 · 状态场</h1>
       <p>32×32 环面 · 1024 个神经元的瞬时发放（真实一帧）· 四个池 · 全局场与局部场同时压住它</p></div>
     <svg width="1600" height="900">
-      <rect x="{x0-14}" y="{y0-14}" width="{side*cell+28}" height="{side*cell+28}" rx="14"
+      <rect x="{x0 - 14}" y="{y0 - 14}" width="{side * cell + 28}" height="{side * cell + 28}" rx="14"
             fill="rgba(10,18,38,0.85)" stroke="#1d345c"/>
-      {''.join(quads)}
-      {''.join(cells)}
+      {"".join(quads)}
+      {"".join(cells)}
       <g transform="translate(1180,220)">
         <circle cx="0" cy="0" r="8" fill="rgba(255,209,102,0.95)"/><text class="note" x="22" y="6">发放</text>
         <circle cx="0" cy="46" r="5" fill="rgba(127,233,255,0.7)"/><text class="note" x="22" y="52">中等</text>
@@ -179,20 +193,25 @@ def fig_mindsea(rates: torch.Tensor, out: pathlib.Path) -> None:
 # --------------------------------------------------------------------------- #
 def fig_spectrum(pop: torch.Tensor, out: pathlib.Path) -> None:
     x = pop.float() - pop.float().mean()
-    p = (torch.fft.rfft(x).abs() ** 2)
+    p = torch.fft.rfft(x).abs() ** 2
     pw = (p / p.max()).tolist()
     fr = torch.fft.rfftfreq(x.numel(), d=1.0).tolist()
     x0, x1, y0 = 140, 1460, 700
     pts = " ".join(
-        f"{x0 + (x1-x0)*f/0.5:.1f},{y0 - (y0-200)*min(v,1.0):.1f}" for f, v in zip(fr, pw, strict=False)
+        f"{x0 + (x1 - x0) * f / 0.5:.1f},{y0 - (y0 - 200) * min(v, 1.0):.1f}"
+        for f, v in zip(fr, pw, strict=False)
     )
     grid = []
     for k in range(6):
         y = y0 - (y0 - 200) * k / 5
-        grid.append(f'<line x1="{x0}" y1="{y:.0f}" x2="{x1}" y2="{y:.0f}" stroke="#16294a" stroke-width="1"/>')
+        grid.append(
+            f'<line x1="{x0}" y1="{y:.0f}" x2="{x1}" y2="{y:.0f}" stroke="#16294a" stroke-width="1"/>'
+        )
     for k in range(6):
         x = x0 + (x1 - x0) * k / 5
-        grid.append(f'<line x1="{x:.0f}" y1="{y0}" x2="{x:.0f}" y2="200" stroke="#16294a" stroke-width="1"/>')
+        grid.append(
+            f'<line x1="{x:.0f}" y1="{y0}" x2="{x:.0f}" y2="200" stroke="#16294a" stroke-width="1"/>'
+        )
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>{BASE_CSS}
     .curve {{ fill:none; stroke:#7fe9ff; stroke-width:3; filter:url(#g2); }}
     .spike {{ fill:none; stroke:#ffd166; stroke-width:4; filter:url(#g3); }}
@@ -207,11 +226,11 @@ def fig_spectrum(pop: torch.Tensor, out: pathlib.Path) -> None:
         <filter id="g3" x="-40%" y="-40%" width="180%" height="180%">
           <feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       </defs>
-      {''.join(grid)}
+      {"".join(grid)}
       <polyline class="curve" points="{pts}"/>
       <line x1="{x1}" y1="{y0}" x2="{x1}" y2="200" stroke="#ffd166" stroke-width="2" opacity="0.5" stroke-dasharray="8 6"/>
       <circle cx="{x1}" cy="205" r="9" fill="#ffd166" filter="url(#g3)"/>
-      <text class="note" x="{x1-60}" y="170" fill="#ffd166">f = 0.5</text>
+      <text class="note" x="{x1 - 60}" y="170" fill="#ffd166">f = 0.5</text>
       <text class="note" x="150" y="760">← 低频（慢变化）</text>
       <text class="note" x="1230" y="760">奈奎斯特 →</text>
       <text class="note" x="150" y="800">三根钉子：不应期 2 步 · 复位耦合 −z·0.5 · 驱动是秩 1（全体收到同一个 token）</text>
@@ -242,8 +261,20 @@ def main() -> int:
         base[3],
     )
     hist = make_family_hist(0, 11, 256, 4, "cpu", conc=1.0)
-    out = run_spont(ns, 0.5, 0, 1.0, 0.02, "cpu", 4, t_hist=256, t_spont=512,
-                    record_len=512, hist_in=hist, net=net)
+    out = run_spont(
+        ns,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        "cpu",
+        4,
+        t_hist=256,
+        t_spont=512,
+        record_len=512,
+        hist_in=hist,
+        net=net,
+    )
     fig_mindsea(out[0].mean(0), a.out / "mindsea-concept.png")
     print("✅ mindsea-concept.png")
     fig_spectrum(out[1].float().mean(dim=(0, 1)), a.out / "spectrum-concept.png")

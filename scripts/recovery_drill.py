@@ -50,10 +50,18 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as td:
             log = pathlib.Path(td) / "drill.log"
             cmd = [
-                str(PY), "-u", str(ROOT / "scripts" / "life_run.py"),
-                "--epochs", "1", "--tag", "DRILL",
-                "--out", str(pathlib.Path(td) / "out"),
-                "--no-archive", "--restore", str(a.arc),
+                str(PY),
+                "-u",
+                str(ROOT / "scripts" / "life_run.py"),
+                "--epochs",
+                "1",
+                "--tag",
+                "DRILL",
+                "--out",
+                str(pathlib.Path(td) / "out"),
+                "--no-archive",
+                "--restore",
+                str(a.arc),
             ]
             try:
                 with log.open("w", encoding="utf-8") as fh:
