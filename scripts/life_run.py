@@ -2185,6 +2185,13 @@ def main() -> int:
         "总乘子 0.2–6），把整体发放推向目标。0 = 关（默认）。",
     )
     ap.add_argument(
+        "--field-homeostat",
+        type=int,
+        default=0,
+        help="1 = **场恒温器**：按上一纪元发放调 `g_field`（发得少就松抑制），"
+        "每纪元限幅 0.85–1.18，总乘子 0.15–3。0 = 关（默认）。",
+    )
+    ap.add_argument(
         "--fire-homeostat-target", type=float, default=0.06, help="水平恒温器的目标发放"
     )
     ap.add_argument(
@@ -4083,6 +4090,7 @@ def main() -> int:
         print("  死法：只留能量与端粒（发作终止器与不可忍受状态已关）")
 
     _fire_hs = 1.0  # **水平恒温器**的乘子（1.0 = 不介入）
+    _gf_hs = 1.0  # **场恒温器**的乘子：调的是抑制，不是驱动
     for ep in range(args.epochs):
         _last_wall_s = round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
         _t_epoch = _time.perf_counter()
@@ -4506,6 +4514,10 @@ def main() -> int:
             g_field_eff = sig_p["g_field"] * (1.0 + K_FB * (1.0 + 2.0 * (1.0 - last_e)) * fb_dev)
         else:
             g_field_eff = sig_p["g_field"] * (1.0 + 2.0 * (1.0 - last_e))
+        # **场恒温器**（2026-11-25）：输入与发放不单调（场是均值的负反馈），
+        # 所以要"松刹车"——按上一纪元的发放调 **g_field**，而不是调输入尺度。
+        if int(getattr(args, "field_homeostat", 0)):
+            g_field_eff = g_field_eff * float(_gf_hs)
         # **ID-7**：与增益自适应协同的第二个旋钮（默认 1.0 ⇒ 逐位不变）
         g_field_eff = g_field_eff * float(args.g_field_boost)
         # **恒温器**（`--homeostat`，默认关）：她唯一没有的东西。
@@ -5299,6 +5311,10 @@ def main() -> int:
             _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw = (_tgt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
+        if int(getattr(args, "field_homeostat", 0)):
+            _tgt2 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _raw2 = (last_firing / _tgt2) ** float(getattr(args, "fire_homeostat_rate", 0.5))
+            _gf_hs = min(3.0, max(0.15, float(_gf_hs) * min(1.18, max(0.85, _raw2))))
         # **种群感染**（--colony）：池就是实体；最强的那个按剂量改写其余。
         if args.colony and carry_v is not None and absep % max(1, int(args.colony_every)) == 0:
             try:
