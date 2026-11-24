@@ -1,0 +1,10 @@
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\rand_core-3d9371f015f16d45.d: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\block.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\impls.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\le.rs
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\librand_core-3d9371f015f16d45.rlib: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\block.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\impls.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\le.rs
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\librand_core-3d9371f015f16d45.rmeta: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\block.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\impls.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\le.rs
+
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\lib.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\block.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\impls.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\rand_core-0.9.5\src\le.rs:

@@ -1,0 +1,10 @@
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\log-59b56b6dee9cce67.d: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\macros.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\serde.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\__private_api.rs
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\liblog-59b56b6dee9cce67.rlib: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\macros.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\serde.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\__private_api.rs
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\liblog-59b56b6dee9cce67.rmeta: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\macros.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\serde.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\__private_api.rs
+
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\lib.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\macros.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\serde.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\log-0.4.35\src\__private_api.rs:

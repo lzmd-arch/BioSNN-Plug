@@ -1,0 +1,9 @@
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\embassy_time_driver-4d356930b339b10d.d: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\tick.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\../README.md
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembassy_time_driver-4d356930b339b10d.rlib: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\tick.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\../README.md
+
+D:\Projects\BioSNN-Plug\firmware\esp32_qiansui_rust\target\xtensa-esp32s3-none-elf\release\deps\libembassy_time_driver-4d356930b339b10d.rmeta: C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\lib.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\tick.rs C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\../README.md
+
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\lib.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\tick.rs:
+C:\Users\离中梦蝶\.cargo\registry\src\mirrors.tuna.tsinghua.edu.cn-4dc01642fd091eda\embassy-time-driver-0.2.2\src\../README.md:

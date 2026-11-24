@@ -18,7 +18,7 @@ embedded-sdmmc = "0.8"
 esp-println = { version = "0.14", default-features = false, features = ["esp32s3", "jtag-serial"] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
