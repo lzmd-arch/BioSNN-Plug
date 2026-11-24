@@ -250,6 +250,7 @@ def run_spont(
     inverse_every: int = 8,  # 每几步重估一次主方向
     inverse_window: int = 64,  # 估协方差用多少步
     inv_eta: float = 0.0,  # **I-2 发育耦合**：用逆元残差驱动 w_rec（0 = 关，逐位不变）
+    inv_eta_n: float = 0.0,  # **I-2n 归一化版**：两因子各自归一后驱动 w_rec（0 = 关）
     inh_gain: float = 0.0,  # **I-3 慢抑制**：强度（0 = 关，逐位不变）
     inh_tau: float = 20.0,  # 抑制的低通时间常数（步）
     conv_radius: int = 0,  # **卷积场**半径（0 = 关）；在 32×32 环面上做高斯平滑
@@ -956,7 +957,16 @@ def run_spont(
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
         v = _inv_apply(t, v)
-        if float(inv_eta) > 0.0 and _inv_res is not None:
+        if float(inv_eta_n) > 0.0 and _inv_res is not None:
+            # **I-2n（2026-11-25）**：两个因子各自按**本步幅度**归一 ⇒ 信号与活动强度解耦。
+            # 预算见 design-i2-signal-budget.md：活体信号比探针小 ~190×（发放 36×、残差 5.4×），
+            # 加 η 只会同等放大噪声；归一化才动信噪比。`inv_eta_n=0` 时整段不执行。
+            _rn = _inv_res / _inv_res.abs().mean().clamp(min=1e-12)
+            _zn = z / z.mean().clamp(min=1e-9)
+            _d = (_rn.unsqueeze(2) * _zn[:, pre]).mean(0)
+            wrec.add_(float(inv_eta_n) * _d).clamp_(min=0.0)
+            wrec.mul_(1.2 / wrec.sum(1, keepdim=True).clamp(min=1e-9))
+        elif float(inv_eta) > 0.0 and _inv_res is not None:
             # **I-2**：把"被压掉的那部分"通过 w_rec 写进机体（有界 + 同口径归一化）。
             _zp = z[:, pre]
             _d = (_inv_res.unsqueeze(2) * _zp).mean(0)
@@ -1374,7 +1384,16 @@ def run_spont(
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
         v = _inv_apply(t, v)
-        if float(inv_eta) > 0.0 and _inv_res is not None:
+        if float(inv_eta_n) > 0.0 and _inv_res is not None:
+            # **I-2n（2026-11-25）**：两个因子各自按**本步幅度**归一 ⇒ 信号与活动强度解耦。
+            # 预算见 design-i2-signal-budget.md：活体信号比探针小 ~190×（发放 36×、残差 5.4×），
+            # 加 η 只会同等放大噪声；归一化才动信噪比。`inv_eta_n=0` 时整段不执行。
+            _rn = _inv_res / _inv_res.abs().mean().clamp(min=1e-12)
+            _zn = z / z.mean().clamp(min=1e-9)
+            _d = (_rn.unsqueeze(2) * _zn[:, pre]).mean(0)
+            wrec.add_(float(inv_eta_n) * _d).clamp_(min=0.0)
+            wrec.mul_(1.2 / wrec.sum(1, keepdim=True).clamp(min=1e-9))
+        elif float(inv_eta) > 0.0 and _inv_res is not None:
             # **I-2**：把"被压掉的那部分"通过 w_rec 写进机体（有界 + 同口径归一化）。
             _zp = z[:, pre]
             _d = (_inv_res.unsqueeze(2) * _zp).mean(0)

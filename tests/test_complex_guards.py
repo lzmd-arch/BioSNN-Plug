@@ -363,3 +363,35 @@ def test_inverse_beta_zero_is_bitwise_off() -> None:
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_beta=0.0, inverse_modes=4, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G18：I-2n 在 inv_eta_n=0 时逐位等于旧路径；β=0 时归一化也算不出东西 ----
+def test_i2n_zero_is_bitwise_off() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {"t_hist": 32, "t_spont": 64, "record_len": 64, "hist_in": hist, "net": net}
+    a = run_spont(
+        613,
+        0.5,
+        0,
+        1.0,
+        0.0,
+        "cpu",
+        4,
+        inverse_beta=0.8,
+        inverse_modes=4,
+        inv_eta_n=0.0,
+        **kw,
+    )
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inverse_beta=0.8, inverse_modes=4, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+def test_i2n_without_operator_is_bitwise_noop() -> None:
+    """β=0 ⇒ 没有残余 ⇒ 归一化分支整段不执行（不碰 w_rec）。"""
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {"t_hist": 32, "t_spont": 64, "record_len": 64, "hist_in": hist, "net": net}
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, inv_eta_n=1.0, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])

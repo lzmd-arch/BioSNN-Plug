@@ -2207,6 +2207,13 @@ def main() -> int:
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
     ap.add_argument(
+        "--inv-eta-n",
+        type=float,
+        default=0.0,
+        help="**I-2n 归一化残差可塑性**：两因子各自按本步幅度归一后驱动 w_rec（0 = 关，逐位不变）。"
+        "见 research/sel/prereg-i2n-normalized.md 与 design-i2-signal-budget.md。",
+    )
+    ap.add_argument(
         "--inv-eta",
         type=float,
         default=0.0,
@@ -5272,6 +5279,7 @@ def main() -> int:
                     inverse_every=int(getattr(args, "inverse_every", 8)),
                     inverse_window=int(getattr(args, "inverse_window", 64)),
                     inv_eta=float(getattr(args, "inv_eta", 0.0)),
+                    inv_eta_n=float(getattr(args, "inv_eta_n", 0.0)),
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
