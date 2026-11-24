@@ -118,11 +118,9 @@ def build_pools_4d(
     elif K == 2:
         pid4 = (c3 >= d4 // 2).long().to(dev)
     elif K == 8:
-        pid4 = (
-            (c3 >= d4 // 2).long()
-            + 2 * (c2 >= c // 2).long()
-            + 4 * (c1 >= b // 2).long()
-        ).to(dev)
+        pid4 = ((c3 >= d4 // 2).long() + 2 * (c2 >= c // 2).long() + 4 * (c1 >= b // 2).long()).to(
+            dev
+        )
     if beta > 0.0 and K > 1:
         same = pid4.unsqueeze(1) == pid4[lin]
         score = score * torch.where(same, 1.0 + beta, 1.0)
@@ -314,6 +312,8 @@ def run_spont(
     # 用来检验"相位是否只是通过 |z| 调了有效增益"。
     phasor_norm: int = 0,
     inverse_phase: int = 0,
+    liquid_tau: float = 0.0,  # **液态时间常数**（LNN）：τ_i(t)=τ_i·exp(−η|cur|)；0 = 关
+    liquid_mode: int = 0,  # 0 = 输入大⇒变快（LTC 原式）；1 = 输入大⇒变慢（更长的积分记忆）
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
@@ -691,7 +691,19 @@ def run_spont(
                 _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
             cur = cur - _abase
         if _cwx is None:
-            nv = leak * v + cur + rec - z * float(reset_coupling)
+            if float(liquid_tau) != 0.0:
+                # **LNN 的液态时间常数**（2026-11-25）：τ_i(t) = τ_i · exp(−η|cur_i|)
+                # ⇒ leak_eff = 1 − (1 − leak) · exp(η|cur|)。η=0 时整段不执行 ⇒ 逐位不变。
+                # 指数要**夹住**：|cur| 可以很大，不夹会把 leak 推到负值 ⇒ 膜电位爆炸。
+                # 夹到 4 ⇒ τ_eff ∈ [τ/4, τ]，即"输入大时最多快 4 倍"，与 LTC 的有界形式一致。
+                _e = torch.exp(float(liquid_tau) * cur.abs()).clamp(min=1.0, max=4.0)
+                if int(liquid_mode) == 1:
+                    _lk = 1.0 - (1.0 - leak) / _e
+                else:
+                    _lk = 1.0 - (1.0 - leak) * _e
+                nv = _lk * v + cur + rec - z * float(reset_coupling)
+            else:
+                nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
             nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
@@ -1050,7 +1062,19 @@ def run_spont(
                 _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
             cur = cur - _abase
         if _cwx is None:
-            nv = leak * v + cur + rec - z * float(reset_coupling)
+            if float(liquid_tau) != 0.0:
+                # **LNN 的液态时间常数**（2026-11-25）：τ_i(t) = τ_i · exp(−η|cur_i|)
+                # ⇒ leak_eff = 1 − (1 − leak) · exp(η|cur|)。η=0 时整段不执行 ⇒ 逐位不变。
+                # 指数要**夹住**：|cur| 可以很大，不夹会把 leak 推到负值 ⇒ 膜电位爆炸。
+                # 夹到 4 ⇒ τ_eff ∈ [τ/4, τ]，即"输入大时最多快 4 倍"，与 LTC 的有界形式一致。
+                _e = torch.exp(float(liquid_tau) * cur.abs()).clamp(min=1.0, max=4.0)
+                if int(liquid_mode) == 1:
+                    _lk = 1.0 - (1.0 - leak) / _e
+                else:
+                    _lk = 1.0 - (1.0 - leak) * _e
+                nv = _lk * v + cur + rec - z * float(reset_coupling)
+            else:
+                nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
             nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
