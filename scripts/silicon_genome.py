@@ -559,6 +559,9 @@ SIG8_MAP = (
     # —— 几何与多井（run_spont: field_radius 的异向 / basins）——
     ("aniso", 0.0, 1.0),  # law=genome 局部场各向异性
     ("basin_depth", 0.0, 1.0),  # law=genome 多井深度
+    # —— **按池自适应的 τ**（2026-11-25 实测：合格率 6/30 → 28/30）——
+    ("pool_tau_kappa", 0.0, 1.0),  # law=genome 池间均匀性的强度（→ 0..2）
+    ("pool_tau_target", 0.0, 1.0),  # law=genome 每池目标发放（→ 0.02..0.10）
 )
 SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（草案；当前 164）
 
@@ -1109,6 +1112,10 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
         "counter_lag": 1 + int(round(3.0 * float(p["counter_lag"]))),
         "aniso": float(p["aniso"]),
         "basin_depth": 0.2 * float(p["basin_depth"]),
+        # 按池自适应 τ（mode 3）：κ ∈ [0,2]、target ∈ [0.02,0.10]
+        "liquid_mode": 3 if float(p["pool_tau_kappa"]) > 0.0 else 0,
+        "liquid_kappa": 2.0 * float(p["pool_tau_kappa"]),
+        "liquid_target": 0.02 + 0.08 * float(p["pool_tau_target"]),
     }
 
 
