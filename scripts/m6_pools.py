@@ -316,6 +316,8 @@ def run_spont(
     liquid_mode: int = 0,  # 0 = 快；1 = 慢；2 = **完整 LTC**（含 f·A 项）
     liquid_bias: float = -1.0,  # 完整 LTC 的门控偏置 b（f = σ(η·cur + b)）
     liquid_A: float = 1.0,  # 完整 LTC 的翻转电位 A
+    liquid_kappa: float = 0.0,  # mode 3：**按池的发放差**调 τ 的强度
+    liquid_target: float = 0.06,  # mode 3：每池的目标发放
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
@@ -693,7 +695,17 @@ def run_spont(
                 _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
             cur = cur - _abase
         if _cwx is None:
-            if float(liquid_tau) != 0.0:
+            if int(liquid_mode) == 3 and float(liquid_kappa) > 0.0:
+                # **按池自适应 τ**（2026-11-25，唯一没被文献覆盖的组合）：
+                # 目标不是"输入大小"，而是**池的发放与目标的差**——
+                # 太快的池加快漏电（压回去），太慢的池放慢（攒得起）。
+                _ratio = (phk - float(liquid_target)) / max(float(liquid_target), 1e-6)
+                # 符号约定：**发得少的池要"变慢"（leak_eff 更大、攒得上）**，
+                # 发得多的池要"变快"。ratio = (rate−target)/target ⇒ scale = 1 − κ·ratio。
+                _sc = (1.0 - float(liquid_kappa) * _ratio).clamp(0.5, 2.0)
+                _lk = (leak.unsqueeze(0) * _sc[:, pid]).clamp(max=0.999)
+                nv = _lk * v + cur + rec - z * float(reset_coupling)
+            elif float(liquid_tau) != 0.0:
                 # **LNN 的液态时间常数**（2026-11-25）：τ_i(t) = τ_i · exp(−η|cur_i|)
                 # ⇒ leak_eff = 1 − (1 − leak) · exp(η|cur|)。η=0 时整段不执行 ⇒ 逐位不变。
                 # 指数要**夹住**：|cur| 可以很大，不夹会把 leak 推到负值 ⇒ 膜电位爆炸。
@@ -1074,7 +1086,17 @@ def run_spont(
                 _abase = (1.0 - adapt_base) * _abase + adapt_base * cur.detach()
             cur = cur - _abase
         if _cwx is None:
-            if float(liquid_tau) != 0.0:
+            if int(liquid_mode) == 3 and float(liquid_kappa) > 0.0:
+                # **按池自适应 τ**（2026-11-25，唯一没被文献覆盖的组合）：
+                # 目标不是"输入大小"，而是**池的发放与目标的差**——
+                # 太快的池加快漏电（压回去），太慢的池放慢（攒得起）。
+                _ratio = (phk - float(liquid_target)) / max(float(liquid_target), 1e-6)
+                # 符号约定：**发得少的池要"变慢"（leak_eff 更大、攒得上）**，
+                # 发得多的池要"变快"。ratio = (rate−target)/target ⇒ scale = 1 − κ·ratio。
+                _sc = (1.0 - float(liquid_kappa) * _ratio).clamp(0.5, 2.0)
+                _lk = (leak.unsqueeze(0) * _sc[:, pid]).clamp(max=0.999)
+                nv = _lk * v + cur + rec - z * float(reset_coupling)
+            elif float(liquid_tau) != 0.0:
                 # **LNN 的液态时间常数**（2026-11-25）：τ_i(t) = τ_i · exp(−η|cur_i|)
                 # ⇒ leak_eff = 1 − (1 − leak) · exp(η|cur|)。η=0 时整段不执行 ⇒ 逐位不变。
                 # 指数要**夹住**：|cur| 可以很大，不夹会把 leak 推到负值 ⇒ 膜电位爆炸。
