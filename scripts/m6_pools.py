@@ -234,6 +234,7 @@ def run_spont(
     inverse_modes: int = 8,  # 收缩几个主方向
     inverse_every: int = 8,  # 每几步重估一次主方向
     inverse_window: int = 64,  # 估协方差用多少步
+    inv_eta: float = 0.0,  # **I-2 发育耦合**：用逆元残差驱动 w_rec（0 = 关，逐位不变）
     conv_radius: int = 0,  # **卷积场**半径（0 = 关）；在 32×32 环面上做高斯平滑
     conv_gain: float = 0.0,  # 卷积场强度：负 = 空间高通（减掉局部均值，保留全局驱动）
     reset_coupling: float = 0.5,  # 复位耦合（默认 0.5 = 旧行为）；0 = 不复位
@@ -530,12 +531,13 @@ def run_spont(
     _inv_mu = None
     _inv_buf: list = []
     _inv_n = 0
+    _inv_res = None  # 本步被压掉的部分（I-2 用它做可塑性）
     _inv_w = max(8, int(inverse_window))
     _inv_every = max(1, int(inverse_every))
 
     def _inv_apply(t_now, vv):
         """每步对状态做功：把偏离的**主方向**按 λ_min/λ_j 收缩。β=0 时整段不执行。"""
-        nonlocal _inv_dirs, _inv_lam, _inv_mu, _inv_n
+        nonlocal _inv_dirs, _inv_lam, _inv_mu, _inv_n, _inv_res
         if not _inv_on:
             return vv
 
@@ -559,12 +561,14 @@ def run_spont(
         if _inv_dirs is None:
             return vv
         dev = vv - _inv_mu
+        _dev_before = dev
         lam_min = float(_inv_lam.min())
         for j in range(_inv_dirs.shape[0]):
             u = _inv_dirs[j]
             shrink = float(inverse_beta) * max(0.0, 1.0 - lam_min / max(float(_inv_lam[j]), 1e-12))
             c = (dev @ u).unsqueeze(1)
             dev = dev - shrink * c * u.unsqueeze(0)
+        _inv_res = _dev_before - dev
         return _inv_mu + dev
 
     snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
@@ -916,6 +920,12 @@ def run_spont(
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
         v = _inv_apply(t, v)
+        if float(inv_eta) > 0.0 and _inv_res is not None:
+            # **I-2**：把"被压掉的那部分"通过 w_rec 写进机体（有界 + 同口径归一化）。
+            _zp = z[:, pre]
+            _d = (_inv_res.unsqueeze(2) * _zp).mean(0)
+            wrec.add_(float(inv_eta) * _d).clamp_(min=0.0)
+            wrec.mul_(1.2 / wrec.sum(1, keepdim=True).clamp(min=1e-9))
         if _cwx is not None:
             w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
@@ -1324,6 +1334,12 @@ def run_spont(
         ref = torch.clamp(ref + float(refractory) * nz - float(ref_rho), 0.0, float(refractory))
         v, z = nv, nz
         v = _inv_apply(t, v)
+        if float(inv_eta) > 0.0 and _inv_res is not None:
+            # **I-2**：把"被压掉的那部分"通过 w_rec 写进机体（有界 + 同口径归一化）。
+            _zp = z[:, pre]
+            _d = (_inv_res.unsqueeze(2) * _zp).mean(0)
+            wrec.add_(float(inv_eta) * _d).clamp_(min=0.0)
+            wrec.mul_(1.2 / wrec.sum(1, keepdim=True).clamp(min=1e-9))
         if _cwx is not None:
             w = nw
         _r_hist.append(z.mean(dim=1, keepdim=True).detach().clone())
