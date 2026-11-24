@@ -296,3 +296,13 @@ def test_liquid_tau_zero_is_bitwise_off() -> None:
     a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, liquid_tau=0.0, liquid_mode=1, **kw)
     b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
+
+
+# ---- G14：完整 LTC（mode 2）在 η=0 时也必须是"关" ---------------------------
+def test_liquid_ltc_zero_eta_is_bitwise_off() -> None:
+    net = build_pools(613, "cpu", 4, 0.0)
+    hist = torch.zeros((1, 8), dtype=torch.long)
+    kw = {"t_hist": 8, "t_spont": 32, "record_len": 32, "hist_in": hist, "net": net}
+    a = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, liquid_tau=0.0, liquid_mode=2, **kw)
+    b = run_spont(613, 0.5, 0, 1.0, 0.0, "cpu", 4, **kw)
+    assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1])
