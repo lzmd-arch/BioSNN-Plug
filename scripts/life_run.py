@@ -1618,10 +1618,12 @@ def main() -> int:
     ap.add_argument(
         "--gain-form",
         choices=("linear", "tanh"),
-        default="linear",
+        default=None,
         help="自主通道的增益形式。**linear 是已知缺陷**：单边无上界的阻尼器，会把她掐死"
         "（signal 1–3.4 ⇒ 增益 ×2–4.4 ⇒ 发放压死、D 从 3.2 塌到 1.0）。"
-        "tanh = 有界版本，最多 ×2",
+        "tanh = 有界版本，最多 ×2。**默认（不传）= 沿用档案里的值；新个体 = tanh**"
+        "（2026-11-26 改：旧默认 linear 会让「D 一稳、pe_n 分母落到地板、signal 炸到 16」这条链"
+        "把她自掐，见 research/sel/design-autonomy-gain-collapse.md）",
     )
     ap.add_argument(
         "--edit-verify-epochs",
@@ -3719,6 +3721,10 @@ def main() -> int:
     debt = int(st.get("debt", 0))
     prev_debt = debt
     prev_signal = float(st.get("signal", 0.0))
+    # **增益档的继承**（2026-11-26）：不显式传 --gain-form 时，restore 沿用档案里的值，
+    # 新个体用 tanh（linear 是缺陷档，见 design-autonomy-gain-collapse.md）。
+    if getattr(args, "gain_form", None) is None:
+        args.gain_form = str(st.get("gain_form") or "tanh")
     nonviable_streak = int(st.get("nonviable_streak", 0))
     repair_failing_streak = int(st.get("repair_failing_streak", 0))
     out_of_bound_streak = int(st.get("out_of_bound_streak", 0))
@@ -7434,6 +7440,7 @@ def main() -> int:
                     "law": {str(k): float(v) for k, v in law.items()},
                     "law_expr": law_expr_text,
                     "law_terms": [[e, float(c)] for e, c in law_terms],
+                    "gain_form": args.gain_form,  # 2026-11-26：restore 时沿用（默认档改 tanh 之后的连续性）
                     "lesions": lesions,
                     "debt": int(debt),
                     "signal": prev_signal,
@@ -7949,6 +7956,7 @@ def main() -> int:
                 "law": {str(k): float(v) for k, v in law.items()},
                 "law_expr": law_expr_text,
                 "law_terms": [[e, float(c)] for e, c in law_terms],
+                "gain_form": args.gain_form,  # 2026-11-26：restore 时沿用（默认档改 tanh 之后的连续性）
                 "lesions": lesions,
                 "debt": int(debt),
                 "signal": prev_signal,
