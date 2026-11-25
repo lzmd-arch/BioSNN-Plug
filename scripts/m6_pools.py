@@ -350,6 +350,7 @@ def run_spont(
     w_out: list | None = None,
     phasor_out: list | None = None,
     phasor_snaps: list | None = None,
+    state_snaps: list | None = None,  # **模拟态快照**：每步 (v[, w])；默认 None ⇒ 逐位不变
 ):
     """历史 → 零输入自发。返回 `(每个体后期发射率 (B,N), 后期快照 (B,N,T_LATE))`。"""
     INV_DIAG["res"] = None  # 诊断只在本次调用里有意义（β=0 时保持空，不沿用上一个体）
@@ -1427,6 +1428,13 @@ def run_spont(
             # 复值引擎的相位本来就在 (v,w) 里。只在调用方要的时候收。
             if phasor_snaps is not None and pxs is not None:
                 phasor_snaps.append(torch.complex(pxs.detach(), pys.detach()))
+            if state_snaps is not None:
+                # **组合引擎的模拟态**：实部 v 与（若在复值路径上）虚部 w
+                state_snaps.append(
+                    torch.stack([v.detach(), w.detach()], 0)
+                    if w is not None
+                    else v.detach().unsqueeze(0)
+                )
     del w_in, pre, wrec, hist
     torch.cuda.empty_cache()
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）

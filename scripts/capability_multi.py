@@ -62,12 +62,14 @@ def collect(
     rl: int = 128,
     omega: torch.Tensor | None = None,
     phasor: bool = False,
+    state: bool = False,
 ):
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
             hist = make_family_hist(fam, base + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
             ps: list = []
+            st: list = []
             _, snaps, _ = run_spont(
                 net_seed,
                 0.5,
@@ -83,9 +85,14 @@ def collect(
                 net=net,
                 theta=theta,
                 omega=omega,
-                phasor_snaps=ps if omega is not None else None,
+                phasor_snaps=ps if phasor else None,
+                state_snaps=st if state else None,
             )
-            if phasor:
+            if state:
+                S = torch.stack(st, 0).mean(0)  # (2,B,N) 或 (1,B,N)
+                feats = torch.cat([S[i].mean(0) for i in range(S.shape[0])])
+                xs.append(feats)
+            elif phasor:
                 # **相位通道**：每个神经元的平均相量（cos 与 sin 各 N 维）
                 P = torch.stack(ps, 0).mean(0)  # (B,N) complex
                 m = P.mean(0)
@@ -132,6 +139,7 @@ def main() -> int:
     ap.add_argument("--perm", action="store_true", help="标签置换零分布")
     ap.add_argument("--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）")
     ap.add_argument("--phasor", action="store_true", help="读相位通道（需要 --omega-sigma）")
+    ap.add_argument("--state", action="store_true", help="读**模拟态**通道：窗口内平均 v（复值路径下还有 w）")
     ap.add_argument("--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）")
     ap.add_argument(
         "--record-len",
@@ -146,7 +154,7 @@ def main() -> int:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
         omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
     X, y = collect(
-        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor
+        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state
     )
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
@@ -177,7 +185,7 @@ def main() -> int:
         )
         return 0
     print(
-        f"{a.arc.name}: {('相位' if a.phasor else f'抽头 {a.taps}') + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
+        f"{a.arc.name}: {('模拟态' if a.state else ('相位' if a.phasor else f'抽头 {a.taps}')) + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
         f"centroid {cent:.3f} | ridge {ridge:.3f} | krr {krr:.3f} | 机会 {chance:.3f}"
     )
     return 0
