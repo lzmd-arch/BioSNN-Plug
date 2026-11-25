@@ -111,6 +111,7 @@ def main() -> int:
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--taps", type=int, default=4)
     ap.add_argument("--seed-base", type=int, default=5000)
+    ap.add_argument("--perm", action="store_true", help="标签置换零分布")
     ap.add_argument(
         "--record-len",
         type=int,
@@ -134,6 +135,20 @@ def main() -> int:
     krr = loo_kernel_acc(Krbf, y, 1e-2)
 
     chance = 1.0 / N_FAM
+    if a.perm:
+        import random as _r
+
+        yl = y.tolist()
+        _r.Random(0).shuffle(yl)
+        y = torch.tensor(yl)
+        cent_p = loo_centroid(Z, y)
+        ridge_p = loo_kernel_acc(Klin / d_lin, y, 1e-3)
+        krr_p = loo_kernel_acc(Krbf, y, 1e-2)
+        print(
+            f"{a.arc.name}: taps={a.taps} n={X.shape[0]} **[置换零分布]** | "
+            f"centroid {cent_p:.3f} | ridge {ridge_p:.3f} | krr {krr_p:.3f} | 机会 {chance:.3f}"
+        )
+        return 0
     print(
         f"{a.arc.name}: taps={a.taps} n={X.shape[0]} 特征维={X.shape[1]} | "
         f"centroid {cent:.3f} | ridge {ridge:.3f} | krr {krr:.3f} | 机会 {chance:.3f}"
