@@ -2299,6 +2299,12 @@ def main() -> int:
         "实测 β=0.8 把跨世界核秩从 1.04 抬到 3.47、相似度 0.98→0.40。",
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument(
+        "--noise-scale",
+        type=float,
+        default=1.0,
+        help="**底噪乘子**（1.0 = 旧行为）。自发期零输入时 D 容易塌到 1——这个旋钮测「噪声能否把维度撑开」。",
+    )
     ap.add_argument("--rescue-k", type=int, default=3, help="连续几个纪元低发放才触发救援")
     ap.add_argument(
         "--rescue-max-tier", type=int, default=3, help="最高允许到第几档（1=底噪 2=输入 3=重播种）"
@@ -5328,7 +5334,10 @@ def main() -> int:
                     g_inh_eff,
                     _eta_run,  # 逆元装置：自发期也更新增益
                     hist_in=toks,
-                    noise_sigma=_noise * dyn["s_noise"] * float(_rescue_noise_mult),
+                    noise_sigma=_noise
+                    * dyn["s_noise"]
+                    * float(_rescue_noise_mult)
+                    * float(getattr(args, "noise_scale", 1.0)),
                     law=law or None,
                     # **L4 方程**：已编译过的白名单闭包（None ⇒ 旧路径逐位相同）。
                     law_expr=law_expr_fn,

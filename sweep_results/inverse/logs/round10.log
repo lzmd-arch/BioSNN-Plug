@@ -1,0 +1,5 @@
+# 对照
+ctrl-state body-613: 模拟态+复值 n=160 特征维=2048 | centroid 0.825 | ridge 0.831 | krr 0.844 | 机会 0.125
+ctrl-temporal body-613: 时序+复值 n=160 特征维=3072 | centroid 0.800 | ridge 0.931 | krr 0.906 | 机会 0.125
+# 1-8：态指纹
+1-I1-b0.8-m4 
