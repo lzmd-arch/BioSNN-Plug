@@ -40,6 +40,12 @@ def main() -> int:
     ap.add_argument("--arc", type=pathlib.Path, required=True)
     ap.add_argument("--families", type=int, default=8)
     ap.add_argument(
+        "--omega-sigma",
+        type=float,
+        default=0.0,
+        help=">0 = 走**复值引擎**（她原本的引擎）；omega = randn(N; net_seed+60601)·sigma",
+    )
+    ap.add_argument(
         "--theta",
         type=float,
         default=0.5,
@@ -234,6 +240,12 @@ def main() -> int:
             t_hist=_th,
             t_spont=t_spont,
             theta=float(a.theta),
+            omega=(
+                torch.randn(1024, generator=torch.Generator().manual_seed(int(net_seed) + 60601))
+                * float(a.omega_sigma)
+                if float(a.omega_sigma) > 0
+                else None
+            ),
             record_len=128,
             hist_in=hist,
             net=net,
