@@ -92,11 +92,15 @@ def main() -> int:
     net_seed, net = load(a.arc)
     X, y = collect(net, net_seed, a.theta, a.trials, a.t, same=a.same)
     acc = loo_centroid(X, y)
+    import random as _r
+
+    _r.Random(0).shuffle(y_sh := y.tolist())  # 置换对照：标签打乱后应回到机会
+    perm_acc = loo_centroid(X, torch.tensor(y_sh))
     n = X.shape[0]
     se = (0.125 * 0.875 / n) ** 0.5
     print(
         f"{a.arc.name}: θ={a.theta} 试次/族={a.trials}{' [同世界]' if a.same else ''} "
-        f"留一最近质心准确率 = {acc:.3f}"
+        f"留一最近质心准确率 = {acc:.3f}（置换对照 {perm_acc:.3f}）"
         f"（机会 0.125，标准误约 {se:.3f}，n={n}）"
     )
     return 0
