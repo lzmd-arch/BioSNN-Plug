@@ -1,0 +1,16 @@
+# I-3 剂量（组合引擎，body 613，6 试次）
+inh_gain=0 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.521 | ridge 0.625 | krr 0.521 | 机会 0.125
+inh_gain=0.05 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.562 | ridge 0.729 | krr 0.604 | 机会 0.125
+inh_gain=0.1 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.625 | ridge 0.833 | krr 0.667 | 机会 0.125
+inh_gain=0.2 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.646 | ridge 0.750 | krr 0.604 | 机会 0.125
+inh_gain=0.5 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.458 | ridge 0.646 | krr 0.583 | 机会 0.125
+inh_gain=1.0 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.542 | ridge 0.562 | krr 0.542 | 机会 0.125
+# I-1 β 扫描（组合引擎，body 613，6 试次）
+beta=0 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.521 | ridge 0.625 | krr 0.521 | 机会 0.125
+beta=0.2 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.458 | ridge 0.417 | krr 0.333 | 机会 0.125
+beta=0.4 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.354 | ridge 0.729 | krr 0.500 | 机会 0.125
+beta=0.6 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.438 | ridge 0.479 | krr 0.417 | 机会 0.125
+beta=0.8 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.500 | ridge 0.583 | krr 0.354 | 机会 0.125
+beta=1.0 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.396 | ridge 0.562 | krr 0.375 | 机会 0.125
+beta=1.2 body-613: 抽头 4+复值 n=48 特征维=4096 | centroid 0.333 | ridge 0.625 | krr 0.396 | 机会 0.125
+SCAN_DONE
