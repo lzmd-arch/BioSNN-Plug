@@ -1,0 +1,11 @@
+N0-s4242: 86340a2d12540731-fe672898-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.275 | ridge 0.331 | krr 0.300 | 机会 0.125
+N1-s4242: 86340a2d12540731-4316b98a-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.388 | ridge 0.506 | krr 0.519 | 机会 0.125
+N0-s4243: e18a0188c166e9a5-d702534b-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.487 | ridge 0.531 | krr 0.525 | 机会 0.125
+N1-s4243: e18a0188c166e9a5-96d17e80-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.256 | ridge 0.400 | krr 0.319 | 机会 0.125
+N0-s4244: e7c5b32d53c5fe16-34398448-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.312 | ridge 0.331 | krr 0.281 | 机会 0.125
+N1-s4244: e7c5b32d53c5fe16-82221116-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.256 | ridge 0.294 | krr 0.250 | 机会 0.125
+N0-s4245: 21e064c828b3a418-b865b788-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.287 | ridge 0.450 | krr 0.444 | 机会 0.125
+N1-s4245: 21e064c828b3a418-4d6055a5-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.525 | ridge 0.637 | krr 0.631 | 机会 0.125
+N0-s4246: 7a6707a833ea06ef-e498c453-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.400 | ridge 0.450 | krr 0.481 | 机会 0.125
+N1-s4246: 7a6707a833ea06ef-6fe55e96-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.412 | ridge 0.506 | krr 0.444 | 机会 0.125
+OMEGA5_DONE
