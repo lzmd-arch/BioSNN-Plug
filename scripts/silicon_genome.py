@@ -565,6 +565,8 @@ SIG8_MAP = (
     # —— **逆元装置 I-1**（2026-11-25 实测：核秩 1.04→3.99、相似度 0.98→0.34）——
     ("inverse_beta", 0.0, 1.0),  # law=genome 主模态去相关的强度（→ 0..1）
     ("inverse_modes", 0.0, 1.0),  # law=genome 收缩几个主方向（→ 2..16）
+    # —— **底噪恒温器**（2026-11-26 实测：N-1..N-4 全过）——
+    ("noise_hs_target", 0.0, 1.0),  # law=genome 目标发放（→ 0.03..0.25）
 )
 SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（草案；当前 164）
 
@@ -1112,6 +1114,7 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
         "conv_radius": int(round(12.0 * float(p["conv_radius"]))),
         "conv_gain": -float(p["conv_gain"]),
         "counter_gain": float(p["counter_gain"]),
+        "noise_hs_target": 0.03 + 0.22 * float(p["noise_hs_target"]),
         "counter_lag": 1 + int(round(3.0 * float(p["counter_lag"]))),
         "aniso": float(p["aniso"]),
         "basin_depth": 0.2 * float(p["basin_depth"]),
