@@ -2299,6 +2299,17 @@ def main() -> int:
         "实测 β=0.8 把跨世界核秩从 1.04 抬到 3.47、相似度 0.98→0.40。",
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument("--rescue-k", type=int, default=3, help="连续几个纪元低发放才触发救援")
+    ap.add_argument(
+        "--rescue-max-tier", type=int, default=3, help="最高允许到第几档（1=底噪 2=输入 3=重播种）"
+    )
+    ap.add_argument(
+        "--rescue",
+        type=int,
+        default=0,
+        help="1 = **有偿救援**（design-paid-rescue-v1.md）：连续 3 纪元发放 <0.02 ⇒ 按档升："
+        "①底噪×2（端粒 2%%）②输入×1.15 四纪元（5%%）③重播种（10%%）；总预算 ≤ 初值 20%%。",
+    )
     ap.add_argument(
         "--pe-floor",
         type=float,
@@ -3614,6 +3625,15 @@ def main() -> int:
     dmg_log = []  # 每纪元的损伤台账（重放要它）
     ending_epoch = -1
     prev_rates = None
+    # **有偿救援**（design-paid-rescue-v1.md，2026-11-26）：连续 k 纪元低发放 ⇒ 花端粒买回工作点
+    _rescue_streak = 0
+    _rescue_tier = 0
+    _rescue_noise_left = 0
+    _rescue_scale_left = 0
+    _rescue_noise_mult = 1.0
+    _rescue_scale_mult = 1.0
+    _rescue_events: list = []
+    _rescue_spent = 0.0
     prev_D: float | None = None
     prev_H: float | None = None
     edits: list = []
@@ -5294,6 +5314,7 @@ def main() -> int:
             _parity_n = int(getattr(args, "engine_parity", 0))
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
+                scale_eff = scale_eff * float(_rescue_scale_mult)
                 _out_py = run_spont(
                     net_seed,
                     0.5,
@@ -5307,7 +5328,7 @@ def main() -> int:
                     g_inh_eff,
                     _eta_run,  # 逆元装置：自发期也更新增益
                     hist_in=toks,
-                    noise_sigma=_noise * dyn["s_noise"],
+                    noise_sigma=_noise * dyn["s_noise"] * float(_rescue_noise_mult),
                     law=law or None,
                     # **L4 方程**：已编译过的白名单闭包（None ⇒ 旧路径逐位相同）。
                     law_expr=law_expr_fn,
@@ -5486,6 +5507,54 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        # **有偿救援的状态机**：触发 → 升档 → 记账；不改变任何动力学常数
+        if int(getattr(args, "rescue", 0)):
+            _rescue_noise_left = max(0, _rescue_noise_left - 1)
+            _rescue_scale_left = max(0, _rescue_scale_left - 1)
+            _rescue_noise_mult = 2.0 if _rescue_noise_left > 0 else 1.0
+            _rescue_scale_mult = 1.15 if _rescue_scale_left > 0 else 1.0
+            if last_firing < 0.02:
+                _rescue_streak += 1
+            else:
+                _rescue_streak = 0
+            _t0 = float(h.telomere.t0) if hasattr(h, "telomere") else 1.0
+            _budget_left = 0.2 * _t0 - _rescue_spent  # 总预算 ≤ 初值 20%，超了就不许再救
+            _rk = max(1, int(getattr(args, "rescue_k", 3)))
+            _rmax = max(1, int(getattr(args, "rescue_max_tier", 3)))
+            if _rescue_streak >= _rk and _rescue_tier < _rmax and _budget_left > 0:
+                _rescue_tier += 1
+                if _rescue_tier == 1:
+                    _rescue_noise_left = 2
+                    _cost = 0.02 * _t0
+                elif _rescue_tier == 2:
+                    _rescue_scale_left = 4
+                    _cost = 0.05 * _t0
+                else:
+                    _cost = 0.10 * _t0
+                    # 重播种：给 carry_v 叠一个正交方向的分量（把她拉出秩 1 流域）
+                    if carry_v is not None:
+                        _g = torch.Generator().manual_seed(absep + 7717)
+                        _r = torch.randn_like(carry_v, generator=_g)
+                        _r = _r - (_r * carry_v).sum() * carry_v / carry_v.pow(2).sum().clamp(
+                            min=1e-9
+                        )
+                        carry_v = carry_v + 0.1 * carry_v.std() * _r / _r.std().clamp(min=1e-9)
+                _cost = min(_cost, max(0.0, _budget_left))
+                _rescue_spent += _cost
+                try:
+                    h.telomere.remaining = max(0.0, float(h.telomere.remaining) - _cost)
+                except Exception:
+                    pass
+                _rescue_events.append(
+                    {
+                        "epoch": absep,
+                        "tier": _rescue_tier,
+                        "cost": round(_cost, 3),
+                        "firing": round(last_firing, 4),
+                    }
+                )
+                _rescue_streak = 0
+                print(f"  救援：纪元 {absep} 第 {_rescue_tier} 档，花端粒 {_cost:.1f}")
         # **逆元诊断**（2026-11-25）：残差幅度 ∝ 活动 —— 这是 I-2 活体失效的中心假设，
         # 必须逐纪元看到中介变量，而不是只看事后核秩。
         if float(getattr(args, "inverse_beta", 0.0)) > 0.0:
