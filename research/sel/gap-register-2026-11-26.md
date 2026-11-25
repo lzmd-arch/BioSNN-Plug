@@ -4,13 +4,13 @@
 
 | # | 缺口 | 状态 | 落在哪 |
 | ---: | :--- | :--- | :--- |
-| 1 | 测她的系统 ≠ 她活着的系统 | **补了**：反事实课程实验（同机体 fwd/rev、24 纪元）+ 每纪元指纹 | `prereg-counterfactual-course-v1.md`、`counterfactual_judge.py` |
-| 2 | 她自己的世界没被测过 | **补了**：`--world text` 通路修好（默认语料路径是死的），24 纪元跑到，指纹与文本内容统计量都记 | `prereg-own-world-v1.md`（含 AMEND-1） |
-| 3 | 读出仍是外部学习器，没测她的行为 | **部分补**：她每纪元的 `llm_txt` 进了判据 F-2（语言→族） | 同上 |
+| 1 | 测她的系统 ≠ 她活着的系统 | **补了，且出结果**：反事实课程 F-1 **过**（8 个状态维度上周期结构压倒时间趋势，两具机体一致）⇒ 她的活体状态里就有世界信号 | `prereg-counterfactual-course-v1.md`、`counterfactual_judge.py` |
+| 2 | 她自己的世界没被测过 | **通路已修好并验证**（W-1 过：`world_off` 每纪元在变、读到非零语料），24 纪元正式跑已排出 | `prereg-own-world-v1.md`（含 AMEND-1） |
+| 3 | 读出仍是外部学习器，没测她的行为 | **测了，不过**：她的语言预测族 0.083（机会 0.125，两具机体一致）⇒ 状态里有世界、话里没有 | 同上 |
 | 4 | 时序读出太粗 | **补了**：ISI 均值 / ISI 变异系数 / 脉冲数（3N 维），A/B/N1 已测 | `capability_multi.py --temporal` |
-| 5 | I-1 与 I-3 从未同时开 | **补了**：四格组合（都不开 / 只 I-1 / 只 I-3 / 两个都开） | `logs/cap_combo_i1i3.log` |
+| 5 | I-1 与 I-3 从未同时开 | **补了**：四格组合，**无协同也无额外干扰**（I-1+I3 ≈ 只开 I-1） | `logs/cap_combo_i1i3.log` |
 | 6 | 坍缩的另一半原因 | **补完了**：`D` 稳住 ⇒ `pe_n` 分母落到 0.02 地板 ⇒ `signal` 16 ⇒ 增益 ×16.8 | `design-autonomy-gain-collapse.md` |
-| 7 | `linear` 增益是默认档（已知缺陷） | **已定位、未改**：默认值是产品决定，等你拍板；修法三条已写在文档里 | 同上 |
+| 7 | `linear` 增益是默认档（已知缺陷） | **已改**（2026-11-26 用户拍板）：默认 → tanh；不传时 restore 沿用档案值；`linear` 仍可显式复现 | 同上 |
 | 8 | `ridge` 小样本过拟合 | **补了**：λ 按置换零分布标定（0.1），并记录 n=6 会严重低估 | `capability_multi.py`、README |
 | 9 | 没有跨读出的一致性统计 | **补了**：`capability_summary.py` 把散在各日志的结果聚成一张表 | `scripts/capability_summary.py` |
 | 10 | I-2n 测量与基线口径不一致 | **补了**：`i2n_combined_scan` 默认改成 taps=4，与分层基线同口径 | `scripts/i2n_combined_scan.py` |
