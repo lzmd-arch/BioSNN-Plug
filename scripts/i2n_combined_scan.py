@@ -52,7 +52,7 @@ def train(net, seed: int, omega, eta_n: float, epochs: int, beta: float) -> floa
     return float((net[2] - w0).abs().mean() / net[2].abs().mean().clamp(min=1e-12))
 
 
-def measure(net, seed: int, omega, trials: int, theta: float) -> dict:
+def measure(net, seed: int, omega, trials: int, theta: float, taps: int = 4) -> dict:
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
@@ -62,7 +62,7 @@ def measure(net, seed: int, omega, trials: int, theta: float) -> dict:
                 t_hist=32, t_spont=512, record_len=128, hist_in=hist, net=net,
                 theta=theta, omega=omega,
             )
-            xs.append(tap_rates(snaps, 1))
+            xs.append(tap_rates(snaps, taps))
             ys.append(fam)
     X = torch.stack(xs)
     y = torch.tensor(ys)
@@ -85,6 +85,7 @@ def main() -> int:
     ap.add_argument("--omega-sigma", type=float, default=0.02)
     ap.add_argument("--theta", type=float, default=0.08)
     ap.add_argument("--trials", type=int, default=6)
+    ap.add_argument("--taps", type=int, default=4, help="与基线同口径（默认 4）")
     ap.add_argument("--epochs", type=int, default=14)
     ap.add_argument("--etas", default="0,2e-6,2e-5,2e-4,2e-3")
     a = ap.parse_args()
@@ -94,7 +95,7 @@ def main() -> int:
     for eta in [float(x) for x in a.etas.split(",")]:
         net = build_pools(a.seed, "cpu", K, 0.0)
         dw = train(net, a.seed, omega, eta, a.epochs, 0.8)
-        r = measure(net, a.seed, omega, a.trials, a.theta)
+        r = measure(net, a.seed, omega, a.trials, a.theta, a.taps)
         print(
             f"{eta:8.1e}  {dw:6.3f}   {r['centroid']:.3f}    {r['ridge']:.3f}   {r['krr']:.3f}",
             flush=True,
