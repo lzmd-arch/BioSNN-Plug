@@ -263,7 +263,7 @@ def text_vocab64_lut(path: str, sample: int = 20_000_000) -> "np.ndarray":  # no
 
 
 def state_fingerprint(
-    v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 4
+    v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 8
 ) -> list[float]:
     """**压缩态指纹**（2026-11-26）：把末态按神经元索引切成 `blocks` 块，每块取 4 个统计量。
 
@@ -286,6 +286,18 @@ def state_fingerprint(
                 float(sl.quantile(0.9)),
             ]
     return out
+
+
+def state_participation(v: torch.Tensor) -> float:
+    """**参与比**：末态方差谱的有效维数 `(Σλ)²/Σλ²`。坍缩 = 这个数变小。"""
+    vv = v.detach().float().reshape(-1, v.shape[-1])
+    if vv.shape[0] < 2:
+        return 0.0
+    d = vv - vv.mean(0, keepdim=True)
+    ev = torch.linalg.svdvals(d).clamp(min=0)
+    s1 = float(ev.sum())
+    s2 = float((ev**2).sum())
+    return (s1 * s1) / max(s2, 1e-24)
 
 
 def pathology_grade(state: str, d_now: float, self_fraction) -> int:
@@ -7447,6 +7459,7 @@ def main() -> int:
             "read_decision": (
                 {"read": bool(_lib_pending), "why": _read_why} if _read_mode == 2 else None
             ),
+            "state_pr": state_participation(carry_v) if carry_v is not None else None,
             "echo_from": str(args.echo_from.name) if args.echo_from is not None else None,
             "sleeve_sync": round(float(sleeve_norm or 0.0) / max(float(rates.norm()), 1e-9), 4)
             if args.sleeve
