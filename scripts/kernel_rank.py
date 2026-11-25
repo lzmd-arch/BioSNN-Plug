@@ -304,6 +304,11 @@ def main() -> int:
     off = gram - torch.eye(len(feats)) * gram.diagonal()
     print(f"档案 {a.arc.name}")
     print(f"  输入族 {len(feats)} 个｜核的有效秩 = {_eff_rank(gram):.2f}")
+    # **去共模的有效秩**（2026-11-26）：族间共享的那条共模会把秩压到 1，
+    # 与 life_run 的 `D_dev` 同一个想法——先减掉跨族均值，再看还剩几个方向。
+    _rd = r_feats - r_feats.mean(0, keepdim=True)
+    _rdn = _rd / _rd.norm(dim=1, keepdim=True).clamp(min=1e-24)
+    print(f"  去共模后的有效秩 = {_eff_rank(_rdn @ _rdn.T):.2f}")
     print(f"  族间平均相似度 = {float(off.sum()) / max(1, len(feats) * (len(feats) - 1)):.4f}")
     if a.gram and len(feats) <= 16:
         print("  Gram（行=族）：")
