@@ -52,12 +52,21 @@ def tap_rates(snaps: torch.Tensor, taps: int) -> torch.Tensor:
 
 
 def collect(
-    net, net_seed: int, theta: float, trials: int, t: int, taps: int, base: int = 5000, rl: int = 128
+    net,
+    net_seed: int,
+    theta: float,
+    trials: int,
+    t: int,
+    taps: int,
+    base: int = 5000,
+    rl: int = 128,
+    omega: torch.Tensor | None = None,
 ):
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
             hist = make_family_hist(fam, base + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
+            ps: list = []
             _, snaps, _ = run_spont(
                 net_seed,
                 0.5,
@@ -72,8 +81,16 @@ def collect(
                 hist_in=hist,
                 net=net,
                 theta=theta,
+                omega=omega,
+                phasor_snaps=ps if omega is not None else None,
             )
-            xs.append(tap_rates(snaps, taps))
+            if omega is not None:
+                # **相位通道**：每个神经元的平均相量（cos 与 sin 各 N 维）
+                P = torch.stack(ps, 0).mean(0)  # (B,N) complex
+                m = P.mean(0)
+                xs.append(torch.cat([m.real, m.imag]))
+            else:
+                xs.append(tap_rates(snaps, taps))
             ys.append(fam)
     return torch.stack(xs), torch.tensor(ys)
 
@@ -112,6 +129,8 @@ def main() -> int:
     ap.add_argument("--taps", type=int, default=4)
     ap.add_argument("--seed-base", type=int, default=5000)
     ap.add_argument("--perm", action="store_true", help="标签置换零分布")
+    ap.add_argument("--omega-sigma", type=float, default=0.0, help=">0 = 走复值引擎并读相位通道")
+    ap.add_argument("--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）")
     ap.add_argument(
         "--record-len",
         type=int,
@@ -120,14 +139,18 @@ def main() -> int:
     )
     a = ap.parse_args()
     net_seed, net = load(a.arc)
-    X, y = collect(net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len)
+    omega = None
+    if a.omega_sigma > 0.0:
+        _g = torch.Generator().manual_seed(int(net_seed) + 60601)
+        omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
+    X, y = collect(net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega)
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
     cent = loo_centroid(Z, y)
 
     Klin = Z @ Z.T
     d_lin = torch.diagonal(Klin).mean()
-    ridge = loo_kernel_acc(Klin / d_lin, y, 1e-3)
+    ridge = loo_kernel_acc(Klin / d_lin, y, a.lam)
 
     d2 = torch.cdist(Z, Z) ** 2
     med = torch.median(d2[d2 > 0])
@@ -142,7 +165,7 @@ def main() -> int:
         _r.Random(0).shuffle(yl)
         y = torch.tensor(yl)
         cent_p = loo_centroid(Z, y)
-        ridge_p = loo_kernel_acc(Klin / d_lin, y, 1e-3)
+        ridge_p = loo_kernel_acc(Klin / d_lin, y, a.lam)
         krr_p = loo_kernel_acc(Krbf, y, 1e-2)
         print(
             f"{a.arc.name}: taps={a.taps} n={X.shape[0]} **[置换零分布]** | "
@@ -150,7 +173,7 @@ def main() -> int:
         )
         return 0
     print(
-        f"{a.arc.name}: taps={a.taps} n={X.shape[0]} 特征维={X.shape[1]} | "
+        f"{a.arc.name}: {'相位' if a.omega_sigma > 0 else f'抽头 {a.taps}'} n={X.shape[0]} 特征维={X.shape[1]} | "
         f"centroid {cent:.3f} | ridge {ridge:.3f} | krr {krr:.3f} | 机会 {chance:.3f}"
     )
     return 0
