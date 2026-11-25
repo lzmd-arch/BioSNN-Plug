@@ -7301,6 +7301,9 @@ def main() -> int:
             "tool_kind": tool_kind,
             "tool_value": tool_value,
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
+            # **文本世界的偏移**（2026-11-26）：`--world text` 时她这一纪元看到的是哪一段。
+            # 不记它就无法检验"状态是否跟着文本段变"（prereg-own-world-v1.md W-2）。
+            "world_off": world_text_off,
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
