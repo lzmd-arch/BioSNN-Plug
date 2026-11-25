@@ -5533,7 +5533,7 @@ def main() -> int:
                     _cost = 0.10 * _t0
                     # 重播种：给 carry_v 叠一个正交方向的分量（把她拉出秩 1 流域）
                     if carry_v is not None:
-                        _g = torch.Generator().manual_seed(absep + 7717)
+                        _g = torch.Generator(device=carry_v.device).manual_seed(absep + 7717)
                         _r = torch.randn_like(carry_v, generator=_g)
                         _r = _r - (_r * carry_v).sum() * carry_v / carry_v.pow(2).sum().clamp(
                             min=1e-9
