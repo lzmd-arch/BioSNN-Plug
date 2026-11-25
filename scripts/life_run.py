@@ -2317,6 +2317,12 @@ def main() -> int:
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
     ap.add_argument(
+        "--noise-hs-two-way",
+        type=int,
+        default=0,
+        help="1 = 底噪恒温器**双向**（高于目标时每纪元最多降 15%%）；0 = 只升不降（默认）。",
+    )
+    ap.add_argument(
         "--noise-homeostat",
         type=int,
         default=0,
@@ -5595,7 +5601,8 @@ def main() -> int:
             _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             # 发放低于目标 ⇒ 加噪声（倍率只升不降，避免把底噪关掉）
             _nr = (_nt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
-            _nz_hs = min(1000.0, float(_nz_hs) * min(1.30, max(1.0, _nr)))
+            _lo = 0.85 if int(getattr(args, "noise_hs_two_way", 0)) else 1.0
+            _nz_hs = min(1000.0, max(0.1, float(_nz_hs) * min(1.30, max(_lo, _nr))))
             print(f"  底噪倍率：{_nz_hs:.2f}（本纪元发放 {last_firing:.4f} / 目标 {_nt:.3f}）")
         # **逆元诊断**（2026-11-25）：残差幅度 ∝ 活动 —— 这是 I-2 活体失效的中心假设，
         # 必须逐纪元看到中介变量，而不是只看事后核秩。
