@@ -224,6 +224,44 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     }
 
 
+def text_vocab64_lut(path: str, sample: int = 20_000_000) -> "np.ndarray":  # noqa: F821
+    """按语料词频建 64 桶查找表（top-63 + 稀有桶）。结果缓存在 `<path>.vocab64.json`。"""
+    import json as _json
+    import os as _os
+    import pathlib as _pathlib
+
+    import numpy as _np
+
+    cache = path + ".vocab64.json"
+    top: list[int]
+    if _os.path.exists(cache):
+        try:
+            top = [
+                int(x) for x in _json.loads(_pathlib.Path(cache).read_text(encoding="utf-8"))["top"]
+            ]
+        except Exception:
+            top = []
+    else:
+        top = []
+    if len(top) < 2:
+        arr = _np.memmap(path, dtype=_np.uint16, mode="r")
+        n = len(arr)
+        step = max(1, n // max(1, int(sample)))
+        sub = _np.asarray(arr[::step][: int(sample)])
+        vals, counts = _np.unique(sub, return_counts=True)
+        order = vals[_np.argsort(-counts)][:63]
+        top = [int(x) for x in order]
+        try:
+            _pathlib.Path(cache).write_text(_json.dumps({"top": top}), encoding="utf-8")
+        except Exception:
+            pass
+    lut = _np.full(65536, 63, dtype=_np.int64)
+    for i, v in enumerate(top):
+        if 0 <= v < 65536:
+            lut[v] = i
+    return lut
+
+
 def state_fingerprint(
     v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 4
 ) -> list[float]:
@@ -1461,6 +1499,14 @@ def main() -> int:
         default=-1,
         help="**文本窗口的抽取种子**（-1 = 跟 net_seed）。给不同值 = 同一语料的不同窗口"
         "=> 为『换语料』实验提供一个真正的零分布（同一语料、不同窗口）。",
+    )
+    ap.add_argument(
+        "--text-vocab-64",
+        choices=("mod", "freq"),
+        default="mod",
+        help="文本 token → 64 个输入符号的映射。`mod`（默认，逐位不变）= `token %% 64`，"
+        "把整个词表打散；`freq` = 按语料词频取 top-63 + 稀有桶 63（词表大小不变，映射更有意义）。"
+        "映射缓存在 `<语料>.vocab64.json`。",
     )
     ap.add_argument(
         "--text-path",
@@ -3242,6 +3288,7 @@ def main() -> int:
     world_text = None
     world_text_off = None
     world_stats = None  # 文本段内容统计量（W-2' 用）
+    _text_lut = None  # --text-vocab-64 freq 的查找表（懒建）
     world_source = "corpus"  # K-12：世界 token 的来源（每纪元重置，见 AMEND-2）
     world_lib = None
     world_base = "families"  # AMEND-2：这一纪元的基础输入来源（corpus / pink / families）
@@ -4247,6 +4294,10 @@ def main() -> int:
                     % 64
                 )
             toks = torch.from_numpy(np.stack(_rows)).to(dev)
+            if str(getattr(args, "text_vocab_64", "mod")) == "freq":
+                if _text_lut is None:
+                    _text_lut = text_vocab64_lut(args.text_path)
+                _rows = [list(_text_lut[np.asarray(r, dtype=np.int64)]) for r in _rows]
             _arr = np.stack(_rows).astype(np.float64)
             world_stats = (
                 float(_arr.mean()),
