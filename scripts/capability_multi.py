@@ -105,6 +105,51 @@ def collect(
     return torch.stack(xs), torch.tensor(ys)
 
 
+def temporal_features(snaps: torch.Tensor) -> torch.Tensor:
+    """**时序特征**（向量化）：每个神经元的平均 ISI、ISI 变异系数、窗口内脉冲数。
+
+    `snaps` 是 (B,N,T) 的脉冲。没有脉冲的神经元 ISI 记为窗口长度 T。
+    """
+    s = snaps.float()
+    B, N, T = s.shape
+    outs = []
+    for b in range(B):
+        sp = s[b] > 0.5  # (N,T)
+        pos = torch.arange(T, device=s.device).expand(N, T)
+        masked = torch.where(sp, pos, torch.full_like(pos, -1))
+        prev = torch.cummax(torch.roll(masked, 1, dims=1), dim=1).values
+        prev[:, 0] = -1
+        valid = sp & (prev >= 0)
+        isi = (pos - prev)[valid].float()
+        nidx = torch.arange(N, device=s.device).unsqueeze(1).expand(N, T)[valid]
+        cnt_isi = torch.zeros(N, device=s.device).scatter_add_(0, nidx, torch.ones_like(isi))
+        sum_isi = torch.zeros(N, device=s.device).scatter_add_(0, nidx, isi)
+        sum_sq = torch.zeros(N, device=s.device).scatter_add_(0, nidx, isi * isi)
+        mean = sum_isi / cnt_isi.clamp(min=1)
+        var = (sum_sq / cnt_isi.clamp(min=1) - mean * mean).clamp(min=0)
+        cv = var.sqrt() / mean.clamp(min=1e-6)
+        mean = torch.where(cnt_isi > 0, mean, torch.full_like(mean, float(T)))
+        cnt = sp.sum(1).float()
+        outs.append(torch.stack([mean, cv, cnt]))
+    # (B,3,N) → 对 batch 平均 → 展平成 3N 维（ISI 均值 / ISI 的 CV / 脉冲数）
+    return torch.stack(outs, 0).mean(0).reshape(-1)
+
+
+def collect_temporal(net, net_seed, theta, trials, t, omega, mech):
+    xs, ys = [], []
+    for fam in range(N_FAM):
+        for k in range(trials):
+            hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
+            _, snaps, _ = run_spont(
+                net_seed, 0.5, 0, 1.0, 0.02, "cpu", 4,
+                t_hist=32, t_spont=t, record_len=128, hist_in=hist, net=net,
+                theta=theta, omega=omega, **((mech or {})),
+            )
+            xs.append(temporal_features(snaps))
+            ys.append(fam)
+    return torch.stack(xs), torch.tensor(ys)
+
+
 def _onehot(y: torch.Tensor, k: int = N_FAM) -> torch.Tensor:
     Y = torch.zeros(y.numel(), k)
     Y[torch.arange(y.numel()), y] = 1.0
@@ -148,6 +193,7 @@ def main() -> int:
     ap.add_argument("--inverse-window", type=int, default=64)
     ap.add_argument("--inh-gain", type=float, default=0.0, help="I-3 强度（0=关）")
     ap.add_argument("--inh-tau", type=float, default=20.0)
+    ap.add_argument("--temporal", action="store_true", help="时序特征（ISI 均值/CV/脉冲数）")
     ap.add_argument("--state", action="store_true", help="读**模拟态**通道：窗口内平均 v（复值路径下还有 w）")
     ap.add_argument("--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）")
     ap.add_argument(
@@ -164,16 +210,19 @@ def main() -> int:
     else:
         net_seed, net = load(a.arc)
         tag = a.arc.name
+    mech = {"inverse_beta": a.inverse_beta, "inverse_modes": a.inverse_modes,
+            "inverse_every": a.inverse_every, "inverse_window": a.inverse_window,
+            "inh_gain": a.inh_gain, "inh_tau": a.inh_tau}
     omega = None
     if a.omega_sigma > 0.0:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
         omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
-    X, y = collect(
-        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state,
-        {"inverse_beta": a.inverse_beta, "inverse_modes": a.inverse_modes,
-         "inverse_every": a.inverse_every, "inverse_window": a.inverse_window,
-         "inh_gain": a.inh_gain, "inh_tau": a.inh_tau},
-    )
+    if a.temporal:
+        X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech)
+    else:
+        X, y = collect(
+        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state, mech,
+        )
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
     cent = loo_centroid(Z, y)
@@ -203,7 +252,7 @@ def main() -> int:
         )
         return 0
     print(
-        f"{tag}: {('模拟态' if a.state else ('相位' if a.phasor else f'抽头 {a.taps}')) + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
+        f"{tag}: {('时序' if a.temporal else ('模拟态' if a.state else ('相位' if a.phasor else f'抽头 {a.taps}'))) + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
         f"centroid {cent:.3f} | ridge {ridge:.3f} | krr {krr:.3f} | 机会 {chance:.3f}"
     )
     return 0
