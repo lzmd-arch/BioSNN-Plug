@@ -1,0 +1,10 @@
+86340a2d12540731-7afaa5b4-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.256 | ridge 0.325 | krr 0.300 | 机会 0.125
+86340a2d12540731-7afaa5b4-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.256 | ridge 0.281 | krr 0.287 | 机会 0.125
+86340a2d12540731-7afaa5b4-final.json: 相位+复值 n=160 特征维=2048 | centroid 0.300 | ridge 0.300 | krr 0.344 | 机会 0.125
+86340a2d12540731-5b9bf285-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.456 | ridge 0.531 | krr 0.444 | 机会 0.125
+86340a2d12540731-5b9bf285-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.469 | ridge 0.556 | krr 0.519 | 机会 0.125
+86340a2d12540731-5b9bf285-final.json: 相位+复值 n=160 特征维=2048 | centroid 0.450 | ridge 0.581 | krr 0.569 | 机会 0.125
+86340a2d12540731-95e771ca-final.json: 抽头 1+复值 n=160 特征维=1024 | centroid 0.331 | ridge 0.562 | krr 0.475 | 机会 0.125
+86340a2d12540731-95e771ca-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.338 | ridge 0.506 | krr 0.412 | 机会 0.125
+86340a2d12540731-95e771ca-final.json: 相位+复值 n=160 特征维=2048 | centroid 0.338 | ridge 0.575 | krr 0.506 | 机会 0.125
+OMEGA_DONE

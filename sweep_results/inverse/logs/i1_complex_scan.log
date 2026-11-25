@@ -1,0 +1,9 @@
+beta=0.0 real: 核的有效秩 = 1.25
+beta=0.0 same: 核的有效秩 = 1.23
+beta=0.4 real: 核的有效秩 = 1.13
+beta=0.4 same: 核的有效秩 = 1.06
+beta=0.8 real: 核的有效秩 = 1.09
+beta=0.8 same: 核的有效秩 = 1.17
+beta=1.0 real: 核的有效秩 = 1.13
+beta=1.0 same: 核的有效秩 = 1.20
+I1C_DONE
