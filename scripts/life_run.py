@@ -1173,6 +1173,23 @@ def self_measure_bit(feat: float, hist: list[float], q: float) -> int:
     return int(feat > ordered[k])
 
 
+def dim_deviation(z: torch.Tensor) -> float:
+    """**偏离维度** `D_dev`：先减掉每个神经元的时间均值，再算样本 Gram 的参与比。
+
+    为什么要有它（2026-11-26）：`D` 用的是**行归一化后的状态方向**；
+    当所有神经元被一条**共模**牵着走时，方向几乎不变、`D≈1`，
+    即使偏离里藏着世界的差异。这个量把共模减掉，读的是**偏离自身的维数**。
+    """
+    zz = z.reshape(-1, z.shape[-1])
+    d = zz - zz.mean(0, keepdim=True)
+    p = d / d.norm(dim=1, keepdim=True).clamp(min=1e-24)
+    if p.shape[0] < 2:
+        return 0.0
+    G = p @ p.T / p.shape[0]
+    ev = torch.linalg.svdvals(G).clamp(min=0)
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
+
+
 def rank_coherence(z: torch.Tensor) -> dict[str, float]:
     """**秩相干**：把**神经元协方差**归一化成密度矩阵，读它的秩与相干。
 
@@ -5824,6 +5841,7 @@ def main() -> int:
         # `D` 仍然走原来的分支（逐位不变）；这里只补纯度/熵/相干三个读数，
         # 并把熵与相干填进链上记录里那两个一直留零的字段（S、C）。
         rc = None
+        _d_dev = 0.0  # D_dev 的默认值（未开 rank-coherence 时）
         if args.rank_coherence and _heavy_now(ep):
             if args.dim_mode == "time":
                 z_rc = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
@@ -5835,6 +5853,7 @@ def main() -> int:
             else:
                 z_rc = rates.unsqueeze(0)
             rc = rank_coherence(z_rc)
+            _d_dev = dim_deviation(z_rc)
         if len(cal) < cal_epochs:
             # **发育**：界心不是独立抽出来的第三个器官，是她自己前几个纪元的驻留处。
             # 抽出来的 `D_center` ∈ [5,9]，而实测表型 D 在 1–3.4 ⇒ 她**生来就在界外**。
@@ -7407,6 +7426,7 @@ def main() -> int:
             "D_split": round(dim_split(z_rc), 6)
             if args.rank_coherence
             else 0.0,  # law=instrument 数值守卫
+            "D_dev": round(float(_d_dev), 4),
             "D_phase": (None if d_phase is None else round(float(d_phase), 6)),
             # **锁定强度 R**（2026-11-25）：复值引擎的相位结构读数；实值引擎记 None。
             # 加它的理由：逆元两版的负结果只有 R 能区分"结构被抹掉"与"结构变多"（D 会骗人）。
