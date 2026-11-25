@@ -1430,6 +1430,13 @@ def main() -> int:
     )
     ap.add_argument("--library-read-span", type=int, default=48, help="每次读多少个字")
     ap.add_argument(
+        "--text-offset-seed",
+        type=int,
+        default=-1,
+        help="**文本窗口的抽取种子**（-1 = 跟 net_seed）。给不同值 = 同一语料的不同窗口"
+        "=> 为『换语料』实验提供一个真正的零分布（同一语料、不同窗口）。",
+    )
+    ap.add_argument(
         "--text-path",
         default="D:/AxoData/sel/lm/corpus/skypile_tok/corpus.u16",
         help="--world text 的语料（只读；32k 词表，取模到 64）",
@@ -4195,7 +4202,9 @@ def main() -> int:
             if world_text is None:
                 world_text = np.memmap(args.text_path, dtype=np.uint16, mode="r")
             _nt = len(world_text)
-            _gg = np.random.default_rng((net_seed * NET_STRIDE + absep * SEED_STRIDE) % (2**32))
+            _os = int(getattr(args, "text_offset_seed", -1))
+            _os = net_seed if _os < 0 else _os
+            _gg = np.random.default_rng((_os * NET_STRIDE + absep * SEED_STRIDE) % (2**32))
             _rows = []
             for _r in range(PER_FAM):
                 world_text_off = int(_gg.integers(0, max(1, _nt - T_HIST - 1)))
