@@ -3198,6 +3198,7 @@ def main() -> int:
     # **7.1 原生世界 / 3.1 工具通道**的状态
     world_text = None
     world_text_off = None
+    world_stats = None  # 文本段内容统计量（W-2' 用）
     world_source = "corpus"  # K-12：世界 token 的来源（每纪元重置，见 AMEND-2）
     world_lib = None
     world_base = "families"  # AMEND-2：这一纪元的基础输入来源（corpus / pink / families）
@@ -4197,6 +4198,12 @@ def main() -> int:
                     % 64
                 )
             toks = torch.from_numpy(np.stack(_rows)).to(dev)
+            _arr = np.stack(_rows).astype(np.float64)
+            world_stats = (
+                float(_arr.mean()),
+                float(_arr.std()),
+                float((_arr == 0).mean()),
+            )
         else:
             toks = make_family_hist(
                 fam,
@@ -7304,6 +7311,9 @@ def main() -> int:
             # **文本世界的偏移**（2026-11-26）：`--world text` 时她这一纪元看到的是哪一段。
             # 不记它就无法检验"状态是否跟着文本段变"（prereg-own-world-v1.md W-2）。
             "world_off": world_text_off,
+            "world_tok_mean": world_stats[0] if world_stats else None,
+            "world_tok_std": world_stats[1] if world_stats else None,
+            "world_zero_frac": world_stats[2] if world_stats else None,
             "llm_ok": llm_ok,
             "llm_temp": llm_temp,  # 器 27 say_temperature 接线后的采样温度
             "llm_prompt": llm_prompt,
