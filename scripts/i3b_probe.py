@@ -19,7 +19,8 @@ from scripts.m6_pools import build_pools, run_spont
 
 torch.set_num_threads(1)
 
-K, SEED, T = 4, 613, 512  # SEED 可被 --seeds 覆盖
+K, SEED, T = 4, 613, 512
+N_OMEGA = 1024  # SEED 可被 --seeds 覆盖
 GAINS = (0.0, 0.02, 0.05, 0.10, 0.20)
 TAU = 20.0
 
@@ -33,7 +34,7 @@ def branching_of(snaps: torch.Tensor) -> float:
     return num / den if den > 1e-9 else float("nan")
 
 
-def rank_of(net, same: bool, gain: float, seed: int) -> tuple[float, float, float, float]:
+def rank_of(net, same: bool, gain: float, seed: int, omega=None) -> tuple[float, float, float, float]:
     """关掉别的装置、只留慢抑制；返回 (核秩, 非对角质量, 平均发放, 分支比)。"""
     means, fires, brs = [], [], []
     for fam in range(8):
@@ -54,6 +55,7 @@ def rank_of(net, same: bool, gain: float, seed: int) -> tuple[float, float, floa
             net=net,
             inh_gain=gain,
             inh_tau=TAU,
+            omega=omega,
         )
         means.append(rates.mean(0))
         fires.append(float(rates.mean()))
@@ -71,6 +73,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gains", default=",".join(str(g) for g in GAINS))
     ap.add_argument("--seeds", default=str(SEED))
+    ap.add_argument("--omega-sigma", type=float, default=0.0, help=">0 = 复值引擎")
     a = ap.parse_args()
     gains = tuple(float(x) for x in a.gains.split(","))
     if 0.0 not in gains:  # 差分要以 gain=0 为基准，不能拿列表第一个当对照
@@ -79,15 +82,18 @@ def main() -> int:
     print("seed   gain   发放     真实族秩  同世界秩  族间相似  分支比")
     for seed in seeds:
         net = build_pools(seed, "cpu", K, 0.0)
-        _one(net, seed, gains)
+        _one(net, seed, gains, a.omega_sigma)
     return 0
 
 
-def _one(net, seed: int, gains) -> None:
+def _one(net, seed: int, gains, omega_sigma: float = 0.0) -> None:
+    om = None
+    if omega_sigma > 0:
+        om = torch.randn(N_OMEGA, generator=torch.Generator().manual_seed(seed + 60601)) * omega_sigma
     rows = []
     for g in gains:
-        rk, off, fire, br = rank_of(net, False, g, seed)
-        sk, _, _, _ = rank_of(net, True, g, seed)
+        rk, off, fire, br = rank_of(net, False, g, seed, om)
+        sk, _, _, _ = rank_of(net, True, g, seed, om)
         flag = "" if 0.01 <= fire <= 0.20 else "  ⚠ 出带"
         nan = " ⚠ NaN" if (rk != rk or fire != fire) else ""
         print(
