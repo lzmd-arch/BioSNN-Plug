@@ -1,0 +1,5 @@
+N0-s4242: 86340a2d12540731-fe672898-final.json: taps=4 n=160 特征维=4096 | centroid 0.594 | ridge 0.819 | krr 0.756 | 机会 0.125
+N1-s4242: 86340a2d12540731-4316b98a-final.json: taps=4 n=160 特征维=4096 | centroid 0.819 | ridge 0.950 | krr 0.931 | 机会 0.125
+N0-s4243: e18a0188c166e9a5-d702534b-final.json: taps=4 n=160 特征维=4096 | centroid 0.613 | ridge 0.725 | krr 0.688 | 机会 0.125
+N1-s4243: e18a0188c166e9a5-96d17e80-final.json: taps=4 n=160 特征维=4096 | centroid 0.850 | ridge 0.887 | krr 0.900 | 机会 0.125
+MULTI_TANH_DONE
