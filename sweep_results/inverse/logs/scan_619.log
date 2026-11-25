@@ -1,0 +1,7 @@
+# I-3 剂量（组合引擎，body 619，6 试次）
+inh_gain=0 body-619: 抽头 4+复值 n=48 特征维=4096 | centroid 0.750 | ridge 0.875 | krr 0.750 | 机会 0.125
+inh_gain=0.05 body-619: 抽头 4+复值 n=48 特征维=4096 | centroid 0.667 | ridge 0.708 | krr 0.542 | 机会 0.125
+inh_gain=0.1 body-619: 抽头 4+复值 n=48 特征维=4096 | centroid 0.646 | ridge 0.646 | krr 0.625 | 机会 0.125
+inh_gain=0.2 body-619: 抽头 4+复值 n=48 特征维=4096 | centroid 0.688 | ridge 0.750 | krr 0.604 | 机会 0.125
+inh_gain=0.5 body-619: 抽头 4+复值 n=48 特征维=4096 | centroid 0.438 | ridge 0.667 | krr 0.500 | 机会 0.125
+SCAN619_DONE
