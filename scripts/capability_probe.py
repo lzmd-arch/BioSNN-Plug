@@ -69,8 +69,14 @@ def collect(
     return torch.stack(xs), torch.tensor(ys)
 
 
-def loo_centroid(X: torch.Tensor, y: torch.Tensor) -> float:
-    """留一法最近质心（标准化后）。质心用其余样本算。"""
+def loo_centroid(X: torch.Tensor, y: torch.Tensor, persample: bool = False) -> float:
+    """留一法最近质心（标准化后）。质心用其余样本算。
+
+    `persample=True`：先按样本 L2 归一 ⇒ 去掉"整体发放水平"，只留**模式**。
+    这是用来分辨"她在读世界"还是"她在读自己有多活跃"的对照。
+    """
+    if persample:
+        X = X / X.norm(dim=1, keepdim=True).clamp(min=1e-9)
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
     correct = 0
     for i in range(Z.shape[0]):
@@ -88,14 +94,17 @@ def main() -> int:
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--same", action="store_true", help="同世界对照（噪声地板）")
+    ap.add_argument(
+        "--persample-norm", action="store_true", help="按样本 L2 归一（去掉整体发放水平）"
+    )
     a = ap.parse_args()
     net_seed, net = load(a.arc)
     X, y = collect(net, net_seed, a.theta, a.trials, a.t, same=a.same)
-    acc = loo_centroid(X, y)
+    acc = loo_centroid(X, y, persample=a.persample_norm)
     import random as _r
 
     _r.Random(0).shuffle(y_sh := y.tolist())  # 置换对照：标签打乱后应回到机会
-    perm_acc = loo_centroid(X, torch.tensor(y_sh))
+    perm_acc = loo_centroid(X, torch.tensor(y_sh), persample=a.persample_norm)
     n = X.shape[0]
     se = (0.125 * 0.875 / n) ** 0.5
     print(
