@@ -224,6 +224,30 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     }
 
 
+def state_fingerprint(v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 4) -> list[float]:
+    """**压缩态指纹**（2026-11-26）：把末态按神经元索引切成 `blocks` 块，每块取 4 个统计量。
+
+    为什么要有它：此前每纪元只有 8 个标量（D/firing/…），做"她的状态里有没有世界"时
+    分辨率太低（README「她自己的世界」一节）。这个向量给每纪元 16（实值）或 32（组合引擎）维。
+    不做任何动力学改动——只在纪元末读一次。
+    """
+    out: list[float] = []
+    vv = v.detach().float().reshape(-1, v.shape[-1])
+    for src in (vv, None if w is None else w.detach().float().reshape(-1, w.shape[-1])):
+        if src is None:
+            continue
+        n = src.shape[-1]
+        for k in range(blocks):
+            sl = src[:, k * n // blocks : (k + 1) * n // blocks]
+            out += [
+                float(sl.mean()),
+                float(sl.std()),
+                float(sl.quantile(0.1)),
+                float(sl.quantile(0.9)),
+            ]
+    return out
+
+
 def pathology_grade(state: str, d_now: float, self_fraction) -> int:
     """**G-2 三级病理**：0 正常；1 可治；2 可抑制不可治愈；3 不可逆。"""
     if state == "corrupted":
@@ -7325,6 +7349,11 @@ def main() -> int:
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             # **文本世界的偏移**（2026-11-26）：`--world text` 时她这一纪元看到的是哪一段。
             # 不记它就无法检验"状态是否跟着文本段变"（prereg-own-world-v1.md W-2）。
+            "state_fp": (
+                state_fingerprint(carry_v, carry_w)
+                if carry_v is not None
+                else None
+            ),
             "world_off": world_text_off,
             "world_tok_mean": world_stats[0] if world_stats else None,
             "world_tok_std": world_stats[1] if world_stats else None,
