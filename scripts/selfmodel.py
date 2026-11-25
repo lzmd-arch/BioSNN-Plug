@@ -125,6 +125,8 @@ class SelfModel:
         life: float = 1.0,
         lesion_scale: float = 1.0,
         retain: float = 1.0,
+        pe_floor: float = 0.02,
+        signal_cap: float = 0.0,
     ) -> Reading:
         """吃进**这一刻**的读数，返回她对自己的判断（预测是给**下一步**的）。"""
         h = self.d_hist
@@ -143,7 +145,7 @@ class SelfModel:
         dr = self.drift(d_now, top_share, lesions, life, lesion_scale)
         dr_n = dr / max(self.bound["D_half"], 1e-9)  # law=instrument 数值守卫
         scale = self.abs_dd_sum / max(self.n_dd, 1)
-        pe_n = err / max(scale, 0.02)  # 0.02 是地板：绝对值小于它没意义  # law=rate
+        pe_n = err / max(scale, max(float(pe_floor), 1e-6))  # 地板的**高度**可调（2026-11-26）
         # **技能分**：1 = 全对；0 = 与"什么都不变"一样；<0 = 比不动还差
         # 分母要设地板：`D` 停住时 `step → 0`，比值会炸成 −1198。
         # 这正是「技能分对卡死的个体是免费的」的另一面——**卡死时它没有定义**。
@@ -162,7 +164,9 @@ class SelfModel:
             drift_norm=dr_n,
             pred_err_norm=pe_n,
             skill=float(skill),
-            signal=dr_n + pe_n,
+            signal=(
+                min(dr_n + pe_n, float(signal_cap)) if float(signal_cap) > 0 else dr_n + pe_n
+            ),
         )
 
 

@@ -2288,6 +2288,19 @@ def main() -> int:
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
     ap.add_argument(
+        "--pe-floor",
+        type=float,
+        default=0.02,
+        help="**自评信号的分母地板**（默认 0.02 = 旧行为）。`D` 稳住时 `scale→0`，"
+        "落在地板上会让 `signal` 炸到 16（见 design-autonomy-gain-collapse.md）；调高它 = 防坍缩。",
+    )
+    ap.add_argument(
+        "--signal-cap",
+        type=float,
+        default=0.0,
+        help="**信号上限**（0 = 不截断）。截断后 `gloc = g_local·(1+signal)` 不再被一次误差乘到十几倍。",
+    )
+    ap.add_argument(
         "--inh-gain",
         type=float,
         default=0.0,
@@ -5752,6 +5765,8 @@ def main() -> int:
                 h.telomere.remaining / max(h.telomere.t0, 1e-9),  # law=instrument 数值守卫
                 rp("cap0_repair", CAP0_REPAIR),
                 retain=retain_eff,
+                pe_floor=float(getattr(args, "pe_floor", 0.02)),
+                signal_cap=float(getattr(args, "signal_cap", 0.0)),
             )
         prev_signal = reading.signal
         signal_hist.append(float(reading.signal))
