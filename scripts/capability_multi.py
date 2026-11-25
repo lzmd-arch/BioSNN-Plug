@@ -63,6 +63,7 @@ def collect(
     omega: torch.Tensor | None = None,
     phasor: bool = False,
     state: bool = False,
+    mech: dict | None = None,
 ):
     xs, ys = [], []
     for fam in range(N_FAM):
@@ -87,6 +88,7 @@ def collect(
                 omega=omega,
                 phasor_snaps=ps if phasor else None,
                 state_snaps=st if state else None,
+                **((mech or {})),
             )
             if state:
                 S = torch.stack(st, 0).mean(0)  # (2,B,N) 或 (1,B,N)
@@ -130,7 +132,8 @@ def loo_kernel_acc(K: torch.Tensor, y: torch.Tensor, lam: float) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arc", type=pathlib.Path, required=True)
+    ap.add_argument("--arc", type=pathlib.Path, default=None)
+    ap.add_argument("--body-seed", type=int, default=-1, help=">0：直接用 build_pools 建一个合成机体（标定集用）")
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--t", type=int, default=512)
@@ -139,6 +142,12 @@ def main() -> int:
     ap.add_argument("--perm", action="store_true", help="标签置换零分布")
     ap.add_argument("--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）")
     ap.add_argument("--phasor", action="store_true", help="读相位通道（需要 --omega-sigma）")
+    ap.add_argument("--inverse-beta", type=float, default=0.0, help="I-1 强度（0=关）")
+    ap.add_argument("--inverse-modes", type=int, default=4)
+    ap.add_argument("--inverse-every", type=int, default=8)
+    ap.add_argument("--inverse-window", type=int, default=64)
+    ap.add_argument("--inh-gain", type=float, default=0.0, help="I-3 强度（0=关）")
+    ap.add_argument("--inh-tau", type=float, default=20.0)
     ap.add_argument("--state", action="store_true", help="读**模拟态**通道：窗口内平均 v（复值路径下还有 w）")
     ap.add_argument("--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）")
     ap.add_argument(
@@ -148,13 +157,22 @@ def main() -> int:
         help="快照窗（默认 128 = v1 口径）。256 会把自发期前段的静默段也平均进来，特征被稀释（实测）",
     )
     a = ap.parse_args()
-    net_seed, net = load(a.arc)
+    if a.body_seed > 0:
+        net_seed = int(a.body_seed)
+        net = build_pools(net_seed, "cpu", 4, 0.0)
+        tag = f"body-{net_seed}"
+    else:
+        net_seed, net = load(a.arc)
+        tag = a.arc.name
     omega = None
     if a.omega_sigma > 0.0:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
         omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
     X, y = collect(
-        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state
+        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state,
+        {"inverse_beta": a.inverse_beta, "inverse_modes": a.inverse_modes,
+         "inverse_every": a.inverse_every, "inverse_window": a.inverse_window,
+         "inh_gain": a.inh_gain, "inh_tau": a.inh_tau},
     )
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
@@ -180,12 +198,12 @@ def main() -> int:
         ridge_p = loo_kernel_acc(Klin / d_lin, y, a.lam)
         krr_p = loo_kernel_acc(Krbf, y, 1e-2)
         print(
-            f"{a.arc.name}: taps={a.taps} n={X.shape[0]} **[置换零分布]** | "
+            f"{tag}: taps={a.taps} n={X.shape[0]} **[置换零分布]** | "
             f"centroid {cent_p:.3f} | ridge {ridge_p:.3f} | krr {krr_p:.3f} | 机会 {chance:.3f}"
         )
         return 0
     print(
-        f"{a.arc.name}: {('模拟态' if a.state else ('相位' if a.phasor else f'抽头 {a.taps}')) + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
+        f"{tag}: {('模拟态' if a.state else ('相位' if a.phasor else f'抽头 {a.taps}')) + ('' if a.omega_sigma <= 0 else '+复值')} n={X.shape[0]} 特征维={X.shape[1]} | "
         f"centroid {cent:.3f} | ridge {ridge:.3f} | krr {krr:.3f} | 机会 {chance:.3f}"
     )
     return 0
