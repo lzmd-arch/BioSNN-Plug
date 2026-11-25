@@ -2317,6 +2317,13 @@ def main() -> int:
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
     ap.add_argument(
+        "--noise-homeostat",
+        type=int,
+        default=0,
+        help="1 = **底噪恒温器**：每纪元按 (发放/目标)^rate 调底噪倍率（只升不降，上限 ×1000）。"
+        "底噪是唯一能让 D 与发放同时变好的旋钮（见 sweep_results/inverse/README.md）。",
+    )
+    ap.add_argument(
         "--noise-scale",
         type=float,
         default=1.0,
@@ -3657,6 +3664,7 @@ def main() -> int:
     _rescue_scale_mult = 1.0
     _rescue_events: list = []
     _rescue_spent = 0.0
+    _nz_hs = 1.0  # **底噪恒温器**的倍率（1 = 基因组给的值）
     prev_D: float | None = None
     prev_H: float | None = None
     edits: list = []
@@ -5354,7 +5362,8 @@ def main() -> int:
                     noise_sigma=_noise
                     * dyn["s_noise"]
                     * float(_rescue_noise_mult)
-                    * float(getattr(args, "noise_scale", 1.0)),
+                    * float(getattr(args, "noise_scale", 1.0))
+                    * float(_nz_hs),
                     law=law or None,
                     # **L4 方程**：已编译过的白名单闭包（None ⇒ 旧路径逐位相同）。
                     law_expr=law_expr_fn,
@@ -5581,6 +5590,13 @@ def main() -> int:
                 )
                 _rescue_streak = 0
                 print(f"  救援：纪元 {absep} 第 {_rescue_tier} 档，花端粒 {_cost:.1f}")
+        # **底噪恒温器**（2026-11-26）：底噪是唯一能让 D 与发放同时朝好方向的旋钮
+        if int(getattr(args, "noise_homeostat", 0)):
+            _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            # 发放低于目标 ⇒ 加噪声（倍率只升不降，避免把底噪关掉）
+            _nr = (_nt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
+            _nz_hs = min(1000.0, float(_nz_hs) * min(1.30, max(1.0, _nr)))
+            print(f"  底噪倍率：{_nz_hs:.2f}（本纪元发放 {last_firing:.4f} / 目标 {_nt:.3f}）")
         # **逆元诊断**（2026-11-25）：残差幅度 ∝ 活动 —— 这是 I-2 活体失效的中心假设，
         # 必须逐纪元看到中介变量，而不是只看事后核秩。
         if float(getattr(args, "inverse_beta", 0.0)) > 0.0:
