@@ -1,0 +1,4 @@
+temporal A 86340a2d12540731-7afaa5b4-final.json: 时序+复值 n=160 特征维=3072 | centroid 0.306 | ridge 0.550 | krr 0.444 | 机会 0.125
+temporal B 86340a2d12540731-5b9bf285-final.json: 时序+复值 n=160 特征维=3072 | centroid 0.619 | ridge 0.850 | krr 0.781 | 机会 0.125
+temporal N1 86340a2d12540731-95e771ca-final.json: 时序+复值 n=160 特征维=3072 | centroid 0.613 | ridge 0.869 | krr 0.837 | 机会 0.125
+TEMP_DONE
