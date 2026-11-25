@@ -42,7 +42,13 @@ def load(arc: pathlib.Path):
 
 
 def collect(
-    net, net_seed: int, theta: float, trials: int, t: int, same: bool = False
+    net,
+    net_seed: int,
+    theta: float,
+    trials: int,
+    t: int,
+    same: bool = False,
+    scale: float = 1.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     xs, ys = [], []
     for fam in range(N_FAM):
@@ -53,7 +59,7 @@ def collect(
                 net_seed,
                 0.5,
                 0,
-                1.0,
+                scale,
                 0.02,
                 "cpu",
                 4,
@@ -93,13 +99,14 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--t", type=int, default=512)
+    ap.add_argument("--scale", type=float, default=1.0, help="输入尺度（发放匹配对照用）")
     ap.add_argument("--same", action="store_true", help="同世界对照（噪声地板）")
     ap.add_argument(
         "--persample-norm", action="store_true", help="按样本 L2 归一（去掉整体发放水平）"
     )
     a = ap.parse_args()
     net_seed, net = load(a.arc)
-    X, y = collect(net, net_seed, a.theta, a.trials, a.t, same=a.same)
+    X, y = collect(net, net_seed, a.theta, a.trials, a.t, same=a.same, scale=a.scale)
     acc = loo_centroid(X, y, persample=a.persample_norm)
     import random as _r
 
@@ -110,6 +117,7 @@ def main() -> int:
     print(
         f"{a.arc.name}: θ={a.theta} 试次/族={a.trials}{' [同世界]' if a.same else ''} "
         f"留一最近质心准确率 = {acc:.3f}（置换对照 {perm_acc:.3f}）"
+        f"，平均发放 {float(X.mean()):.4f}"
         f"（机会 0.125，标准误约 {se:.3f}，n={n}）"
     )
     return 0
