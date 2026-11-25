@@ -1,0 +1,5 @@
+none   body-613: 抽头 4+复值 n=160 特征维=4096 | centroid 0.738 | ridge 0.856 | krr 0.837 | 机会 0.125
+I1     body-613: 抽头 4+复值 n=160 特征维=4096 | centroid 0.588 | ridge 0.644 | krr 0.569 | 机会 0.125
+I3     body-613: 抽头 4+复值 n=160 特征维=4096 | centroid 0.725 | ridge 0.806 | krr 0.744 | 机会 0.125
+I1+I3  body-613: 抽头 4+复值 n=160 特征维=4096 | centroid 0.575 | ridge 0.644 | krr 0.600 | 机会 0.125
+COMBO_DONE
