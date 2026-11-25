@@ -42,12 +42,13 @@ def load(arc: pathlib.Path):
 
 
 def collect(
-    net, net_seed: int, theta: float, trials: int, t: int
+    net, net_seed: int, theta: float, trials: int, t: int, same: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
-            hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
+            dom = 0 if same else fam  # 同世界对照：所有"族"用同一个主导符号，只换种子
+            hist = make_family_hist(dom, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
             rates, _, _ = run_spont(
                 net_seed,
                 0.5,
@@ -86,14 +87,16 @@ def main() -> int:
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--t", type=int, default=512)
+    ap.add_argument("--same", action="store_true", help="同世界对照（噪声地板）")
     a = ap.parse_args()
     net_seed, net = load(a.arc)
-    X, y = collect(net, net_seed, a.theta, a.trials, a.t)
+    X, y = collect(net, net_seed, a.theta, a.trials, a.t, same=a.same)
     acc = loo_centroid(X, y)
     n = X.shape[0]
     se = (0.125 * 0.875 / n) ** 0.5
     print(
-        f"{a.arc.name}: θ={a.theta} 试次/族={a.trials} 留一最近质心准确率 = {acc:.3f}"
+        f"{a.arc.name}: θ={a.theta} 试次/族={a.trials}{' [同世界]' if a.same else ''} "
+        f"留一最近质心准确率 = {acc:.3f}"
         f"（机会 0.125，标准误约 {se:.3f}，n={n}）"
     )
     return 0
