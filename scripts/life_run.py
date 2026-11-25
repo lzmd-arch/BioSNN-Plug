@@ -224,7 +224,9 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     }
 
 
-def state_fingerprint(v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 4) -> list[float]:
+def state_fingerprint(
+    v: torch.Tensor, w: torch.Tensor | None = None, blocks: int = 4
+) -> list[float]:
     """**压缩态指纹**（2026-11-26）：把末态按神经元索引切成 `blocks` 块，每块取 4 个统计量。
 
     为什么要有它：此前每纪元只有 8 个标量（D/firing/…），做"她的状态里有没有世界"时
@@ -2239,6 +2241,14 @@ def main() -> int:
         "实测 β=0.8 把跨世界核秩从 1.04 抬到 3.47、相似度 0.98→0.40。",
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument(
+        "--inh-gain",
+        type=float,
+        default=0.0,
+        help="**I-3 慢抑制**：池级活动低通后按池扣减的强度（0 = 关，逐位不变）。"
+        "组合引擎上的剂量峰在 0.10–0.20。",
+    )
+    ap.add_argument("--inh-tau", type=float, default=20.0, help="I-3 抑制的低通时间常数（步）")
     ap.add_argument(
         "--inv-eta-n",
         type=float,
@@ -5326,6 +5336,8 @@ def main() -> int:
                     inverse_window=int(getattr(args, "inverse_window", 64)),
                     inv_eta=float(getattr(args, "inv_eta", 0.0)),
                     inv_eta_n=float(getattr(args, "inv_eta_n", 0.0)),
+                    inh_gain=float(getattr(args, "inh_gain", 0.0)),
+                    inh_tau=float(getattr(args, "inh_tau", 20.0)),
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     # **`amp_gate` / `stdp_eta` 不接**：实测接上后动力学塌到 `D=1.0`、
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
@@ -7349,11 +7361,7 @@ def main() -> int:
             "llm_txt": llm_txt,  # 世界之声这一纪元说的话（≤60 字）
             # **文本世界的偏移**（2026-11-26）：`--world text` 时她这一纪元看到的是哪一段。
             # 不记它就无法检验"状态是否跟着文本段变"（prereg-own-world-v1.md W-2）。
-            "state_fp": (
-                state_fingerprint(carry_v, carry_w)
-                if carry_v is not None
-                else None
-            ),
+            "state_fp": (state_fingerprint(carry_v, carry_w) if carry_v is not None else None),
             "world_off": world_text_off,
             "world_tok_mean": world_stats[0] if world_stats else None,
             "world_tok_std": world_stats[1] if world_stats else None,
