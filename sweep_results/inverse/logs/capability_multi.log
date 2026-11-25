@@ -1,0 +1,11 @@
+A: 86340a2d12540731-7afaa5b4-final.json: taps=1 n=160 特征维=1024 | centroid 0.650 | ridge 0.637 | krr 0.650 | 机会 0.125
+A: 86340a2d12540731-7afaa5b4-final.json: taps=4 n=160 特征维=4096 | centroid 0.669 | ridge 0.762 | krr 0.719 | 机会 0.125
+B: 86340a2d12540731-5b9bf285-final.json: taps=1 n=160 特征维=1024 | centroid 0.981 | ridge 0.975 | krr 0.981 | 机会 0.125
+B: 86340a2d12540731-5b9bf285-final.json: taps=4 n=160 特征维=4096 | centroid 0.981 | ridge 0.981 | krr 0.981 | 机会 0.125
+N1: 86340a2d12540731-95e771ca-final.json: taps=1 n=160 特征维=1024 | centroid 0.950 | ridge 0.956 | krr 0.981 | 机会 0.125
+N1: 86340a2d12540731-95e771ca-final.json: taps=4 n=160 特征维=4096 | centroid 0.950 | ridge 0.975 | krr 0.981 | 机会 0.125
+N0-4244: e7c5b32d53c5fe16-34398448-final.json: taps=1 n=160 特征维=1024 | centroid 0.650 | ridge 0.650 | krr 0.663 | 机会 0.125
+N0-4244: e7c5b32d53c5fe16-34398448-final.json: taps=4 n=160 特征维=4096 | centroid 0.650 | ridge 0.750 | krr 0.681 | 机会 0.125
+N1-4244: e7c5b32d53c5fe16-82221116-final.json: taps=1 n=160 特征维=1024 | centroid 0.419 | ridge 0.606 | krr 0.569 | 机会 0.125
+N1-4244: e7c5b32d53c5fe16-82221116-final.json: taps=4 n=160 特征维=4096 | centroid 0.425 | ridge 0.587 | krr 0.538 | 机会 0.125
+MULTI_DONE
