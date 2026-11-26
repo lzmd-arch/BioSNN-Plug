@@ -64,11 +64,12 @@ def collect(
     phasor: bool = False,
     state: bool = False,
     mech: dict | None = None,
+    conc: float = 0.7,
 ):
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
-            hist = make_family_hist(fam, base + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
+            hist = make_family_hist(fam, base + fam * 1000 + k, 32, 4, "cpu", conc=conc)
             ps: list = []
             st: list = []
             _, snaps, _ = run_spont(
@@ -135,11 +136,11 @@ def temporal_features(snaps: torch.Tensor) -> torch.Tensor:
     return torch.stack(outs, 0).mean(0).reshape(-1)
 
 
-def collect_temporal(net, net_seed, theta, trials, t, omega, mech):
+def collect_temporal(net, net_seed, theta, trials, t, omega, mech, conc: float = 0.7):
     xs, ys = [], []
     for fam in range(N_FAM):
         for k in range(trials):
-            hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
+            hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=conc)
             _, snaps, _ = run_spont(
                 net_seed,
                 0.5,
@@ -220,6 +221,13 @@ def main() -> int:
         "--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）"
     )
     ap.add_argument(
+        "--conc",
+        type=float,
+        default=0.7,
+        help="族内主导符号的集中度（0.7 = 旧行为）。**高档会饱和**："
+        "2026-11-26 扫描里 41% 的个体 centroid ≥0.95；要排序能力就得降到 0.2–0.4",
+    )
+    ap.add_argument(
         "--record-len",
         type=int,
         default=128,
@@ -246,7 +254,7 @@ def main() -> int:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
         omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
     if a.temporal:
-        X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech)
+        X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech, a.conc)
     else:
         X, y = collect(
             net,
@@ -261,6 +269,7 @@ def main() -> int:
             a.phasor,
             a.state,
             mech,
+            conc=a.conc,
         )
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
