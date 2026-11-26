@@ -1,3 +1,13 @@
 conc=0.4 00f338a4c5ab5c3d-85b6c483-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.375 | ridge 0.328 | krr 0.344 | 机会 0.125
 conc=0.5 00f338a4c5ab5c3d-85b6c483-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.250 | ridge 0.281 | krr 0.203 | 机会 0.125
 conc=0.6 00f338a4c5ab5c3d-85b6c483-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.297 | ridge 0.281 | krr 0.250 | 机会 0.125
+conc=0.7 00f338a4c5ab5c3d-85b6c483-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.328 | krr 0.359 | 机会 0.125
+conc=0.4 043e957acb61e2ee-bf68f393-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 0.984 | krr 0.969 | 机会 0.125
+conc=0.5 043e957acb61e2ee-bf68f393-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+conc=0.6 043e957acb61e2ee-bf68f393-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 0.984 | krr 0.969 | 机会 0.125
+conc=0.7 043e957acb61e2ee-bf68f393-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 0.984 | 机会 0.125
+conc=0.4 0ee4c7960c7f8b1a-446156de-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.828 | ridge 0.906 | krr 0.891 | 机会 0.125
+conc=0.5 0ee4c7960c7f8b1a-446156de-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.922 | ridge 1.000 | krr 0.953 | 机会 0.125
+conc=0.6 0ee4c7960c7f8b1a-446156de-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.938 | ridge 1.000 | krr 0.969 | 机会 0.125
+conc=0.7 0ee4c7960c7f8b1a-446156de-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.953 | ridge 0.984 | krr 0.969 | 机会 0.125
+LADDER_DONE

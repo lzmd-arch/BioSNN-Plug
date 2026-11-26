@@ -140,3 +140,225 @@ FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7fb8119f436407bc-565
 86340a2d12540731-01a41e8a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.469 | krr 0.391 | 机会 0.125
 86340a2d12540731-0362ea36-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.359 | krr 0.359 | 机会 0.125
 86340a2d12540731-04074d53-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.594 | ridge 0.859 | krr 0.812 | 机会 0.125
+86340a2d12540731-06e7982f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-09fb3c34-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.359 | krr 0.344 | 机会 0.125
+86340a2d12540731-0a90247e-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-1206873a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.531 | krr 0.484 | 机会 0.125
+86340a2d12540731-132889b4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-162ab893-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-16fad47d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.375 | ridge 0.453 | krr 0.406 | 机会 0.125
+86340a2d12540731-17b82314-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-18d6fb88-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-1b431203-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-1db43383-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-1fefed0f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.344 | ridge 0.312 | krr 0.297 | 机会 0.125
+86340a2d12540731-21494d79-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.484 | ridge 0.391 | krr 0.391 | 机会 0.125
+86340a2d12540731-22bd57f4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-23436bf2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-2488448d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.531 | krr 0.500 | 机会 0.125
+86340a2d12540731-276b278f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-2aa05773-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.531 | ridge 0.531 | krr 0.453 | 机会 0.125
+86340a2d12540731-2bbcc175-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-2cc34e63-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.594 | ridge 0.734 | krr 0.703 | 机会 0.125
+86340a2d12540731-2d70accf-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-316c722d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-3301f4bc-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-343070ca-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-36f898f9-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-37cb05a5-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.500 | ridge 0.562 | krr 0.531 | 机会 0.125
+86340a2d12540731-37f6f3e5-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-3ac21a2d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-3ea8a23f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-40caa09f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-410b2e66-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-4316b98a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.922 | ridge 1.000 | krr 1.000 | 机会 0.125
+86340a2d12540731-43dc4357-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-4505a79a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-46f41f6c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.453 | krr 0.484 | 机会 0.125
+86340a2d12540731-499b929e-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.312 | krr 0.328 | 机会 0.125
+86340a2d12540731-4ba04479-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-4ef66a62-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-54443d40-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-5606e799-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.469 | krr 0.344 | 机会 0.125
+86340a2d12540731-56b516ba-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-59eba9bc-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-59f2386d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-5a6b1a69-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-5b9bf285-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+86340a2d12540731-60537bdb-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.641 | krr 0.625 | 机会 0.125
+86340a2d12540731-608253f6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.484 | ridge 0.500 | krr 0.469 | 机会 0.125
+86340a2d12540731-61114dfa-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.531 | krr 0.484 | 机会 0.125
+86340a2d12540731-61c30461-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-61f540b2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.734 | ridge 0.891 | krr 0.891 | 机会 0.125
+86340a2d12540731-65374d80-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-6839f875-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.516 | krr 0.391 | 机会 0.125
+86340a2d12540731-6969c954-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-6acbd81a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-6ccc58c9-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-707787bf-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.438 | krr 0.297 | 机会 0.125
+86340a2d12540731-70975c90-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.250 | krr 0.266 | 机会 0.125
+86340a2d12540731-71d6fe51-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.344 | ridge 0.297 | krr 0.281 | 机会 0.125
+86340a2d12540731-73c1e4ca-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.438 | krr 0.391 | 机会 0.125
+86340a2d12540731-759e0678-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-77d4f179-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-78bf14b0-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-79a422da-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.516 | ridge 0.469 | krr 0.516 | 机会 0.125
+86340a2d12540731-7afaa5b4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.453 | krr 0.328 | 机会 0.125
+86340a2d12540731-7bcf665b-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.500 | ridge 0.531 | krr 0.484 | 机会 0.125
+86340a2d12540731-7d967b9c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-7e626d62-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-7ff9b30d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.547 | ridge 0.594 | krr 0.562 | 机会 0.125
+86340a2d12540731-81eeb035-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.344 | krr 0.312 | 机会 0.125
+86340a2d12540731-827d93fa-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-8736fea8-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-89ea8c35-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-8e4713a6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.375 | ridge 0.281 | krr 0.312 | 机会 0.125
+86340a2d12540731-8e528c20-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.484 | ridge 0.469 | krr 0.453 | 机会 0.125
+86340a2d12540731-902e75ef-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.453 | ridge 0.344 | krr 0.375 | 机会 0.125
+86340a2d12540731-927580a7-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-93e70521-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.516 | krr 0.391 | 机会 0.125
+86340a2d12540731-95445d7a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-95e771ca-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.969 | ridge 0.984 | krr 0.969 | 机会 0.125
+86340a2d12540731-9b5a5c99-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-9ca820fb-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.391 | krr 0.328 | 机会 0.125
+86340a2d12540731-9d8ba970-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-9e1bace1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.516 | krr 0.469 | 机会 0.125
+86340a2d12540731-9ec326ee-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-9ecde742-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-a0ad47e6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-a1540e73-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-a2d2af70-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.250 | krr 0.266 | 机会 0.125
+86340a2d12540731-a31d7fe2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-a3d1fac6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.516 | ridge 0.672 | krr 0.625 | 机会 0.125
+86340a2d12540731-a75bd61d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-aabc261d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.453 | ridge 0.469 | krr 0.391 | 机会 0.125
+86340a2d12540731-ac028ad4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.359 | ridge 0.438 | krr 0.406 | 机会 0.125
+86340a2d12540731-adc2239e-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.844 | ridge 0.969 | krr 0.953 | 机会 0.125
+86340a2d12540731-b178dd3c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.453 | krr 0.328 | 机会 0.125
+86340a2d12540731-b30d11bd-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-b31c9dc6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-b367405d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-b4f21178-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+86340a2d12540731-b6d0084a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-b82ae92c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-bba236d2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-bc0ec14f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.469 | krr 0.375 | 机会 0.125
+86340a2d12540731-bf8248cf-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-bf9bc52a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-c0006061-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-c020793f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-c1c8037a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-c1e866c7-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.656 | krr 0.484 | 机会 0.125
+86340a2d12540731-c49959c3-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-c4bf1ab6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.469 | krr 0.359 | 机会 0.125
+86340a2d12540731-c55d49d3-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-c81aa08a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.531 | ridge 0.562 | krr 0.594 | 机会 0.125
+86340a2d12540731-c94401fc-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.344 | krr 0.344 | 机会 0.125
+86340a2d12540731-ca085184-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-ca125505-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-cb73cab5-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+86340a2d12540731-cd301303-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.406 | krr 0.375 | 机会 0.125
+86340a2d12540731-cde36bb2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.516 | krr 0.438 | 机会 0.125
+86340a2d12540731-d384d182-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.453 | krr 0.453 | 机会 0.125
+86340a2d12540731-d516b11d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-d629e894-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-d7a50c2a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.391 | krr 0.328 | 机会 0.125
+86340a2d12540731-da6ae8f0-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.469 | krr 0.359 | 机会 0.125
+86340a2d12540731-dc27166a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-de6f743c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.812 | ridge 0.906 | krr 0.906 | 机会 0.125
+86340a2d12540731-def03939-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-df6f1c3d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.453 | krr 0.406 | 机会 0.125
+86340a2d12540731-e0fd7484-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.500 | krr 0.391 | 机会 0.125
+86340a2d12540731-e2cfd0e0-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.703 | ridge 0.938 | krr 0.891 | 机会 0.125
+86340a2d12540731-e3f01d55-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.344 | ridge 0.391 | krr 0.359 | 机会 0.125
+86340a2d12540731-e40c0af6-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-e57678b9-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-e5d382cd-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.359 | ridge 0.359 | krr 0.328 | 机会 0.125
+86340a2d12540731-e608b3b2-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-e61e0af3-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.453 | krr 0.453 | 机会 0.125
+86340a2d12540731-e77a19be-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.484 | krr 0.406 | 机会 0.125
+86340a2d12540731-ea427c4d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.516 | krr 0.500 | 机会 0.125
+86340a2d12540731-eb12d5cd-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-ed3b0d60-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.500 | krr 0.344 | 机会 0.125
+86340a2d12540731-f11b54e1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f3bf343e-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f45b465b-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f4beb6c4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f69d962c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f71c30dc-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.453 | ridge 0.656 | krr 0.594 | 机会 0.125
+86340a2d12540731-f73791fe-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.609 | krr 0.547 | 机会 0.125
+86340a2d12540731-f8d529e1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f8e0e44d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-f9ff51b5-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.547 | ridge 0.578 | krr 0.578 | 机会 0.125
+86340a2d12540731-fb033bfe-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.375 | krr 0.297 | 机会 0.125
+86340a2d12540731-fe672898-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.359 | krr 0.344 | 机会 0.125
+88a17ded23c80eb4-c859b630-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.484 | krr 0.312 | 机会 0.125
+8b0fcf1b2e7db492-d4055f75-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.375 | ridge 0.453 | krr 0.406 | 机会 0.125
+94177af21a87f9b8-0f06b9fb-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.547 | krr 0.531 | 机会 0.125
+94449f4c7c020b4d-122fd81e-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+a5c2749ff75b8638-a9ad6846-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.344 | ridge 0.453 | krr 0.375 | 机会 0.125
+a77fbc6a13f13797-e8e15b28-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.500 | krr 0.359 | 机会 0.125
+b46a3fb8b81b5d25-59d6c13f-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/b97d781d0c9c8099-04fbb07f-final.json
+e18a0188c166e9a5-0f4ae7ca-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-0fee6b11-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-3797ebb7-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-52d2b2b0-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-5d708546-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-64111249-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-73c44ab5-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-88e0070e-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-8e147959-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-96d17e80-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.828 | ridge 0.922 | krr 0.875 | 机会 0.125
+e18a0188c166e9a5-9e8253ea-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.281 | ridge 0.312 | krr 0.266 | 机会 0.125
+e18a0188c166e9a5-a01f67eb-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-b1831986-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-be0bee55-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-ced78ac1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+e18a0188c166e9a5-d702534b-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.344 | krr 0.297 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/e5c6f1daab61077e-fa8464a7-final.json
+e72ada6eea5e277c-e4200cac-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.594 | krr 0.516 | 机会 0.125
+e7c5b32d53c5fe16-34398448-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.328 | krr 0.359 | 机会 0.125
+e7c5b32d53c5fe16-5796b136-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.562 | krr 0.531 | 机会 0.125
+e7c5b32d53c5fe16-82221116-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.344 | ridge 0.516 | krr 0.547 | 机会 0.125
+e7c5b32d53c5fe16-85d7d6e0-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.547 | krr 0.438 | 机会 0.125
+e7c5b32d53c5fe16-aa69d9e7-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.656 | ridge 0.812 | krr 0.828 | 机会 0.125
+e7c5b32d53c5fe16-ca90dc43-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.562 | krr 0.531 | 机会 0.125
+e7c5b32d53c5fe16-d1e7fd30-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.688 | ridge 0.797 | krr 0.797 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/edd11beb6ff4ead2-8227e1e8-final.json
+f216e35200bee20f-782f0f80-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.562 | krr 0.594 | 机会 0.125
+f365d536ffe4f036-e4b9d024-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.391 | ridge 0.531 | krr 0.422 | 机会 0.125
+SCAN_DONE

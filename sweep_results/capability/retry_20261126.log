@@ -1,0 +1,93 @@
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/53c1666ad13ae0e3-a24b5b25-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/6cc8d790c1c152db-77c421f5-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/6d16005cd6bbb551-cef0242e-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/74fadc195e5037d2-3b5d31d0-final.json
+7a6707a833ea06ef-159a02c1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.766 | ridge 0.891 | krr 0.844 | 机会 0.125
+7a6707a833ea06ef-500d42a8-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.234 | ridge 0.281 | krr 0.203 | 机会 0.125
+7a6707a833ea06ef-6fe55e96-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.766 | ridge 0.922 | krr 0.938 | 机会 0.125
+7a6707a833ea06ef-af858c2a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.750 | ridge 0.875 | krr 0.844 | 机会 0.125
+7a6707a833ea06ef-e498c453-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.625 | ridge 0.578 | krr 0.531 | 机会 0.125
+7dcbebe7daa764cf-2d36937c-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.766 | ridge 0.859 | krr 0.828 | 机会 0.125
+7deb34be25725c2b-912b8147-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.484 | krr 0.469 | 机会 0.125
+7fb8119f436407bc-565ffb71-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/b97d781d0c9c8099-04fbb07f-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/e5c6f1daab61077e-fa8464a7-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 310, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 242, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL2 /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/edd11beb6ff4ead2-8227e1e8-final.json
+RETRY_DONE
