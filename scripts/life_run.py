@@ -1366,7 +1366,7 @@ def main() -> int:
         "--glia-pause-edits",
         type=int,
         default=0,
-        help="1 = 有改写待验证（edit_pending）的纪元里暂歇胶质；用于避免胶质压掉改写成功率",
+        help="1 = 改写验证期完全暂歇；2 = 半暂歇（κ×0.5）；用于避免胶质压掉改写成功率",
     )
     ap.add_argument("--glia-tau", type=float, default=100.0, help="胶质的慢状态时间常数（步）")
     ap.add_argument("--glia-target", type=float, default=0.0, help="胶质设定点（>0 时按目标回拉）")
@@ -5568,7 +5568,8 @@ def main() -> int:
                     # **胶质**（G1′，2026-11-26）：默认 0 ⇒ 旧路径逐位不变
                     # **改写窗口内暂歇**（2026-11-27）：有 edit_pending 时本纪元不施胶质
                     glia_gain=(
-                        0.0
+                        float(getattr(args, "glia_gain", 0.0))
+                        * (0.5 if int(getattr(args, "glia_pause_edits", 0)) == 2 else 0.0)
                         if int(getattr(args, "glia_pause_edits", 0)) and edit_pending is not None
                         else float(getattr(args, "glia_gain", 0.0))
                     ),
