@@ -1,0 +1,142 @@
+00f338a4c5ab5c3d-85b6c483-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.422 | ridge 0.328 | krr 0.359 | 机会 0.125
+043e957acb61e2ee-bf68f393-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 0.984 | 机会 0.125
+0ee4c7960c7f8b1a-446156de-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.953 | ridge 0.984 | krr 0.969 | 机会 0.125
+21e064c828b3a418-4d6055a5-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.906 | ridge 1.000 | krr 0.984 | 机会 0.125
+21e064c828b3a418-b865b788-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.297 | krr 0.297 | 机会 0.125
+21e064c828b3a418-c1b564f7-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+21e064c828b3a418-e3048a16-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.297 | krr 0.297 | 机会 0.125
+367cc7b52ed08f30-cf8fc47b-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.578 | krr 0.641 | 机会 0.125
+400d43a9e8c540f1-33e62cb1-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.453 | krr 0.391 | 机会 0.125
+5069328ad89125a1-32664109-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.328 | ridge 0.312 | krr 0.391 | 机会 0.125
+51278bb33bf126e3-338ba787-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.938 | ridge 1.000 | krr 1.000 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 301, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 234, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/53c1666ad13ae0e3-a24b5b25-final.json
+549309acdf95dd3f-856790ac-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.281 | ridge 0.406 | krr 0.312 | 机会 0.125
+5dd60d8d6191550b-a81f02a4-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.484 | ridge 0.516 | krr 0.453 | 机会 0.125
+646667c1812511a9-110fb60b-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+646667c1812511a9-94e21dae-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+646667c1812511a9-cbf439da-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.984 | ridge 1.000 | krr 1.000 | 机会 0.125
+646667c1812511a9-cd4a7d74-final.json: 抽头 1 n=64 特征维=1024 | centroid 1.000 | ridge 1.000 | krr 1.000 | 机会 0.125
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 301, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 234, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/6cc8d790c1c152db-77c421f5-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 301, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 234, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/6d16005cd6bbb551-cef0242e-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 301, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 234, in main
+    net_seed, net = load(a.arc)
+                    ^^^^^^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 39, in load
+    w_in = torch.tensor(body["w_in"], dtype=torch.float32).reshape(base[0].shape)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: shape '[64, 1024]' is invalid for input of size 565504
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/74fadc195e5037d2-3b5d31d0-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7a6707a833ea06ef-159a02c1-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7a6707a833ea06ef-500d42a8-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7a6707a833ea06ef-6fe55e96-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7a6707a833ea06ef-af858c2a-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7a6707a833ea06ef-e498c453-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7dcbebe7daa764cf-2d36937c-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7deb34be25725c2b-912b8147-final.json
+Traceback (most recent call last):
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 303, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "D:\Projects\BioSNN-Plug\scripts\capability_multi.py", line 265, in main
+    conc=a.conc,
+         ^^^^^^
+AttributeError: 'Namespace' object has no attribute 'conc'
+FAIL /c/Users/离中梦蝶/Desktop/千岁档案馆/SiG7/arc/7fb8119f436407bc-565ffb71-final.json
+80dd4b730540b847-ee65d6ba-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.406 | ridge 0.594 | krr 0.500 | 机会 0.125
+86340a2d12540731-00e1415d-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.312 | ridge 0.406 | krr 0.375 | 机会 0.125
+86340a2d12540731-01a41e8a-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.469 | ridge 0.469 | krr 0.391 | 机会 0.125
+86340a2d12540731-0362ea36-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.438 | ridge 0.359 | krr 0.359 | 机会 0.125
+86340a2d12540731-04074d53-final.json: 抽头 1 n=64 特征维=1024 | centroid 0.594 | ridge 0.859 | krr 0.812 | 机会 0.125
