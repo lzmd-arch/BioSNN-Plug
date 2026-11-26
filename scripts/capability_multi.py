@@ -236,7 +236,9 @@ def _ladder(a, net, net_seed, omega, mech, tag: str) -> None:
             first = c
             flag = "  ← 首次 ≥2× 机会"
         print(f"  conc={c:.2f}: centroid {ce:.3f} | ridge {ri:.3f} | krr {kr:.3f} (n={n}){flag}")
-    print(f"  ⇒ 阈浓度 {first if first is not None else '>0.85（整条阶梯都不过）'}")
+    label = first if first is not None else ">0.85"
+    print(f"  ⇒ 阈浓度 {label}")
+    print(f"THRESHOLD {tag} {label}")  # 机器可读：扫描时直接 grep 这一行
 
 
 def main() -> int:
