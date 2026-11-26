@@ -34,7 +34,9 @@ def branching_of(snaps: torch.Tensor) -> float:
     return num / den if den > 1e-9 else float("nan")
 
 
-def rank_of(net, same: bool, gain: float, seed: int, omega=None) -> tuple[float, float, float, float]:
+def rank_of(
+    net, same: bool, gain: float, seed: int, omega=None
+) -> tuple[float, float, float, float]:
     """关掉别的装置、只留慢抑制；返回 (核秩, 非对角质量, 平均发放, 分支比)。"""
     means, fires, brs = [], [], []
     for fam in range(8):
@@ -89,7 +91,10 @@ def main() -> int:
 def _one(net, seed: int, gains, omega_sigma: float = 0.0) -> None:
     om = None
     if omega_sigma > 0:
-        om = torch.randn(N_OMEGA, generator=torch.Generator().manual_seed(seed + 60601)) * omega_sigma
+        om = (
+            torch.randn(N_OMEGA, generator=torch.Generator().manual_seed(seed + 60601))
+            * omega_sigma
+        )
     rows = []
     for g in gains:
         rk, off, fire, br = rank_of(net, False, g, seed, om)

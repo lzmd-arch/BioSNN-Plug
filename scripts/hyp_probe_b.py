@@ -41,22 +41,33 @@ def measure(seed: int, noise: float) -> dict:
     net = build_pools(seed, "cpu", 4, 0.0)
     hist = make_family_hist(0, 3000, T_HIST, 8, "cpu", conc=0.7)
     rates, snaps, _ = run_spont(
-        seed, 0.5, 0, 1.0, 0.02, "cpu", 4,
-        t_hist=T_HIST, t_spont=T_SPONT, record_len=RL, hist_in=hist, net=net,
-        theta=0.08, noise_sigma=noise,
+        seed,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        "cpu",
+        4,
+        t_hist=T_HIST,
+        t_spont=T_SPONT,
+        record_len=RL,
+        hist_in=hist,
+        net=net,
+        theta=0.08,
+        noise_sigma=noise,
     )
     z = snaps.permute(0, 2, 1).float()
     p = z.reshape(-1, z.shape[1])
     p = p / p.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    D = float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    D = float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
     dd = z.reshape(-1, z.shape[1])
     dd = dd - dd.mean(0, keepdim=True)
     dd = dd / dd.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G2 = dd @ dd.T / dd.shape[0]
     ev2 = torch.linalg.svdvals(G2).clamp(min=0)
-    Ddev = float((ev2.sum() ** 2) / max(float((ev2 ** 2).sum()), 1e-24))
+    Ddev = float((ev2.sum() ** 2) / max(float((ev2**2).sum()), 1e-24))
     return {
         "D": D,
         "D_dev": Ddev,
@@ -90,13 +101,17 @@ def main() -> int:
         )
     z, s2 = rows[0.0], rows[0.02]
     ok1 = (z["D"] <= 0.5 * s2["D"]) or (z["D_dev"] <= 0.5 * s2["D_dev"])
-    print(f"  H-20-1：零底噪 vs 0.02 的 D 比 {z['D'] / max(s2['D'], 1e-9):.2f}、"
-          f"D_dev 比 {z['D_dev'] / max(s2['D_dev'], 1e-9):.2f} ⇒ {'支持' if ok1 else '不成立'}")
+    print(
+        f"  H-20-1：零底噪 vs 0.02 的 D 比 {z['D'] / max(s2['D'], 1e-9):.2f}、"
+        f"D_dev 比 {z['D_dev'] / max(s2['D_dev'], 1e-9):.2f} ⇒ {'支持' if ok1 else '不成立'}"
+    )
     ns = [0.0, 0.02, 0.08]
     rho = spearman(ns, [rows[n]["rate_std"] for n in ns])
     rho_D = spearman(ns, [rows[n]["D"] for n in ns])
-    print(f"  H-20-2：噪声×rate_std 的 ρ={rho:+.2f}、噪声×D 的 ρ={rho_D:+.2f} "
-          f"⇒ {'支持' if min(rho, rho_D) >= 0.8 else '不成立'}")
+    print(
+        f"  H-20-2：噪声×rate_std 的 ρ={rho:+.2f}、噪声×D 的 ρ={rho_D:+.2f} "
+        f"⇒ {'支持' if min(rho, rho_D) >= 0.8 else '不成立'}"
+    )
 
     print("\n=== H-26：E 与 |D − D*| 的相关（现有档案）===")
     rhos = []
@@ -111,7 +126,11 @@ def main() -> int:
             dc = float(json.loads(txt)["D_center"])
         if dc is None:
             continue
-        q = [x for x in (d.get("quantities") or []) if isinstance(x.get("E"), (int, float)) and x.get("D")]
+        q = [
+            x
+            for x in (d.get("quantities") or [])
+            if isinstance(x.get("E"), (int, float)) and x.get("D")
+        ]
         if len(q) < 6:
             continue
         Es = [float(x["E"]) for x in q]
@@ -122,9 +141,13 @@ def main() -> int:
         if r == r:
             rhos.append(r)
     if rhos:
-        print(f"  可用档案 {len(rhos)} 份 | Spearman(|D−D*|, E) 中位 {st.median(rhos):+.2f} "
-              f"| 正号比例 {sum(1 for r in rhos if r > 0) / len(rhos):.0%}")
-        print(f"  H-26 判据（中位 |ρ| ≥ 0.5）⇒ {'支持' if abs(st.median(rhos)) >= 0.5 else '不成立'}")
+        print(
+            f"  可用档案 {len(rhos)} 份 | Spearman(|D−D*|, E) 中位 {st.median(rhos):+.2f} "
+            f"| 正号比例 {sum(1 for r in rhos if r > 0) / len(rhos):.0%}"
+        )
+        print(
+            f"  H-26 判据（中位 |ρ| ≥ 0.5）⇒ {'支持' if abs(st.median(rhos)) >= 0.5 else '不成立'}"
+        )
     else:
         print("  没有可用档案（缺 D_center 或逐纪元 E）")
     return 0

@@ -58,9 +58,20 @@ def measure(net, seed: int, omega, trials: int, theta: float, taps: int = 4) -> 
         for k in range(trials):
             hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
             _, snaps, _ = run_spont(
-                seed, 0.5, 0, 1.0, 0.02, "cpu", K,
-                t_hist=32, t_spont=512, record_len=128, hist_in=hist, net=net,
-                theta=theta, omega=omega,
+                seed,
+                0.5,
+                0,
+                1.0,
+                0.02,
+                "cpu",
+                K,
+                t_hist=32,
+                t_spont=512,
+                record_len=128,
+                hist_in=hist,
+                net=net,
+                theta=theta,
+                omega=omega,
             )
             xs.append(tap_rates(snaps, taps))
             ys.append(fam)

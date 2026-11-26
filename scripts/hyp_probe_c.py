@@ -57,7 +57,13 @@ def load(arc_dir: pathlib.Path, birth_dir: pathlib.Path) -> list[dict]:
                 if isinstance(x, dict) and x.get("digest"):
                     digests.add(x["digest"])
         if rv:
-            out.append({"seed": seed, "spec": np.abs(np.fft.rfft(np.asarray(rv, float)))[:64], "dig": digests})
+            out.append(
+                {
+                    "seed": seed,
+                    "spec": np.abs(np.fft.rfft(np.asarray(rv, float)))[:64],
+                    "dig": digests,
+                }
+            )
     return out
 
 
@@ -99,7 +105,11 @@ def main() -> int:
     print(f"可用档案 {len(rows)} 份，覆盖 {len(set(r['seed'] for r in rows))} 个基因组")
     within_d, between_d, within_o, between_o = [], [], [], []
     for x, y in itertools.combinations(rows, 2):
-        d = float(np.linalg.norm(x["spec"] / (x["spec"].sum() + 1e-12) - y["spec"] / (y["spec"].sum() + 1e-12)))
+        d = float(
+            np.linalg.norm(
+                x["spec"] / (x["spec"].sum() + 1e-12) - y["spec"] / (y["spec"].sum() + 1e-12)
+            )
+        )
         if x["dig"] and y["dig"]:
             ov = len(x["dig"] & y["dig"]) / max(1, len(x["dig"] | y["dig"]))
         else:
@@ -112,12 +122,16 @@ def main() -> int:
             between_d.append(d)
             if ov is not None:
                 between_o.append(ov)
-    print(f"谱距离：同基因组 {st.median(within_d):.4f}（n={len(within_d)}） vs "
-          f"不同基因组 {st.median(between_d):.4f}（n={len(between_d)}）")
+    print(
+        f"谱距离：同基因组 {st.median(within_d):.4f}（n={len(within_d)}） vs "
+        f"不同基因组 {st.median(between_d):.4f}（n={len(between_d)}）"
+    )
     p = mann_whitney_less(within_d, between_d)
     print(f"  H-20-4：同 < 异 的单边 p = {p:.3f} ⇒ {'支持' if p < 0.05 else '不成立'}")
     if within_o and between_o:
-        print(f"digest 重合率：同基因组 {st.median(within_o):.3f} vs 不同 {st.median(between_o):.3f}")
+        print(
+            f"digest 重合率：同基因组 {st.median(within_o):.3f} vs 不同 {st.median(between_o):.3f}"
+        )
         p2 = mann_whitney_less([-v for v in within_o], [-v for v in between_o])
         print(f"  H-20-9：同 > 异 的单边 p = {p2:.3f} ⇒ {'支持' if p2 < 0.05 else '不成立'}")
     else:

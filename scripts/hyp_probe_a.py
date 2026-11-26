@@ -33,7 +33,7 @@ def dim(z: torch.Tensor) -> float:
     p = zz / zz.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
 def dim_dev(z: torch.Tensor) -> float:
@@ -42,7 +42,7 @@ def dim_dev(z: torch.Tensor) -> float:
     p = d / d.norm(dim=1, keepdim=True).clamp(min=1e-24)
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev ** 2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
 
 
 def measure(seed: int, K: int, kind: str, fam: int = 0, compete: bool = False) -> dict:
@@ -52,9 +52,21 @@ def measure(seed: int, K: int, kind: str, fam: int = 0, compete: bool = False) -
     else:
         hist = make_family_hist(fam, 3000 + fam, T_HIST, 8, "cpu", conc=0.7)
     rates, snaps, _ = run_spont(
-        seed, 0.5, 0, 1.0, 0.02, "cpu", K,
-        t_hist=T_HIST, t_spont=T_SPONT, record_len=RL, hist_in=hist, net=net, theta=0.08,
-        pool_cross=0.3 if compete else 0.0, pool_fat=0.3 if compete else 0.0,
+        seed,
+        0.5,
+        0,
+        1.0,
+        0.02,
+        "cpu",
+        K,
+        t_hist=T_HIST,
+        t_spont=T_SPONT,
+        record_len=RL,
+        hist_in=hist,
+        net=net,
+        theta=0.08,
+        pool_cross=0.3 if compete else 0.0,
+        pool_fat=0.3 if compete else 0.0,
     )
     _rate = snaps.float().mean(1)[0]  # (T,) 群体发放率
     _spec = torch.fft.rfft(_rate - _rate.mean()).abs() ** 2
@@ -82,10 +94,16 @@ def main() -> int:
     pink = [measure(a.seed, 4, "pink") for _ in range(4)]
     dm, pm = st.median([x["D"] for x in fam]), st.median([x["D"] for x in pink])
     dvm, pvm = st.median([x["D_dev"] for x in fam]), st.median([x["D_dev"] for x in pink])
-    print(f"  窄世界(families) D={dm:.3f} D_dev={dvm:.2f} 发放={st.median([x['firing'] for x in fam]):.4f}")
-    print(f"  1/f(pink)        D={pm:.3f} D_dev={pvm:.2f} 发放={st.median([x['firing'] for x in pink]):.4f}")
+    print(
+        f"  窄世界(families) D={dm:.3f} D_dev={dvm:.2f} 发放={st.median([x['firing'] for x in fam]):.4f}"
+    )
+    print(
+        f"  1/f(pink)        D={pm:.3f} D_dev={pvm:.2f} 发放={st.median([x['firing'] for x in pink]):.4f}"
+    )
     ok = (pm - dm) >= 0.5
-    print(f"  H-20-3 判据：D(pink) − D(families) = {pm - dm:+.3f}（门槛 +0.5）⇒ {'支持' if ok else '不成立'}")
+    print(
+        f"  H-20-3 判据：D(pink) − D(families) = {pm - dm:+.3f}（门槛 +0.5）⇒ {'支持' if ok else '不成立'}"
+    )
 
     print(f"\n=== H-21：单池 vs 四池（机体 {a.seed}）===")
     k1 = [measure(a.seed, 1, "fam", f) for f in range(4)]
@@ -98,7 +116,9 @@ def main() -> int:
     f1, f4 = st.median([x["f_peak"] for x in k1]), st.median([x["f_peak"] for x in k4])
     print(f"  K=1 主频 {f1:.4f} 集中度 {c1:.3f} | K=4+竞争 主频 {f4:.4f} 集中度 {c4:.3f}")
     ok2 = c4 >= 2 * c1
-    print(f"  H-21 判据（振荡集中度 ≥2×）= {c4 / max(c1, 1e-9):.2f}× ⇒ {'支持' if ok2 else '不成立'}")
+    print(
+        f"  H-21 判据（振荡集中度 ≥2×）= {c4 / max(c1, 1e-9):.2f}× ⇒ {'支持' if ok2 else '不成立'}"
+    )
     print(f"  （附带：D_dev {dv1:.2f} → {dv4:.2f}）")
     return 0
 

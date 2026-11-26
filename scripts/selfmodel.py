@@ -164,9 +164,7 @@ class SelfModel:
             drift_norm=dr_n,
             pred_err_norm=pe_n,
             skill=float(skill),
-            signal=(
-                min(dr_n + pe_n, float(signal_cap)) if float(signal_cap) > 0 else dr_n + pe_n
-            ),
+            signal=(min(dr_n + pe_n, float(signal_cap)) if float(signal_cap) > 0 else dr_n + pe_n),
         )
 
 

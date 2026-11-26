@@ -88,7 +88,7 @@ def collect(
                 omega=omega,
                 phasor_snaps=ps if phasor else None,
                 state_snaps=st if state else None,
-                **((mech or {})),
+                **(mech or {}),
             )
             if state:
                 S = torch.stack(st, 0).mean(0)  # (2,B,N) 或 (1,B,N)
@@ -141,9 +141,21 @@ def collect_temporal(net, net_seed, theta, trials, t, omega, mech):
         for k in range(trials):
             hist = make_family_hist(fam, 5000 + fam * 1000 + k, 32, 4, "cpu", conc=0.7)
             _, snaps, _ = run_spont(
-                net_seed, 0.5, 0, 1.0, 0.02, "cpu", 4,
-                t_hist=32, t_spont=t, record_len=128, hist_in=hist, net=net,
-                theta=theta, omega=omega, **((mech or {})),
+                net_seed,
+                0.5,
+                0,
+                1.0,
+                0.02,
+                "cpu",
+                4,
+                t_hist=32,
+                t_spont=t,
+                record_len=128,
+                hist_in=hist,
+                net=net,
+                theta=theta,
+                omega=omega,
+                **(mech or {}),
             )
             xs.append(temporal_features(snaps))
             ys.append(fam)
@@ -178,14 +190,21 @@ def loo_kernel_acc(K: torch.Tensor, y: torch.Tensor, lam: float) -> float:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arc", type=pathlib.Path, default=None)
-    ap.add_argument("--body-seed", type=int, default=-1, help=">0：直接用 build_pools 建一个合成机体（标定集用）")
+    ap.add_argument(
+        "--body-seed",
+        type=int,
+        default=-1,
+        help=">0：直接用 build_pools 建一个合成机体（标定集用）",
+    )
     ap.add_argument("--theta", type=float, default=0.5)
     ap.add_argument("--trials", type=int, default=20)
     ap.add_argument("--t", type=int, default=512)
     ap.add_argument("--taps", type=int, default=4)
     ap.add_argument("--seed-base", type=int, default=5000)
     ap.add_argument("--perm", action="store_true", help="标签置换零分布")
-    ap.add_argument("--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）")
+    ap.add_argument(
+        "--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）"
+    )
     ap.add_argument("--phasor", action="store_true", help="读相位通道（需要 --omega-sigma）")
     ap.add_argument("--inverse-beta", type=float, default=0.0, help="I-1 强度（0=关）")
     ap.add_argument("--inverse-modes", type=int, default=4)
@@ -194,8 +213,12 @@ def main() -> int:
     ap.add_argument("--inh-gain", type=float, default=0.0, help="I-3 强度（0=关）")
     ap.add_argument("--inh-tau", type=float, default=20.0)
     ap.add_argument("--temporal", action="store_true", help="时序特征（ISI 均值/CV/脉冲数）")
-    ap.add_argument("--state", action="store_true", help="读**模拟态**通道：窗口内平均 v（复值路径下还有 w）")
-    ap.add_argument("--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）")
+    ap.add_argument(
+        "--state", action="store_true", help="读**模拟态**通道：窗口内平均 v（复值路径下还有 w）"
+    )
+    ap.add_argument(
+        "--lam", type=float, default=0.1, help="岭回归的相对正则（核已按对角线均值归一）"
+    )
     ap.add_argument(
         "--record-len",
         type=int,
@@ -210,9 +233,14 @@ def main() -> int:
     else:
         net_seed, net = load(a.arc)
         tag = a.arc.name
-    mech = {"inverse_beta": a.inverse_beta, "inverse_modes": a.inverse_modes,
-            "inverse_every": a.inverse_every, "inverse_window": a.inverse_window,
-            "inh_gain": a.inh_gain, "inh_tau": a.inh_tau}
+    mech = {
+        "inverse_beta": a.inverse_beta,
+        "inverse_modes": a.inverse_modes,
+        "inverse_every": a.inverse_every,
+        "inverse_window": a.inverse_window,
+        "inh_gain": a.inh_gain,
+        "inh_tau": a.inh_tau,
+    }
     omega = None
     if a.omega_sigma > 0.0:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
@@ -221,7 +249,18 @@ def main() -> int:
         X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech)
     else:
         X, y = collect(
-        net, net_seed, a.theta, a.trials, a.t, a.taps, a.seed_base, a.record_len, omega, a.phasor, a.state, mech,
+            net,
+            net_seed,
+            a.theta,
+            a.trials,
+            a.t,
+            a.taps,
+            a.seed_base,
+            a.record_len,
+            omega,
+            a.phasor,
+            a.state,
+            mech,
         )
     Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
 
