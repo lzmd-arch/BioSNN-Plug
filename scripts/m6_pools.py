@@ -243,6 +243,9 @@ def run_spont(
     thr_gain: float = 0.3,  # 阈值抬高幅度（mode 1）
     thr_decay: float = 0.9,  # 阈值回落速率（mode 1）
     counter_mode: int = 0,  # 逆元场（L-11）：0=关；2=减共模；3=**频域陷波**；4=**自模型回拉**
+    # **外部共模驱动**（2026-11-26，H-22 用）：均匀加在所有神经元上的一股外来电流。
+    # 它模拟"世界在推她"，是**相消臂要抵消的东西**；默认 0 ⇒ 旧路径逐位不变。
+    common_bias: float = 0.0,
     counter_gain: float = 0.3,  # 逆元场强度 a（mode 3/4 用）
     counter_lag: int = 1,  # 陷波对准的**周期**（步）：1 = 周期 2（旧）；3 = 对准 T=1 那位的钟
     inverse_beta: float = 0.0,  # **逆元 I-1**：主模态收缩强度（0 = 关，逐位不变）
@@ -771,6 +774,10 @@ def run_spont(
                     z.shape[0], -1
                 )
                 cur = cur + float(conv_gain) * (z - _sm)
+        if common_bias != 0.0:
+            # **外来驱动**：均匀加到每个神经元 ⇒ 只加共模，不加任何结构。
+            # 放在相消/衰减之前，两臂看到的是同一股驱动。
+            cur = cur + float(common_bias)
         if counter_mode == 2:
             # **逆元场·共模消除**（L-11）：把她**自己的共模输入**减掉，只留差分部分。
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
@@ -1182,6 +1189,10 @@ def run_spont(
                     z.shape[0], -1
                 )
                 cur = cur + float(conv_gain) * (z - _sm)
+        if common_bias != 0.0:
+            # **外来驱动**：均匀加到每个神经元 ⇒ 只加共模，不加任何结构。
+            # 放在相消/衰减之前，两臂看到的是同一股驱动。
+            cur = cur + float(common_bias)
         if counter_mode == 2:
             # **逆元场·共模消除**（L-11）：把她**自己的共模输入**减掉，只留差分部分。
             # 秩 1 的驱动（所有神经元同一个 token）会让群体完全锁相——
