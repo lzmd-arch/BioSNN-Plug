@@ -28,7 +28,7 @@ NFAM = 4
 
 
 def measure(
-    bias: float, gain: float, tau: float = 100.0, target: float = 0.0
+    bias: float, gain: float, tau: float = 100.0, target: float = 0.0, mode: int = 1
 ) -> tuple[float, float]:
     """返回（核秩, 平均发放）。"""
     net = build_pools(SEED, "cpu", 4, 0.0)
@@ -52,6 +52,8 @@ def measure(
             common_bias=bias,
             glia_gain=gain,
             glia_tau=tau,
+            glia_target=target,
+            glia_mode=mode,
         )
         z = snaps.permute(0, 2, 1).reshape(-1, snaps.shape[1]).float()
         means.append(z.mean(0))

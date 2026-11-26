@@ -254,6 +254,9 @@ def run_spont(
     # **设定点**（>0 时启用稳态式）：胶质按 (自己的慢发放/目标 − 1) 压输入。
     # 0 = 固定增益（按比例打折，实测压不住强驱动）；>0 = 朝目标回拉。
     glia_target: float = 0.0,
+    # **作用位置**（2026-11-26 实测决定）：1 = 兴奋性输入；2 = 膜泄漏（K⁺ 缓冲，改 v_ss 的分母）；
+    # 3 = 复发回路增益。1 已实测无权威，2/3 是接下来该试的。
+    glia_mode: int = 1,
     counter_gain: float = 0.3,  # 逆元场强度 a（mode 3/4 用）
     counter_lag: int = 1,  # 陷波对准的**周期**（步）：1 = 周期 2（旧）；3 = 对准 T=1 那位的钟
     inverse_beta: float = 0.0,  # **逆元 I-1**：主模态收缩强度（0 = 关，逐位不变）
@@ -734,8 +737,15 @@ def run_spont(
         # **相位输入**（AMEND-25）：把驱动转成 |I|·e^{iθ}
         _dph = None if input_phase is None else input_phase[:, t].unsqueeze(1)
         _syn = w_in[hist[:, t]] * gain.unsqueeze(0)
-        if glia_gain > 0.0:
-            _syn = _syn * _glia_factor(z)
+        _gf = _glia_factor(z) if glia_gain > 0.0 else None
+        if _gf is not None:
+            if int(glia_mode) == 2:
+                # **K⁺ 缓冲**：提高膜电导 ⇒ leak 变大（α 变小）⇒ v_ss = I/(1−α) 的分母变大
+                leak = (leak * _gf).clamp(max=0.999)
+            elif int(glia_mode) == 3:
+                rec = rec * _gf
+            else:
+                _syn = _syn * _gf
         cur = (
             _syn
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
@@ -1146,8 +1156,14 @@ def run_spont(
         _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0)
         _dph = None  # 自发期没有输入，也就没有输入相位
         _syn = pace.unsqueeze(0)
-        if glia_gain > 0.0:
-            _syn = _syn * _glia_factor(z)
+        _gf = _glia_factor(z) if glia_gain > 0.0 else None
+        if _gf is not None:
+            if int(glia_mode) == 2:
+                leak = (leak * _gf).clamp(max=0.999)
+            elif int(glia_mode) == 3:
+                rec = rec * _gf
+            else:
+                _syn = _syn * _gf
         cur = _syn - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld - _loc_k * _loc_eff
         if _n_slow > 0 and float(slow_bias) != 0.0:
             cur = cur.clone()
