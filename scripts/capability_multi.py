@@ -188,6 +188,57 @@ def loo_kernel_acc(K: torch.Tensor, y: torch.Tensor, lam: float) -> float:
     return float((pred.argmax(1) == y).float().mean())
 
 
+def _score_once(a, net, net_seed, omega, mech, conc: float):
+    """在一个浓度上跑一整套电池，返回 (centroid, ridge, krr, n)。"""
+    if a.temporal:
+        X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech, conc)
+    else:
+        X, y = collect(
+            net,
+            net_seed,
+            a.theta,
+            a.trials,
+            a.t,
+            a.taps,
+            a.seed_base,
+            a.record_len,
+            omega,
+            a.phasor,
+            a.state,
+            mech,
+            conc=conc,
+        )
+    Z = (X - X.mean(0)) / X.std(0).clamp(min=1e-6)
+    cent = loo_centroid(Z, y)
+    Klin = Z @ Z.T
+    d_lin = torch.diagonal(Klin).mean()
+    ridge = loo_kernel_acc(Klin / d_lin, y, a.lam)
+    d2 = torch.cdist(Z, Z) ** 2
+    med = torch.median(d2[d2 > 0])
+    Krbf = torch.exp(-d2 / med)
+    krr = loo_kernel_acc(Krbf, y, 1e-2)
+    return cent, ridge, krr, int(X.shape[0])
+
+
+LADDER = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.85)
+
+
+def _ladder(a, net, net_seed, omega, mech, tag: str) -> None:
+    """**浓度阶梯**：单点 conc 在两端都不判别（0.7 撞天花板、0.3 掉到机会线），
+    所以报"阈浓度"——centroid 第一次达到 2× 机会的那个 conc。"""
+    chance = 1.0 / N_FAM
+    print(f"{tag}: 浓度阶梯（机会 {chance:.3f}；trials={a.trials}）")
+    first = None
+    for c in LADDER:
+        ce, ri, kr, n = _score_once(a, net, net_seed, omega, mech, c)
+        flag = ""
+        if first is None and ce >= 2 * chance:
+            first = c
+            flag = "  ← 首次 ≥2× 机会"
+        print(f"  conc={c:.2f}: centroid {ce:.3f} | ridge {ri:.3f} | krr {kr:.3f} (n={n}){flag}")
+    print(f"  ⇒ 阈浓度 {first if first is not None else '>0.85（整条阶梯都不过）'}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arc", type=pathlib.Path, default=None)
@@ -203,6 +254,11 @@ def main() -> int:
     ap.add_argument("--taps", type=int, default=4)
     ap.add_argument("--seed-base", type=int, default=5000)
     ap.add_argument("--perm", action="store_true", help="标签置换零分布")
+    ap.add_argument(
+        "--ladder",
+        action="store_true",
+        help="浓度阶梯：报阈浓度（centroid 首次 ≥2× 机会），而不是单点读数",
+    )
     ap.add_argument(
         "--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）"
     )
@@ -253,6 +309,9 @@ def main() -> int:
     if a.omega_sigma > 0.0:
         _g = torch.Generator().manual_seed(int(net_seed) + 60601)
         omega = torch.randn(1024, generator=_g) * float(a.omega_sigma)
+    if a.ladder:
+        _ladder(a, net, net_seed, omega, mech, tag)
+        return 0
     if a.temporal:
         X, y = collect_temporal(net, net_seed, a.theta, a.trials, a.t, omega, mech, a.conc)
     else:
