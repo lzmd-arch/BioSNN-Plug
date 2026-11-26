@@ -575,8 +575,10 @@ def run_spont(
         else:
             _g_slow = _g_slow + (z_now - _g_slow) / max(float(glia_tau), 1.0)
         if glia_target > 0.0:
+            # **稳态式**：高于目标压、低于目标**提**（星形胶质也会增强传递，D-丝氨酸/谷氨酸）。
+            # 上限 2.0 防正反馈失控；目标=0（固定增益）时仍然只压不提。
             _ratio = (_g_slow / float(glia_target)).clamp(0.0, 20.0)
-            return (1.0 - float(glia_gain) * (_ratio - 1.0)).clamp(min=0.05, max=1.0)
+            return (1.0 - float(glia_gain) * (_ratio - 1.0)).clamp(min=0.05, max=2.0)
         return (1.0 - float(glia_gain) * _g_slow.clamp(0.0, 1.0)).clamp(min=0.05)
 
     _dg = torch.Generator(device=dev).manual_seed(seed + 1231)  # 白噪驱动专用
