@@ -246,6 +246,14 @@ def run_spont(
     # **外部共模驱动**（2026-11-26，H-22 用）：均匀加在所有神经元上的一股外来电流。
     # 它模拟"世界在推她"，是**相消臂要抵消的东西**；默认 0 ⇒ 旧路径逐位不变。
     common_bias: float = 0.0,
+    # **胶质·局部增益缓冲**（G1，2026-11-26，`design-glia-v1.md`）：
+    # 每个神经元按**自己**的慢发放（EMA，τ=glia_tau）压自己的输入电流。
+    # 生物对应：星形胶质细胞在三方突触上吸收过量递质。0 = 关（逐位不变）。
+    glia_gain: float = 0.0,
+    glia_tau: float = 100.0,
+    # **设定点**（>0 时启用稳态式）：胶质按 (自己的慢发放/目标 − 1) 压输入。
+    # 0 = 固定增益（按比例打折，实测压不住强驱动）；>0 = 朝目标回拉。
+    glia_target: float = 0.0,
     counter_gain: float = 0.3,  # 逆元场强度 a（mode 3/4 用）
     counter_lag: int = 1,  # 陷波对准的**周期**（步）：1 = 周期 2（旧）；3 = 对准 T=1 那位的钟
     inverse_beta: float = 0.0,  # **逆元 I-1**：主模态收缩强度（0 = 关，逐位不变）
@@ -548,6 +556,25 @@ def run_spont(
     _r_hist: list = []  # 群体发放率历史（陷波用，长度 = lag+2）
     _thr_x = torch.zeros_like(v) if ref_mode == 1 else None  # 阈值动力学：额外阈值
     _v_slow = None  # 她自己的慢态（EMA），自模型回拉的参考
+    _g_slow = None  # 胶质的慢增益状态（G1）：逐神经元的发放 EMA
+
+    def _glia_factor(z_now: torch.Tensor) -> torch.Tensor:
+        """胶质的乘性因子（只给**兴奋性输入**用）。
+
+        2026-11-26 实测两点：①把它乘在**总电流**上是错的——电流有负项，
+        乘 <1 反而削弱抑制（发放 0.174→0.192）；②膜是积分器（α=0.95 ⇒ v≈20·I），
+        固定增益对超过阈值十几倍的驱动没有权威性。所以它只调兴奋性释放，
+        目标设为 >0 时按"自己的慢发放/目标 − 1"回拉。
+        """
+        nonlocal _g_slow
+        if _g_slow is None:
+            _g_slow = torch.zeros_like(z_now)
+        else:
+            _g_slow = _g_slow + (z_now - _g_slow) / max(float(glia_tau), 1.0)
+        if glia_target > 0.0:
+            _ratio = (_g_slow / float(glia_target)).clamp(0.0, 20.0)
+            return (1.0 - float(glia_gain) * (_ratio - 1.0)).clamp(min=0.05, max=1.0)
+        return (1.0 - float(glia_gain) * _g_slow.clamp(0.0, 1.0)).clamp(min=0.05)
     _dg = torch.Generator(device=dev).manual_seed(seed + 1231)  # 白噪驱动专用
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
@@ -705,8 +732,11 @@ def run_spont(
         _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0) * (f_run / f_target)
         # **相位输入**（AMEND-25）：把驱动转成 |I|·e^{iθ}
         _dph = None if input_phase is None else input_phase[:, t].unsqueeze(1)
+        _syn = w_in[hist[:, t]] * gain.unsqueeze(0)
+        if glia_gain > 0.0:
+            _syn = _syn * _glia_factor(z)
         cur = (
-            w_in[hist[:, t]] * gain.unsqueeze(0)
+            _syn
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * (f_run / f_target) * _fld
             - _loc_k * _loc_eff
         )
@@ -1114,8 +1144,11 @@ def run_spont(
         _loc_eff = _loc_c.real if _loc_c is not None else loc
         _loc_k = float(g_local) * w_l * max(1.0 - hormone_gain * horm, 0.0)
         _dph = None  # 自发期没有输入，也就没有输入相位
+        _syn = pace.unsqueeze(0)
+        if glia_gain > 0.0:
+            _syn = _syn * _glia_factor(z)
         cur = (
-            pace.unsqueeze(0)
+            _syn
             - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
             - _loc_k * _loc_eff
         )
