@@ -575,6 +575,7 @@ def run_spont(
             _ratio = (_g_slow / float(glia_target)).clamp(0.0, 20.0)
             return (1.0 - float(glia_gain) * (_ratio - 1.0)).clamp(min=0.05, max=1.0)
         return (1.0 - float(glia_gain) * _g_slow.clamp(0.0, 1.0)).clamp(min=0.05)
+
     _dg = torch.Generator(device=dev).manual_seed(seed + 1231)  # 白噪驱动专用
     f_i = torch.full((N,), f_target, device=dev)  # law=genome 稳态参照
     f_run = f_target  # law=genome 稳态参照
@@ -1147,11 +1148,7 @@ def run_spont(
         _syn = pace.unsqueeze(0)
         if glia_gain > 0.0:
             _syn = _syn * _glia_factor(z)
-        cur = (
-            _syn
-            - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld
-            - _loc_k * _loc_eff
-        )
+        cur = _syn - g_field * w_g * max(1.0 + hormone_gain * horm, 0.0) * _fld - _loc_k * _loc_eff
         if _n_slow > 0 and float(slow_bias) != 0.0:
             cur = cur.clone()
             cur[:, :_n_slow] = cur[:, :_n_slow] + float(slow_bias)
