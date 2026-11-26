@@ -7310,11 +7310,13 @@ def main() -> int:
             # **环境是宽裕的**（用户：「给她充足的预算」）：维持成本之外再给一笔固定余量，
             # 那笔余量就是她能拿去做别的事的钱——端粒酶、修复、学习。
             # （原来是 `1.5×upkeep_star`：余量随端粒预算放大，把塌缩的账掩蔽了 33 倍。）
-            harvest = (
-                upkeep_star
-                + HARVEST_BONUS
-                + K_HARVEST * _supply_gain * ((temp_t * h_now - k_dim_eff * d_now) - g_star)
-            )
+            _corr = K_HARVEST * _supply_gain * ((temp_t * h_now - k_dim_eff * d_now) - g_star)
+            if int(getattr(args, "metab_supply", 0)) >= 2:
+                # **v2**：供给乘在**全部收入**上（乳酸供的是维持，不只是收成修正）。
+                # 沉默 ⇒ 供给掉到 0.25 ⇒ 收入只剩四分之一，这是"没活动就没有供给"的直译。
+                harvest = (upkeep_star + HARVEST_BONUS + _corr) * _supply_gain
+            else:
+                harvest = upkeep_star + HARVEST_BONUS + _corr
             d_e += harvest
         last_e = min(1.0, max(0.0, last_e + d_e))
         prev_D = d_now
