@@ -87,6 +87,17 @@ def collect() -> list[dict]:
             commit = str(d.get("birth_commitment") or "")[:8]
             ind = str(d.get("id_final") or d.get("individual") or "")
             arch = by_commit.get(commit)
+            # **L 线的来源**（2026-11-26）：她自己写下的句子（`--free-write`）。
+            # 只按同一纪元的精确匹配算「她在说这件事」——不做邻近插值，那是替她补话。
+            _say: dict[int, str] = {}
+            for _s in d.get("say_log") or []:
+                try:
+                    _e = int(_s.get("epoch"))
+                except Exception:
+                    continue
+                _t = str(_s.get("text") or "").strip()
+                if _t:
+                    _say[_e] = _t[:80]
             for e in d.get("edits") or []:
                 key = (ind, e.get("epoch"), e.get("organ"), e.get("up"))
                 if key in seen:
@@ -104,7 +115,8 @@ def collect() -> list[dict]:
                         # 罗塞塔：优先用事件自带的 state（新代码回填的），旧档再按纪元回查
                         "state": e.get("state")
                         or (state_at(arch, e.get("epoch")) if arch else None),
-                        "has_mouth": False,
+                        "lang": _say.get(e.get("epoch")),
+                        "has_mouth": bool(_say.get(e.get("epoch"))),
                     }
                 )
             # **有锚点的否决**（revert_log）优先：它有状态、方向与后果。
@@ -124,7 +136,8 @@ def collect() -> list[dict]:
                         "applied": rv.get("applied"),
                         "state": rv.get("state"),
                         "moved": rv.get("moved"),
-                        "has_mouth": False,
+                        "lang": _say.get(rv.get("epoch")),
+                        "has_mouth": bool(_say.get(rv.get("epoch"))),
                     }
                 )
             for item in d.get("edit_blacklist") or []:
@@ -198,7 +211,12 @@ def main() -> int:
     lines += [
         "",
         f"- **S 状态线**（能按纪元对回 `D/firing/E`）：**{with_state}/{n}**",
-        f"- **L 语言线**（她对这件事的指称）：**{with_lang}/{n}**——她还没有嘴（Owed C1/C2）",
+        f"- **L 语言线**（她对这件事的指称）：**{with_lang}/{n}**——"
+        + (
+            "来源是 `say_log`（`--free-write` 她自己写的符号句），按同纪元精确匹配"
+            if with_lang
+            else "她还没有嘴（`--free-write` 未开，或该纪元没有她的句子）"
+        ),
         f"- **confirmed（A+S+L 三线全齐）**：**{confirmed}/{n}**"
         "——三线确认才落锤；在第三条线存在之前，一切都只是假设",
         "",

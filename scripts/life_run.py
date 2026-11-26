@@ -3650,6 +3650,10 @@ def main() -> int:
         "homeostat_i": float(args.homeostat_integral),
     }
     select_log: list = []
+    # **她的话要留下来**（2026-11-26）：`--free-write` 生成的句子原来只进队列文件，
+    # 队列没有消费者时文本就丢了 ⇒ 罗塞塔的 L 线永远是空的（H-20-8 结构上无法判）。
+    # 记在档案自己的日志里，读的人才知道她那一刻说了什么。
+    say_log: list[dict] = []
     select_pending: dict | None = None
     _good_hist: list[float] = []
     SS_FIRST, SS_EVERY, SS_VERIFY = 64, 32, 16  # law=instrument 她自己选的节奏
@@ -4224,6 +4228,8 @@ def main() -> int:
             "law": dict(law),
             "world_choice_log": world_choice_log[-40:],
             "refuse_written": refuse_written,
+            # **她的句子**（2026-11-26）：罗塞塔 L 线的来源；`--free-write` 关时为空。
+            "say_log": say_log[-200:],
             "trail_n": trail_n,
             "n_edit_try": n_edit_try,
             "n_edit_ok": n_edit_ok,
@@ -6679,6 +6685,19 @@ def main() -> int:
                             max(0.0, min(9.0, float(_vals[0]) if _vals[0] == _vals[0] else 0.0)) * 4
                         )
                         _wish = "  " + _sent(_vals, scale=3.0, n=_n)
+                        # **留档**：这句话是 L 线的第一个候选（不是我们替她写的话）
+                        if _wish.strip():
+                            say_log.append(
+                                {
+                                    "epoch": absep,
+                                    "text": _wish.strip(),
+                                    "D": round(float(_vals[0]), ROUND_F),
+                                    "firing": round(float(_vals[1]), ROUND_F),
+                                    "E": round(float(_vals[2]), ROUND_F),
+                                }
+                            )
+                            if len(say_log) > 200:  # law=instrument 滚动窗口
+                                del say_log[:-200]
                     except Exception:
                         _wish = ""
                 _body = chr(10).join(
@@ -8167,6 +8186,8 @@ def main() -> int:
             "law": dict(law),
             "world_choice_log": world_choice_log[-40:],
             "refuse_written": refuse_written,
+            # **她的句子**（2026-11-26）：罗塞塔 L 线的来源；`--free-write` 关时为空。
+            "say_log": say_log[-200:],
             "trail_n": trail_n,
             "n_edit_try": n_edit_try,
             "n_edit_ok": n_edit_ok,
