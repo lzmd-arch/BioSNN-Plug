@@ -1,0 +1,16 @@
+  seed=  613 random    核秩  4.73 | 1-NN 0.00
+  seed=  613 hadamard  核秩  4.96 | 1-NN 0.00
+  seed=  613 dft       核秩  4.92 | 1-NN 0.00
+  seed=  613 halton    核秩  4.81 | 1-NN 0.00
+  seed= 4242 random    核秩  4.34 | 1-NN 0.00
+  seed= 4242 hadamard  核秩  3.34 | 1-NN 0.00
+  seed= 4242 dft       核秩  4.62 | 1-NN 0.00
+  seed= 4242 halton    核秩  4.41 | 1-NN 0.00
+  seed= 1024 random    核秩  4.60 | 1-NN 0.00
+  seed= 1024 hadamard  核秩  3.72 | 1-NN 0.00
+  seed= 1024 dft       核秩  4.82 | 1-NN 0.00
+  seed= 1024 halton    核秩  5.28 | 1-NN 0.00
+  判据（每构造 vs random，至少 2/3 种子）：
+    hadamard  过 1/3 ⇒ 不可行
+    dft       过 3/3 ⇒ 可行（经验）
+    halton    过 3/3 ⇒ 可行（经验）
