@@ -18,7 +18,11 @@ import re
 import statistics as st
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "sweep_results" / "g3"
+ROOT = (
+    pathlib.Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else (pathlib.Path(__file__).resolve().parents[1] / "sweep_results" / "g3")
+)
 
 
 def load(arm: str) -> dict | None:
