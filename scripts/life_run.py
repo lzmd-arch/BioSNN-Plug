@@ -2350,6 +2350,15 @@ def main() -> int:
         default=1.0,
         help="**底噪乘子**（1.0 = 旧行为）。自发期零输入时 D 容易塌到 1——这个旋钮测「噪声能否把维度撑开」。",
     )
+    ap.add_argument(
+        "--slow-frac",
+        type=float,
+        default=0.0,
+        help="**慢层比例**（0 = 关，逐位不变）：这一比例的神经元用慢时间常数、且不进共模场",
+    )
+    ap.add_argument("--slow-tau", type=float, default=500.0, help="慢层的膜时间常数（步）")
+    ap.add_argument("--slow-isolated", type=int, default=0, help="1 = 慢层不参与递推（纯积分器）")
+    ap.add_argument("--slow-bias", type=float, default=0.0, help="慢层的常数偏置")
     ap.add_argument("--rescue-k", type=int, default=3, help="连续几个纪元低发放才触发救援")
     ap.add_argument(
         "--rescue-max-tier", type=int, default=3, help="最高允许到第几档（1=底噪 2=输入 3=重播种）"
@@ -5508,6 +5517,10 @@ def main() -> int:
                     inverse_window=int(getattr(args, "inverse_window", 64)),
                     inv_eta=float(getattr(args, "inv_eta", 0.0)),
                     inv_eta_n=float(getattr(args, "inv_eta_n", 0.0)),
+                    slow_frac=float(getattr(args, "slow_frac", 0.0)),
+                    slow_tau=float(getattr(args, "slow_tau", 500.0)),
+                    slow_isolated=int(getattr(args, "slow_isolated", 0)),
+                    slow_bias=float(getattr(args, "slow_bias", 0.0)),
                     inh_gain=float(getattr(args, "inh_gain", 0.0)),
                     inh_tau=float(getattr(args, "inh_tau", 20.0)),
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
