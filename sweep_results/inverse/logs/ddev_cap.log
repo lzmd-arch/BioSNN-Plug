@@ -1,0 +1,7 @@
+cv-1: 86340a2d12540731-9e1bace1-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.281 | ridge 0.387 | krr 0.356 | 机会 0.125
+cv-5: 86340a2d12540731-7bcf665b-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.237 | ridge 0.369 | krr 0.312 | 机会 0.125
+cv-15: 86340a2d12540731-04074d53-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.344 | ridge 0.469 | krr 0.463 | 机会 0.125
+cv-40: 86340a2d12540731-e0fd7484-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.319 | ridge 0.394 | krr 0.338 | 机会 0.125
+cv-100: 86340a2d12540731-e61e0af3-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.388 | ridge 0.475 | krr 0.419 | 机会 0.125
+cv-250: 86340a2d12540731-d384d182-final.json: 抽头 4+复值 n=160 特征维=4096 | centroid 0.344 | ridge 0.488 | krr 0.475 | 机会 0.125
+DDEVCAP_DONE
