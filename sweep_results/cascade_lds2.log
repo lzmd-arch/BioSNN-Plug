@@ -1,0 +1,8 @@
+  seed=  613 random  核秩  2.71 | 留一 centroid 0.92
+  seed=  613 dft     核秩  2.92 | 留一 centroid 0.92
+  seed=  613 halton  核秩  2.26 | 留一 centroid 0.83
+  seed= 4242 random  核秩  2.84 | 留一 centroid 1.00
+  seed= 4242 dft     核秩  2.78 | 留一 centroid 0.96
+  seed= 4242 halton  核秩  2.88 | 留一 centroid 0.83
+  dft     能力轴：2/2 ⇒ 不劣于随机
+  halton  能力轴：0/2 ⇒ 有种子更差
