@@ -78,9 +78,7 @@ def own_sentence(values: list[float], scale: float = 1.0, n: int = 8) -> str:
     return "".join(out)
 
 
-def own_sentence_v2(
-    values: list[float], scales: list[float], n: int = 8
-) -> str:
+def own_sentence_v2(values: list[float], scales: list[float], n: int = 8) -> str:
     """**字母表 v2**（`prereg-writing-alphabet-v2.md`）：逐变量自适应标度 + 每值 2 字符。
 
     与 v1 的区别只有两处：
