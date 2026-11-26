@@ -78,6 +78,36 @@ def own_sentence(values: list[float], scale: float = 1.0, n: int = 8) -> str:
     return "".join(out)
 
 
+def own_sentence_v2(
+    values: list[float], scales: list[float], n: int = 8
+) -> str:
+    """**字母表 v2**（`prereg-writing-alphabet-v2.md`）：逐变量自适应标度 + 每值 2 字符。
+
+    与 v1 的区别只有两处：
+    - 每个量按**自己的**标度归一（调用方传她的 p90），不再共用一个 3.0；
+    - 每个量写 **2 个字符**（16×16 = 256 级），不再 1 个字符 16 级。
+
+    边界：`scales` 与 `values` 等长；越界一律夹紧，不抛异常（她活着比报错重要）。
+    """
+    if not values:
+        return ""
+    m = len(values)
+    sc = list(scales) + [1.0] * max(0, m - len(scales))
+    n = max(1, int(n))
+    out = []
+    for i in range(n):
+        a, b = float(values[i % m]), float(values[(i + 1) % m])
+        sa = max(float(sc[i % m]), 1e-12)
+        sb = max(float(sc[(i + 1) % m]), 1e-12)
+        t = (i + 1) / (n + 1)
+        x = (a / sa) * (1.0 - t) + (b / sb) * t
+        x = 0.0 if x != x else min(max(x, 0.0), 0.999999)
+        k = int(x * 256)
+        out.append(ALPHABET[k // 16])
+        out.append(ALPHABET[k % 16])
+    return "".join(out)
+
+
 def read_text(root: pathlib.Path, n: int = 3) -> str:
     """把她自己最近写的几条压成一句话——**这就是"回响"**。"""
     rows = latest(root, n)

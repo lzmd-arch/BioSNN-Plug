@@ -24,7 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import numpy as np
 
-from scripts.world_marks import ALPHABET, own_sentence
+from scripts.world_marks import ALPHABET, own_sentence, own_sentence_v2
 
 ARC = pathlib.Path(r"C:\Users\离中梦蝶\Desktop\千岁档案馆\SiG7\arc")
 SCALE = 3.0
@@ -43,6 +43,65 @@ def decode(s: str) -> np.ndarray:
         A[i, (i + 1) % m] = t
     sol, *_ = np.linalg.lstsq(A, x, rcond=None)
     return sol
+
+
+def v2_eval() -> None:
+    """按 `prereg-writing-alphabet-v2.md` 的 V2-1/V2-2 在真实纪元上离线评 v2。"""
+    KEYS = ("D", "firing", "E", "telo")
+    seqs = []
+    for f in ARC.glob("*-final.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        seq = []
+        for q in d.get("quantities") or []:
+            v = [q.get("D"), q.get("firing"), q.get("E"), q.get("telo_frac")]
+            if all(isinstance(x, (int, float)) for x in v):
+                seq.append([float(x) for x in v])
+        if seq:
+            seqs.append(seq)
+    if not seqs:
+        return
+    print("=== 字母表 v2（逐变量 p90 + 每值 2 字符）离线评 ===")
+    v1s, v2s, errs = [], [], []
+    for seq in seqs:
+        win = {k: [] for k in KEYS}
+        for v in seq:
+            v1s.append(own_sentence(v, scale=SCALE, n=N))
+            for k, x in zip(KEYS, v, strict=False):
+                win[k].append(x)
+                if len(win[k]) > 64:
+                    win[k].pop(0)
+            scales = [max(sorted(win[k])[int(0.9 * (len(win[k]) - 1))], 1e-3) for k in KEYS]
+            s2 = own_sentence_v2(v, scales, n=N)
+            v2s.append(s2)
+            # 反解：2 字符 → 256 级 → 归一化值 → 最小二乘 → ×标度
+            m = len(v)
+            xs = [
+                ((ALPHABET.index(s2[2 * i]) * 16 + ALPHABET.index(s2[2 * i + 1])) + 0.5) / 256
+                for i in range(N)
+            ]
+            A = np.zeros((N, m))
+            for i in range(N):
+                t = (i + 1) / (N + 1)
+                A[i, i % m] = (1.0 - t) / scales[i % m]
+                A[i, (i + 1) % m] = t / scales[(i + 1) % m]
+            sol, *_ = np.linalg.lstsq(A, np.array(xs), rcond=None)
+            errs.append(np.abs(sol - np.array(v)))
+    u1, u2 = len(set(v1s)), len(set(v2s))
+    print(f"  v1 碰撞 {1 - u1 / len(v1s):.2%}（{u1} 串）")
+    print(f"  v2 碰撞 {1 - u2 / len(v2s):.2%}（{u2} 串）")
+    E = np.array(errs)
+    X = np.array([v for seq in seqs for v in seq])
+    for i, n in enumerate(KEYS):
+        sd = float(X[:, i].std()) or 1e-9
+        r = float(np.sqrt((E[:, i] ** 2).mean()))
+        print(f"  v2 回读 {n:7s} RMSE {r:.4f} | 标准差 {sd:.4f} | 比 {r / sd:.2f}")
+    print(
+        f"  ⇒ V2-1 {'过' if (1 - u2 / len(v2s)) <= 0.55 else '不过'}；"
+        f"V2-2 见上方发放那一行（门槛 0.35）"
+    )
 
 
 def main() -> None:
@@ -97,6 +156,7 @@ def main() -> None:
             bad.append(n)
         print(f"     {n:8s} RMSE {r:8.4f} | 标准差 {sd:8.4f} | 比 {r / sd:5.2f} {flag}")
     print(f"  ⇒ H-28：确定性过、碰撞率 {1 - uniq / len(ss):.2%}；被抹掉的量：{bad or '无'}")
+    v2_eval()
 
 
 if __name__ == "__main__":

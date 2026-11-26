@@ -1362,6 +1362,14 @@ def main() -> int:
         "不再由我们拼句子。0 = 旧的模板句",
     )
     ap.add_argument(
+        "--write-alphabet",
+        type=int,
+        default=1,
+        help="**书写字母表**（2026-11-26，`prereg-writing-alphabet-v2.md`）："
+        "1 = v1（固定 scale=3、每值 1 字符，逐位不变）；"
+        "2 = v2（逐变量 p90 自适应标度、每值 2 字符）",
+    )
+    ap.add_argument(
         "--tool-formulas",
         type=int,
         default=0,
@@ -3650,6 +3658,7 @@ def main() -> int:
         "homeostat_i": float(args.homeostat_integral),
     }
     select_log: list = []
+    _wq: dict[str, list] = {}  # v2 字母表的滚动窗口（D/发放/E/端粒/知觉）
     # **她的话要留下来**（2026-11-26）：`--free-write` 生成的句子原来只进队列文件，
     # 队列没有消费者时文本就丢了 ⇒ 罗塞塔的 L 线永远是空的（H-20-8 结构上无法判）。
     # 记在档案自己的日志里，读的人才知道她那一刻说了什么。
@@ -6684,7 +6693,24 @@ def main() -> int:
                         _n = 4 + int(
                             max(0.0, min(9.0, float(_vals[0]) if _vals[0] == _vals[0] else 0.0)) * 4
                         )
-                        _wish = "  " + _sent(_vals, scale=3.0, n=_n)
+                        if int(getattr(args, "write_alphabet", 1)) >= 2:
+                            # **v2**：逐变量按她自己最近 64 纪元的 p90 归一，每值 2 字符。
+                            # 默认不走这条路；旧 read 一律按 v1 读（跨字母表不可比）。
+                            from scripts.world_marks import own_sentence_v2 as _sent2
+
+                            for _k, _v in zip(
+                                ("D", "firing", "E", "telo", "percept"), _vals, strict=False
+                            ):
+                                _wq.setdefault(_k, []).append(float(_v))
+                                if len(_wq[_k]) > 64:  # law=instrument 滚动窗口
+                                    _wq[_k].pop(0)
+                            _scales = []
+                            for _k in ("D", "firing", "E", "telo", "percept"):
+                                _arr = sorted(_wq.get(_k) or [1.0])
+                                _scales.append(max(_arr[int(0.9 * (len(_arr) - 1))], 1e-3))
+                            _wish = "  " + _sent2(_vals, _scales, n=_n)
+                        else:
+                            _wish = "  " + _sent(_vals, scale=3.0, n=_n)
                         # **留档**：这句话是 L 线的第一个候选（不是我们替她写的话）
                         if _wish.strip():
                             say_log.append(
