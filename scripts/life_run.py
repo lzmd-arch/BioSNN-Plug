@@ -5370,6 +5370,22 @@ def main() -> int:
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
                 scale_eff = scale_eff * float(_rescue_scale_mult)
+                # **索引护栏**（2026-11-26）：写回/结构编辑之后 `pre`/`pid` 可能越界——
+                # 台账里 `f629b47e` 与今天的 100 纪元臂都是 `CUDA device-side assert`（index out of bounds）。
+                # 这里**每纪元**校验并夹紧，越界时打印纪元与范围，不让它把进程打死。
+                try:
+                    _N_now = int(net[2].shape[0])
+                    _K_now = int(k_pools)
+                    _plo, _phi = int(net[1].min()), int(net[1].max())
+                    _qlo, _qhi = int(net[3].min()), int(net[3].max())
+                    if _plo < 0 or _phi >= _N_now:
+                        print(f"  ⚠ pre 越界（纪元 {absep}）：[{_plo},{_phi}]，夹到 [0,{_N_now})")
+                        net = (net[0], net[1].clamp_(0, _N_now - 1), net[2], net[3])
+                    if _qlo < 0 or _qhi >= _K_now:
+                        print(f"  ⚠ pid 越界（纪元 {absep}）：[{_qlo},{_qhi}]，夹到 [0,{_K_now})")
+                        net = (net[0], net[1], net[2], net[3].clamp_(0, _K_now - 1))
+                except Exception as _ge:
+                    print(f"  索引护栏失败（{type(_ge).__name__}: {_ge}）")
                 _out_py = run_spont(
                     net_seed,
                     0.5,
