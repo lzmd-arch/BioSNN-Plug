@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 
@@ -227,10 +228,25 @@ def _ladder(a, net, net_seed, omega, mech, tag: str) -> None:
     """**浓度阶梯**：单点 conc 在两端都不判别（0.7 撞天花板、0.3 掉到机会线），
     所以报"阈浓度"——centroid 第一次达到 2× 机会的那个 conc。"""
     chance = 1.0 / N_FAM
-    print(f"{tag}: 浓度阶梯（机会 {chance:.3f}；trials={a.trials}）")
+    tol = float(getattr(a, "ladder_tol", 0.0) or 0.0)
+    mode = f"自适应 SE≤{tol:.3f}" if tol > 0 else f"trials={a.trials}"
+    print(f"{tag}: 浓度阶梯（机会 {chance:.3f}；{mode}）")
     first = None
     for c in LADDER:
-        ce, ri, kr, n = _score_once(a, net, net_seed, omega, mech, c)
+        if tol > 0:
+            # **自适应试验数（一次算准，不重复跑）**：最坏 p=0.5 时 n 需要 0.25/tol² 才能到 SE≤tol，
+            # 折成 trials = n / N_FAM，夹在 [10, --trials] 之间。
+            # 只影响成本，不改变判据。
+            base = int(a.trials)
+            need_n = 0.25 / max(tol * tol, 1e-12)
+            a.trials = int(min(base, max(10, math.ceil(need_n / N_FAM))))
+            print(
+                f"  （自适应：本档 trials={a.trials}，SE≈{(0.25 / max(a.trials * N_FAM, 1)) ** 0.5:.3f}）"
+            )
+            ce, ri, kr, n = _score_once(a, net, net_seed, omega, mech, c)
+            a.trials = base
+        else:
+            ce, ri, kr, n = _score_once(a, net, net_seed, omega, mech, c)
         flag = ""
         if first is None and ce >= 2 * chance:
             first = c
@@ -260,6 +276,12 @@ def main() -> int:
         "--ladder",
         action="store_true",
         help="浓度阶梯：报阈浓度（centroid 首次 ≥2× 机会），而不是单点读数",
+    )
+    ap.add_argument(
+        "--ladder-tol",
+        type=float,
+        default=0.0,
+        help="阶梯的自适应标准误目标（0=关）。例：0.03 ⇒ 从 10 trials 起翻倍到达标",
     )
     ap.add_argument(
         "--omega-sigma", type=float, default=0.0, help=">0 = 走**复值引擎**（她原本的引擎）"
