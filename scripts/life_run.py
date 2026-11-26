@@ -1362,6 +1362,13 @@ def main() -> int:
         "不再由我们拼句子。0 = 旧的模板句",
     )
     ap.add_argument(
+        "--metab-supply",
+        type=int,
+        default=0,
+        help="**胶质·乳酸穿梭**（G3，2026-11-26）：1 = 收成的增益随她最近 20 纪元的发放升降，"
+        "且持续高发放会累积'供给债'（之后收成打折）。0 = 旧行为（逐位不变）",
+    )
+    ap.add_argument(
         "--write-alphabet",
         type=int,
         default=1,
@@ -2576,6 +2583,8 @@ def main() -> int:
     _sleep_until = 0
     _time_sense_n = 0  # FT-1：时间感注入次数（可数，不靠日志）
     _recent_fire: list[float] = []  # 平衡点自适应用：最近 20 个纪元的发放
+    _supply = 1.0  # 胶质供给（G3）：乳酸/能量的供给水平，有惯性
+    _supply_debt = 0.0  # 供给债：持续高发放后收成打折
     _e_streak = 0
     _sep_streak = 0
     # **一键全开**（2026-11-21，用户：「我需要一个真正全量、功能齐全、拥有所有权限的个体」）：
@@ -7223,6 +7232,18 @@ def main() -> int:
         _recent_fire.append(float(last_firing) if isinstance(last_firing, (int, float)) else 0.0)
         if len(_recent_fire) > 20:
             _recent_fire.pop(0)
+        # **胶质供给**（G3）：供给随最近发放升，但供给链有惯性；持续高发放会积债。
+        _supply_gain = 1.0
+        if int(getattr(args, "metab_supply", 0)) > 0:
+            _f_now = sum(_recent_fire) / len(_recent_fire) if _recent_fire else 0.0
+            _fref = max(float(consts.get("f_target", F_TARGET_FALLBACK)), 1e-6)
+            _tgt = min(max(_f_now / _fref, 0.25), 2.0)
+            _supply = _supply + (_tgt - _supply) * 0.1  # law=instrument 供给惯性 τ≈10 纪元
+            if _f_now > 1.5 * _fref:
+                _supply_debt = min(1.0, _supply_debt + 0.02)  # law=instrument 借债速率
+            else:
+                _supply_debt *= 0.97  # law=instrument 还债速率
+            _supply_gain = _supply * (1.0 - 0.8 * _supply_debt)
         last_e = metabolic_state(
             snaps,
             recovery=recovery,
@@ -7278,7 +7299,7 @@ def main() -> int:
             harvest = (
                 upkeep_star
                 + HARVEST_BONUS
-                + K_HARVEST * ((temp_t * h_now - k_dim_eff * d_now) - g_star)
+                + K_HARVEST * _supply_gain * ((temp_t * h_now - k_dim_eff * d_now) - g_star)
             )
             d_e += harvest
         last_e = min(1.0, max(0.0, last_e + d_e))
