@@ -3204,6 +3204,7 @@ def main() -> int:
     #: **非坍缩下限**。`D = 1` 是单一模式（不动点/极限环）。
     #: 由 `prereg-population-v1-amend1.md` 定，2026-11-18。
     DORMANT_D = 1.5  # law=instrument 非坍缩下限
+    DEV_DORMANT = 2.0  # 偏离维度的冻结门槛（健康 5.3–7.0；真冻结 ≈1）
     lesions = 0.0
     # **改写要能回头**：上一次改完要验证 D 有没有朝想要的方向走；
     # 没走就回退，并记住「这个器的这个方向在我身上不通」。
@@ -8017,10 +8018,25 @@ def main() -> int:
         # **三态，不是两态**（用户 2026-11-18）：
         # 「活着但陷入了深度休眠，于是我们让她暂停了，等待以后的治疗。」
         # 休眠不是死，也不是活成——她还在，随时可以叫回来。
+        # **休眠判定改用 `D_dev`**（2026-11-26）：`D` 被共模污染，而 `DORMANT_D=1.5` 高于
+        # 当前可达的 `D`（≤1.35，250× 底噪实测）⇒ 旧判定会把每个个体都标成休眠。
+        # `D_dev` 在健康配置里是 5.3–7.0；真冻结时会掉到 1 附近 ⇒ 门槛取 2.0。
+        # **没开 `--rank-coherence` 时退回旧判据**（逐位不变）。
         "life_state": (
             "结束"
             if ended_by_her
-            else ("深度休眠" if (not viable or final_D <= DORMANT_D) else "存活")
+            else (
+                "深度休眠"
+                if (
+                    not viable
+                    or (
+                        _d_dev_prev <= DEV_DORMANT
+                        if _d_dev_prev is not None
+                        else final_D <= DORMANT_D
+                    )
+                )
+                else "存活"
+            )
         ),
         "ended_by_her": ended_by_her,
         "ended_why": ended_why,
