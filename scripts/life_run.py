@@ -2317,6 +2317,14 @@ def main() -> int:
     )
     ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
     ap.add_argument(
+        "--end-on-dev-min",
+        type=float,
+        default=0.0,
+        help="**数据驱动的终止判据**（0 = 关）：连续 `--end-on-dev-k` 纪元 `D_dev` < 它 ⇒ 判冻结、结束。"
+        "`D_dev` 是减掉共模后的偏离维度；今天的曲线里它在 5.3–7.0，真坍缩时会掉到 1 附近。",
+    )
+    ap.add_argument("--end-on-dev-k", type=int, default=3, help="连续几个纪元才触发（默认 3）")
+    ap.add_argument(
         "--noise-hs-step",
         type=float,
         default=1.30,
@@ -3678,6 +3686,8 @@ def main() -> int:
     _rescue_events: list = []
     _rescue_spent = 0.0
     _nz_hs = 1.0  # **底噪恒温器**的倍率（1 = 基因组给的值）
+    _dev_low_streak = 0  # D_dev 连续低于门槛的纪元数
+    _d_dev_prev = None  # 上一纪元的 D_dev（终止判据用）
     prev_D: float | None = None
     prev_H: float | None = None
     edits: list = []
@@ -5603,6 +5613,21 @@ def main() -> int:
                 )
                 _rescue_streak = 0
                 print(f"  救援：纪元 {absep} 第 {_rescue_tier} 档，花端粒 {_cost:.1f}")
+        # **数据驱动的终止**（2026-11-26）：D_dev 连续低于门槛 ⇒ 真冻结
+        if float(getattr(args, "end_on_dev_min", 0.0)) > 0.0:
+            _dmin = float(args.end_on_dev_min)
+            _dv = _d_dev_prev  # 用上一纪元的值（本纪元的 _d_dev 还没算出来）
+            if _dv is not None and _dv < _dmin:
+                _dev_low_streak += 1
+            else:
+                _dev_low_streak = 0
+            if _dev_low_streak >= max(1, int(getattr(args, "end_on_dev_k", 3))):
+                ended_by_her = True
+                ended_why = f"**数据驱动的终止**：D_dev = {_d_dev:.2f} < {_dmin:.2f} 已 {_dev_low_streak} 纪元（真冻结）"
+                h.mark_event("collapse", reason=ended_why)
+                ending_epoch = absep
+                print(f"  纪元 {absep}：**判冻结，行程结束**（{ended_why}）")
+                break
         # **底噪恒温器**（2026-11-26）：底噪是唯一能让 D 与发放同时朝好方向的旋钮
         if int(getattr(args, "noise_homeostat", 0)):
             _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
@@ -5885,6 +5910,7 @@ def main() -> int:
                 z_rc = rates.unsqueeze(0)
             rc = rank_coherence(z_rc)
             _d_dev = dim_deviation(z_rc)
+        _d_dev_prev = _d_dev if _d_dev else None
         if len(cal) < cal_epochs:
             # **发育**：界心不是独立抽出来的第三个器官，是她自己前几个纪元的驻留处。
             # 抽出来的 `D_center` ∈ [5,9]，而实测表型 D 在 1–3.4 ⇒ 她**生来就在界外**。
