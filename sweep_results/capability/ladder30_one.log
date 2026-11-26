@@ -1,1 +1,9 @@
 00f338a4c5ab5c3d-85b6c483-final.json: 浓度阶梯（机会 0.125；trials=30）
+  conc=0.20: centroid 0.183 | ridge 0.162 | krr 0.179 (n=240)
+  conc=0.30: centroid 0.233 | ridge 0.217 | krr 0.204 (n=240)
+  conc=0.40: centroid 0.333 | ridge 0.412 | krr 0.371 (n=240)  ← 首次 ≥2× 机会
+  conc=0.50: centroid 0.367 | ridge 0.383 | krr 0.371 (n=240)
+  conc=0.60: centroid 0.383 | ridge 0.467 | krr 0.467 (n=240)
+  conc=0.70: centroid 0.442 | ridge 0.546 | krr 0.550 (n=240)
+  conc=0.85: centroid 0.425 | ridge 0.579 | krr 0.621 (n=240)
+  ⇒ 阈浓度 0.4
