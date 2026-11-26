@@ -1361,6 +1361,15 @@ def main() -> int:
         help="**她自己写**（2026-11-22）：1 = 标记内容用她自己的读数量化成 16 元符号串，"
         "不再由我们拼句子。0 = 旧的模板句",
     )
+    ap.add_argument("--glia-gain", type=float, default=0.0, help="胶质增益 κ（G1′，默认 0 关）")
+    ap.add_argument("--glia-tau", type=float, default=100.0, help="胶质的慢状态时间常数（步）")
+    ap.add_argument("--glia-target", type=float, default=0.0, help="胶质设定点（>0 时按目标回拉）")
+    ap.add_argument(
+        "--glia-mode",
+        type=int,
+        default=1,
+        help="作用位置：1=兴奋性输入（无权威）2=膜泄漏 3=复发回路（推荐）",
+    )
     ap.add_argument(
         "--metab-supply",
         type=int,
@@ -5550,6 +5559,11 @@ def main() -> int:
                     aniso=float(_aniso),  # 器 31：局部场的各向异性
                     pool_cross=float(args.pool_cross),
                     pool_fat=float(args.pool_fat),
+                    # **胶质**（G1′，2026-11-26）：默认 0 ⇒ 旧路径逐位不变
+                    glia_gain=float(getattr(args, "glia_gain", 0.0)),
+                    glia_tau=float(getattr(args, "glia_tau", 100.0)),
+                    glia_target=float(getattr(args, "glia_target", 0.0)),
+                    glia_mode=int(getattr(args, "glia_mode", 1)),
                     pool_own=float(args.pool_own),
                     pool_fat_rho=float(args.pool_rho),
                     # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
