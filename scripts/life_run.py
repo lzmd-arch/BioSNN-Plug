@@ -2351,6 +2351,19 @@ def main() -> int:
         help="**底噪乘子**（1.0 = 旧行为）。自发期零输入时 D 容易塌到 1——这个旋钮测「噪声能否把维度撑开」。",
     )
     ap.add_argument(
+        "--g-local",
+        type=float,
+        default=-1.0,
+        help="**自模型增益的覆盖**（−1 = 用基因组的，逐位不变）。`g_local` 是阻尼的来源："
+        "`gloc = g_local·(1+tanh(signal))`，平静死亡就是它涨到 2 造成的。",
+    )
+    ap.add_argument(
+        "--hetero-tau",
+        type=float,
+        default=-1.0,
+        help="**膜时间常数异质性的覆盖**（−1 = 用基因组+衰老算出来的，逐位不变）。",
+    )
+    ap.add_argument(
         "--slow-frac",
         type=float,
         default=0.0,
@@ -4749,8 +4762,13 @@ def main() -> int:
         )  # law=genome 组织健康：四个系数由器 11–14 给
         # **自我模型 → 她自己的动作**：负反馈增益由她自己的误差打开。
         # `g_local` 是基因组给的（`ORGAN_MAP` 下界恰好 0）⇒ g_local=0 的个体**没有这条通道**。
+        _gl_base = (
+            float(args.g_local)
+            if float(getattr(args, "g_local", -1.0)) >= 0.0
+            else sig_p["g_local"]
+        )
         g_local_eff = smod.autonomy_gain(
-            sig_p["g_local"], prev_signal if args.selfmodel else 0.0, args.gain_form
+            _gl_base, prev_signal if args.selfmodel else 0.0, args.gain_form
         )
         if sig6 is not None:
             # **器 107 主导权**：自模型项的权重由她的基因给（0.5–1.5）。
@@ -5333,7 +5351,11 @@ def main() -> int:
                     seed=net_seed,
                     p_pace=float(consts.get("p_pace", 0.02)),
                     i_pace=float(consts.get("i_pace", 0.5)),
-                    hetero_tau=float(hetero_eff),
+                    hetero_tau=(
+                        float(args.hetero_tau)
+                        if float(getattr(args, "hetero_tau", -1.0)) >= 0.0
+                        else float(hetero_eff)
+                    ),
                     eta_gain=float(_eta_run),
                     field_scope=str(getattr(args, "field_scope", "all")),
                     v_start=carry_v,
