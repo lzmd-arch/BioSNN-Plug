@@ -1362,6 +1362,12 @@ def main() -> int:
         "不再由我们拼句子。0 = 旧的模板句",
     )
     ap.add_argument("--glia-gain", type=float, default=0.0, help="胶质增益 κ（G1′，默认 0 关）")
+    ap.add_argument(
+        "--glia-pause-edits",
+        type=int,
+        default=0,
+        help="1 = 有改写待验证（edit_pending）的纪元里暂歇胶质；用于避免胶质压掉改写成功率",
+    )
     ap.add_argument("--glia-tau", type=float, default=100.0, help="胶质的慢状态时间常数（步）")
     ap.add_argument("--glia-target", type=float, default=0.0, help="胶质设定点（>0 时按目标回拉）")
     ap.add_argument(
@@ -5560,7 +5566,12 @@ def main() -> int:
                     pool_cross=float(args.pool_cross),
                     pool_fat=float(args.pool_fat),
                     # **胶质**（G1′，2026-11-26）：默认 0 ⇒ 旧路径逐位不变
-                    glia_gain=float(getattr(args, "glia_gain", 0.0)),
+                    # **改写窗口内暂歇**（2026-11-27）：有 edit_pending 时本纪元不施胶质
+                    glia_gain=(
+                        0.0
+                        if int(getattr(args, "glia_pause_edits", 0)) and edit_pending is not None
+                        else float(getattr(args, "glia_gain", 0.0))
+                    ),
                     glia_tau=float(getattr(args, "glia_tau", 100.0)),
                     glia_target=float(getattr(args, "glia_target", 0.0)),
                     glia_mode=int(getattr(args, "glia_mode", 1)),
