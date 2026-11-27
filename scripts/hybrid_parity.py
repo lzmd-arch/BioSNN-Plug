@@ -53,6 +53,7 @@ def reference(
     glia_tau=100.0,
     glia_mode=3,
     nv_log=None,
+    px_log=None,
     conv_radius=0,
     conv_gain=0.0,
     basin_depth=0.0,
@@ -196,6 +197,8 @@ def reference(
         if cwx is not None:
             _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
             px_s, py_s = nv / _mag * nz, nw / _mag * nz
+            if px_log is not None:
+                px_log.append((px_s.detach().clone(), py_s.detach().clone()))
             wv = nw
         rf = torch.clamp(rf + r * nz - rho, 0.0, r)
         v, z = nv, nz
