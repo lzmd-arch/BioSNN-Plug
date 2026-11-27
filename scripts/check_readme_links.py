@@ -76,16 +76,58 @@ def label_of(path: Path) -> str:
         return path.as_posix()
 
 
+def mask_code(text: str) -> str:
+    """把**围栏代码块与行内代码**涂成空格，长度与换行保持不变。
+
+    **2026-11-28 加**：`|ρ_A[0,1](t)|` 写在行内代码里，会被 `LINK_RE` 当成
+    `[0,1](t)` 读成一个相对链接（`t` 不存在 ⇒ 假红）。链接只在正文里成立，
+    代码里的 `[...](...)` 是公式，不是链接。
+    涂成空格而不是删掉，是为了让 `match.start()` 的行号仍然对得上。
+    """
+    out: list[str] = []
+    fence = False
+    for line in text.splitlines(keepends=True):
+        head = line.lstrip()
+        if head.startswith("```") or head.startswith("~~~"):
+            fence = not fence
+            out.append(" " * len(line))
+            continue
+        if fence:
+            out.append(" " * len(line))
+            continue
+        masked = list(line)
+        i, n = 0, len(line)
+        while i < n:
+            if line[i] != "`":
+                i += 1
+                continue
+            j = i
+            while j < n and line[j] == "`":
+                j += 1
+            ticks = line[i:j]
+            end = line.find(ticks, j)  # 未成对 ⇒ 当普通文本，跳过
+            if end == -1:
+                i = j
+                continue
+            for k in range(i, end + len(ticks)):
+                if masked[k] != chr(10):
+                    masked[k] = " "
+            i = end + len(ticks)
+        out.append("".join(masked))
+    return "".join(out)
+
+
 def check_file(path: Path, findings: list[str]) -> tuple[int, int]:
     """检查一个文件，返回 ``(本地断言过的链接数, 跳过的链接数)``。"""
     text = path.read_text(encoding="utf-8")
+    scan = mask_code(text)  # 行号与长度不变；只把代码里的方括号涂掉
     label = label_of(path)
     checked = skipped = 0
 
-    for match in LINK_RE.finditer(text):
+    for match in LINK_RE.finditer(scan):
         raw = match.group(1)
         target = strip_anchor(raw)
-        line = text[: match.start()].count("\n") + 1
+        line = scan[: match.start()].count("\n") + 1
         if not target:  # 纯锚点链接，如 [x](#section)
             skipped += 1
             continue

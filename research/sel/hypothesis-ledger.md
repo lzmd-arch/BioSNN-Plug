@@ -47,8 +47,8 @@
 | **H-29** | **信息权重可遗传、且可作选择依据**：`W` = 自我保持 × 信息量 × 稳定 主要由基因组决定（组间方差占比高），按 `W` 选亲代能改变世系走向 | 组间方差 / 总方差 ≥ 0.5；SEQ vs ASC 六代臂第 6 代 W 之差 95% 区间不含 0 且不退化 | **ASC-1 / ASC-2**（`prereg-ascension-v1.md`；现有 72 份档案先验 0.92，n=9） | **未测**：0.92 是 n=9 的先验，**不构成通过**；前置闸门 ASC-0c 未过（需 12 组，现 9 组） |
 
 **它们各自住在哪**：H-20-1/2/5/6 → [`design-zero-point.md`](design-zero-point.md)；
-H-20-3/4 → [`design-frequency.md`](design-frequency.md)；H-20-7/8 → [`design-sf-games.md`](design-sf-games.md)
-与宪章；H-20-9 → [`design-mindsea.md`](design-mindsea.md)；H-20-10 仅在本文登记。
+H-20-3/4 → [`design-frequency.md`](design-frequency.md)；H-20-7/8 → `design-sf-games.md`（概念文档，已移出公开仓）
+与宪章；H-20-9 → `design-mindsea.md`（概念文档，已移出公开仓）；H-20-10 仅在本文登记。
 **一条总规矩**：**未测假说只许出现在"待测"栏，不许出现在"结论"段。**
 今天之前我们已经在"分不开"上犯过一次——那是一个未标定的指标被当成了结论。
 

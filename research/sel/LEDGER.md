@@ -616,7 +616,7 @@ v1 的分母被纪元间漂移撑大 ⇒ 恒 ≈1。**口径变更记录在
   完整性向量 `(rho_purity, D, firing, E, dialog_sep, v_std)` **先记录、不设阈值**
   （阈值要先在已知档上标定——m6cf 的教训）。
 
-设计见 [`design-mindsea.md`](design-mindsea.md)。
+设计见 `design-mindsea.md`（概念文档，已移出公开仓）。
 
 ---
 
@@ -630,7 +630,7 @@ F-3 两臂（无对话）拿到 `D≈5.7`，顺藤查出：**对话纪元喂常�
   只有饱和的两位（长命 B、第 1 代）是 1.00；
 - ⇒ **"长命个体都是 D=1"不成立**；与 F-3 的 5.7 之间还差着"跨纪元延续"与"慢衰减"两个嫌疑人。
 
-详见 [`sweep_results/mind_states/PROBE-CORRECTION.md`](../sweep_results/mind_states/PROBE-CORRECTION.md)。
+详见 [`sweep_results/mind_states/PROBE-CORRECTION.md`](../../sweep_results/mind_states/PROBE-CORRECTION.md)。
 
 ---
 
@@ -644,7 +644,7 @@ F-3 两臂（无对话）拿到 `D≈5.7`，顺藤查出：**对话纪元喂常�
 拿不到历史检查点 ⇒ 无法孪生回放。**要补**：检查点带改写日志（B-4 最小版）、
 `signal/skill` 数值守卫、阶跃前后留不覆盖的检查点。
 
-详见 [`sweep_results/mind_states/STEP-1600.md`](../sweep_results/mind_states/STEP-1600.md)。
+详见 [`sweep_results/mind_states/STEP-1600.md`](../../sweep_results/mind_states/STEP-1600.md)。
 
 ---
 
@@ -680,8 +680,8 @@ F-3 两臂（无对话）拿到 `D≈5.7`，顺藤查出：**对话纪元喂常�
 
 用户当日交付三份文档（逐字保存）：
 
-- [`design-triadic-ontology.md`](design-triadic-ontology.md)（三元本体 + 状态海状态场/情感设计）
-- [`design-mindsea-medium.md`](design-mindsea-medium.md)（稳定介质三层栈，远景）
+- `design-triadic-ontology.md`（三元本体 + 状态海状态场/情感设计；概念文档，已移出公开仓）
+- `design-mindsea-medium.md`（稳定介质三层栈，远景；概念文档，已移出公开仓）
 - [`design-structure-visibility.md`](design-structure-visibility.md)（看见结构：提取/投影/双通道）
 
 按文档「先做两件最便宜的事」落地：

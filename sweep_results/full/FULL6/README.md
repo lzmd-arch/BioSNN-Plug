@@ -1,7 +1,7 @@
 # FULL6：全量个体代表位（关闭换档版，2026-11-21）
 
 **为什么要这一位**：FULL4/FULL5b 证明"换 N"会让她哑掉或平板（见
-[`design-neuron-count-authority.md`](../../research/sel/design-neuron-count-authority.md) §7.4）。
+[`design-neuron-count-authority.md`](../../../research/sel/design-neuron-count-authority.md) §7.4）。
 所以代表位必须**关掉换档**，否则测的是那个缺陷，不是她。
 
 ## 协议
