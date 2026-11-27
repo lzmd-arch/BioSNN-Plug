@@ -2618,6 +2618,7 @@ def main() -> int:
             "rsi_holdout": 0.2,
             "rsi_holdout_epochs": 20,
             "survive_ceiling": 0.0,
+            "rescue": 1,
         }
         _toks = list(_sys.argv[1:])
         _injected = {}
@@ -3366,6 +3367,7 @@ def main() -> int:
     edit_pending: dict | None = None
     holdout_pending: dict | None = None  # RSI 留出验收：待复核的那一次改写
     _surv_mult = 1.0  # 生存护栏乘子（1.0 = 不介入）
+    _ceil_birth: float | None = None  # **出生时**的终止门槛（她可以改器官，护栏不跟着改）
     surv_log: list[dict] = []
     holdout_log: list[dict] = []
     edit_hist: list[tuple] = []  # (epoch, 是否成功, |ΔD|) —— RSI 读数用
@@ -5682,7 +5684,8 @@ def main() -> int:
                         * (0.5 if int(getattr(args, "glia_pause_edits", 0)) == 2 else 0.0)
                         if int(getattr(args, "glia_pause_edits", 0)) and edit_pending is not None
                         else float(getattr(args, "glia_gain", 0.0))
-                    ),
+                    )
+                    * float(_surv_mult),  # **生存护栏也压胶质**（2026-11-28：此前只压输入）
                     glia_tau=float(getattr(args, "glia_tau", 100.0)),
                     glia_target=float(getattr(args, "glia_target", 0.0)),
                     glia_mode=int(getattr(args, "glia_mode", 1)),
@@ -7408,16 +7411,10 @@ def main() -> int:
             _recent_fire.pop(0)
         # **生存护栏**（2026-11-28）：发放不许越过「她自己的终止门槛 − 0.05」。
         _ceil = float(getattr(args, "survive_ceiling", -1.0))
+        if _ceil_birth is None and term_org is not None:
+            _ceil_birth = float(term_org["seizure_threshold"])  # 只在出生时取一次
         if _ceil >= 0.0:
-            _ceil_abs = (
-                _ceil
-                if _ceil > 0.0
-                else (
-                    max(0.05, float(term_org["seizure_threshold"]) - 0.05)
-                    if term_org is not None
-                    else 0.20
-                )
-            )
+            _ceil_abs = _ceil if _ceil > 0.0 else (max(0.05, (_ceil_birth or 0.25) - 0.05))
             _f_now_s = float(last_firing) if isinstance(last_firing, (int, float)) else 0.0
             if _f_now_s > _ceil_abs:
                 _surv_mult = max(0.3, _surv_mult * 0.92)
