@@ -863,6 +863,57 @@ fn main() -> ! {
                                 reply_ttl = 120;
                                 if let Ok(txt) = core::str::from_utf8(&host_line[..host_n]) {
                                     esp_println::println!("R {}", txt);
+                                    // **把生命史吐出来**（2026-11-27）：`D` ⇒ 逐行打印 qiansui.log，
+                                    // 前缀 "D "，结尾 "D END <行数>"。只读文件；不写卡。
+                                    if txt.trim() == "D" {
+                                        if let Some(vg) = sd.as_mut() {
+                                            if let Ok(mut vol) = vg.open_volume(VolumeIdx(0)) {
+                                                if let Ok(mut root) = vol.open_root_dir() {
+                                                    match root.open_file_in_dir(
+                                                        "qiansui.log",
+                                                        FileMode::ReadOnly,
+                                                    ) {
+                                                        Ok(mut f) => {
+                                                            let mut buf = [0u8; 64];
+                                                            let mut acc = [0u8; 96];
+                                                            let mut an = 0usize;
+                                                            let mut total: u32 = 0;
+                                                            loop {
+                                                                match f.read(&mut buf) {
+                                                                    Ok(0) => break,
+                                                                    Ok(n) => {
+                                                                        for &bb in &buf[..n] {
+                                                                            if bb == b'\n' {
+                                                                                if an > 0 {
+                                                                                    if let Ok(s) = core::str::from_utf8(&acc[..an]) {
+                                                                                        esp_println::println!("D {}", s);
+                                                                                        total += 1;
+                                                                                    }
+                                                                                    an = 0;
+                                                                                }
+                                                                            } else if an < acc.len() {
+                                                                                acc[an] = bb;
+                                                                                an += 1;
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    Err(_) => break,
+                                                                }
+                                                            }
+                                                            if an > 0 {
+                                                                if let Ok(s) = core::str::from_utf8(&acc[..an]) {
+                                                                    esp_println::println!("D {}", s);
+                                                                    total += 1;
+                                                                }
+                                                            }
+                                                            esp_println::println!("D END {}", total);
+                                                        }
+                                                        Err(_) => esp_println::println!("D NONE"),
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     // **她真正说出口的是这句**（不是反射那个词），一并落盘
                                     if let Some(vg) = sd.as_mut() {
                                         let opened = vg.open_volume(VolumeIdx(0));
