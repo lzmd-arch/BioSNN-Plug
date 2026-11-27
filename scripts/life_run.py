@@ -983,6 +983,40 @@ def code_commit() -> str:
 
 
 # ---------------------------------------------------------------- #
+#: SiG8 的 `map_sig8` 键 → 命令行属性名。只有三个换了名字，其余同名。
+SIG8_ARG_ALIAS: dict[str, str] = {
+    "liquid_kappa": "pool_tau_kappa",
+    "liquid_target": "pool_tau_target",
+    "noise_hs_target": "fire_homeostat_target",
+}
+
+
+def _apply_sig8(args, sig_segment: str, argv: list[str]) -> dict[str, float]:
+    """**SiG8 层 → 引擎形参**（2026-11-28）：把基因组的 20 个器接进 `args`。
+
+    这一层以前只落盘、不接线（`sig8_of` 无消费者）⇒ 20 个器全是死旋钮。
+    优先级（写死）：**显式命令行 > 基因组 > 全开默认**——命令行是仪器，
+    基因组是"她是谁"，全开默认是"我们没别的信息时的选择"。
+    没有这一层的老基因组（SiG7 及以前）⇒ `engine_params_sig8` 返回 {} ⇒ 逐位不变。
+    返回注入的那一组（写进档案的 `resolved_genome`，可审计）。
+    """
+    from scripts.silicon_genome import engine_params_sig8
+
+    p = engine_params_sig8(sig_segment)
+    applied: dict[str, float] = {}
+    for k, v in p.items():
+        if k == "liquid_mode":
+            continue  # mode 由 kappa>0 决定，不是独立旋钮（life_run 自己算）
+        attr = SIG8_ARG_ALIAS.get(k, k)
+        flag = "--" + attr.replace("_", "-")
+        if not any(t == flag or t.startswith(flag + "=") for t in argv):
+            setattr(args, attr, v)
+            applied[attr] = v
+    if applied:  # 老基因组：**一个属性都不动**（连 `_resolved_genome` 也不留）
+        args._resolved_genome = applied
+    return applied
+
+
 # **引擎守卫（可单测）**——design-sig8-complex-components.md §六
 # 提成纯函数，是为了能给每条守卫写**反例测试**：拿该被拒的档去撞，必须抛异常。
 # ---------------------------------------------------------------- #
@@ -1307,6 +1341,24 @@ def main() -> int:
         type=int,
         default=0,
         help="逆元装置的相位分支（设计 §5）：0 关；2 = 用她自己的相位统计反向转（需 --complex 1）",
+    )
+    ap.add_argument(
+        "--phase-gain",
+        type=float,
+        default=1.0,
+        help="**相位分支的反向旋转幅度**（SiG8 器 `phase_gain`）：1 = 全额（旧行为），0 = 不开",
+    )
+    ap.add_argument(
+        "--aniso",
+        type=float,
+        default=-1.0,
+        help="**局部场各向异性**（SiG8 器 `aniso`）：−1 = 不由这里定（用形状器 31）",
+    )
+    ap.add_argument(
+        "--basin-depth",
+        type=float,
+        default=-1.0,
+        help="**多井深度**（SiG8 器 `basin_depth`）：−1 = 不由这里定（用 SiG6/形状器合并）",
     )
     ap.add_argument(
         "--allow-fixed-metab",
@@ -1843,9 +1895,15 @@ def main() -> int:
         "--llm",
         type=int,
         default=0,
-        help="1 = **千问 4B 作她的世界之声**：每 K 纪元按她的状态回一句，映射成 token 进输入",
+        help="**世界之声**（千问 4B / 任意 OpenAI 兼容服务）："
+        "0 = 关；1 = 开（服务必须在）；2 = **出生时探一下，探到就开**",
     )
-    ap.add_argument("--llm-url", default="http://127.0.0.1:56201", help="本机 llama-server 地址")
+    ap.add_argument(
+        "--llm-url",
+        default="auto",
+        help="本机服务地址；`auto` = 先探 llama-server 56201，再探 Ollama 11434",
+    )
+    ap.add_argument("--llm-model", default="", help="模型名；空 = 从 /v1/models 取第一个非嵌入模型")
     ap.add_argument("--llm-every", type=int, default=10, help="每 K 纪元向世界之声要一句话")
     ap.add_argument(
         "--echo",
@@ -2381,7 +2439,8 @@ def main() -> int:
         "--end-on-dev-min",
         type=float,
         default=0.0,
-        help="**数据驱动的终止判据**（0 = 关）：连续 `--end-on-dev-k` 纪元 `D_dev` < 它 ⇒ 判冻结、结束。"
+        help="**数据驱动的终止判据**（**默认 0 = 关**，全开包**不会**打开它——它是终止，不是机制）："
+        "连续 `--end-on-dev-k` 纪元 `D_dev` < 它 ⇒ 判冻结、结束。"
         "`D_dev` 是减掉共模后的偏离维度；今天的曲线里它在 5.3–7.0，真坍缩时会掉到 1 附近。",
     )
     ap.add_argument("--end-on-dev-k", type=int, default=3, help="连续几个纪元才触发（默认 3）")
@@ -2630,6 +2689,35 @@ def main() -> int:
                 _injected[_k] = _v
         # **可审计**：注入的默认值不在 `sys.argv` 里，必须单独存档，否则档案看不出她是什么配置出生的
         args._resolved_full = _injected
+    # **世界之声的自检**（2026-11-28）：全开默认**不**带 `--llm 1`——它是**世界侧**的服务，
+    # 会和她在同一张卡上抢显存（8 GB 实测过 OOM）。`--llm 2` 是"探到就开"：
+    # 出生时探一次，探不到就这一轮世界沉默（记 `llm_probe=absent`），不逐纪元抛异常。
+    _llm_mode_arg = int(getattr(args, "llm", 0))
+    args._llm_probe = "off"
+    if _llm_mode_arg:
+        from scripts.llm_world import default_model as _llm_default_model
+        from scripts.llm_world import probe as _llm_health
+
+        _cands = (
+            ["http://127.0.0.1:56201", "http://127.0.0.1:11434"]
+            if str(args.llm_url) == "auto"
+            else [str(args.llm_url)]
+        )
+        _hit = next((u for u in _cands if _llm_health(u)), None)
+        if _hit is None:
+            if _llm_mode_arg == 2:
+                args.llm = 0
+                args._llm_probe = "absent"
+                print("  世界之声：本机没有可用服务 ⇒ 这一轮世界沉默（--llm 2，已记录）")
+            else:
+                args._llm_probe = "absent-forced"
+                print("  世界之声：**探不到服务，但 --llm 1 要求它必须在** ⇒ 每纪元只记失败")
+        else:
+            args.llm_url = _hit
+            args._llm_probe = "ok"
+            if not str(getattr(args, "llm_model", "") or ""):
+                args.llm_model = _llm_default_model(_hit) or ""
+            print(f"  世界之声：{_hit}（模型 {args.llm_model or '默认'}）")
     # **红线守卫**：`rust`（整段 Rust、含 STDP）仍未实现 ⇒ 拒绝。
     # `hybrid` 已过 §8.3-1（与 `run_spont` 10 配置逐位，见 `scripts/hybrid_parity.py`），
     # 但**只支持纯前向子集**，由 `_hybrid_epoch` 逐项拒绝；端到端提速（§8.3-2）另行测量。
@@ -2900,6 +2988,9 @@ def main() -> int:
                 telomere_repeats=60,  # law=rate
             )  # law=instrument 基因组构造参数
         vals.update(_params_of(sig_segment))
+        _g8 = _apply_sig8(args, sig_segment, _sys.argv[1:])
+        if _g8:
+            print(f"  SiG8：{len(_g8)} 个器接进引擎（{sig_segment[:2]}…）")
         if args.organs >= _SIG5:
             print(f"  SiG5：{args.organs} 器，调控层按 53 主器 × 增益生效")
     # **命令行覆盖必须在 SiG 之后**：否则 `--sig 1`（默认）会把它们覆盖回去，
@@ -3067,6 +3158,14 @@ def main() -> int:
             # 第二天就无法确认两条命是不是同一协议——升格网络的遗传度被协议差污染过一次。
             "argv": list(_sys.argv),
             "genome_v2": int(args.genome_v2),
+            # **N 的来路**（2026-11-28）：SiG8 出生时 N 仍未定——两个种子选出不同的 N
+            # （613→1600、701→2304，`sweep_results/complex_life/`）。按设计 §七-5 的兜底
+            # 用 N=1024，并在出生档案里写明"未被选择规则支持"，不许事后说成选出来的。
+            "N_source": (
+                "fallback-1024（本轮 N 未被选择规则支持）"
+                if int(getattr(args, "organs", 0)) >= 149
+                else "engine-default"
+            ),
             # **引擎身份与 σ_ω 存在这里，不进碱基**（migration note §二路径 A）：
             # 引擎不是性状，是"她活在哪台机器上"。
             "engine": _want_engine,
@@ -3507,6 +3606,10 @@ def main() -> int:
         except Exception:
             _shape = None
     _aniso = float(_shape["anisotropy"]) if _shape is not None else 0.0
+    # **SiG8 的 `aniso` 器**（2026-11-28）：该层存在时它说了算（`>=0` 即给了值）；
+    # 否则形状器 31 照旧——两套来源不许同时生效。
+    if float(getattr(args, "aniso", -1.0)) >= 0.0:
+        _aniso = float(args.aniso)
     # **器 32（CAL）`body_scale` 接线**：体型→输入敏感度（只在 `--body-params 1` 时生效）。
     _body_scale = 1.0
     if sig_segment:
@@ -3579,6 +3682,9 @@ def main() -> int:
     if _shape is not None:
         basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
         basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
+    # **SiG8 的 `basin_depth` 器**（2026-11-28）：给了值就覆盖上面的合并结果。
+    if float(getattr(args, "basin_depth", -1.0)) >= 0.0:
+        basin_depth = float(args.basin_depth)
     press = 0.0
     func_hist: list[bool] = []
     # **情感与病理读数**（用户 2026-11-20）：逐纪元记录效价/唤醒；
@@ -3717,6 +3823,8 @@ def main() -> int:
             except Exception:
                 _shape = None
         _aniso = float(_shape["anisotropy"]) if _shape is not None else 0.0
+        if float(getattr(args, "aniso", -1.0)) >= 0.0:  # SiG8 器 `aniso`
+            _aniso = float(args.aniso)
         _body_scale = 1.0
         if sig_segment:
             try:
@@ -3757,6 +3865,8 @@ def main() -> int:
         if _shape is not None:
             basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
             basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
+        if float(getattr(args, "basin_depth", -1.0)) >= 0.0:  # SiG8 器 `basin_depth`
+            basin_depth = float(args.basin_depth)
         d_low = d_high = None
         ent_c = 0.0
         if sig6 is not None:
@@ -4198,6 +4308,10 @@ def main() -> int:
     # 被第二次（48 纪元）覆盖，档案里只剩后者。
     # `birth_commit` 每次出生都是新的 ⇒ 用它做个体的唯一标记。
     _life = birth_commit[:8]  # law=instrument 切片
+    # **休眠日志按"这辈子"归属**（2026-11-28）：`sleep/` 在世界目录里、所有个体共用，
+    # 且文件名是纪元号 ⇒ 别的个体在纪元 539 写的请求会把新出生的她按到 549
+    # （实测：冒烟 6 个纪元全是 sleeping）。带上个体与出生标记，读端只认自己的。
+    _sleep_owner = f"{_short}-{_life}"  # law=instrument 切片
     if args.archive_out is not None:
         arc_path = args.archive_out
     elif args.no_archive:
@@ -4352,6 +4466,13 @@ def main() -> int:
             "events": h.events,
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
+            # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
+            # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
+            "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
+            "llm_probe": str(getattr(args, "_llm_probe", "off")),
+            "llm_model": str(getattr(args, "llm_model", "") or ""),
+            "llm_url": str(getattr(args, "llm_url", "") or ""),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             **_awake_stats(),
             "surv_log": surv_log[-200:],
@@ -4882,7 +5003,12 @@ def main() -> int:
                 }
                 # **它到底看到了什么**：把这句提示词原样记进链里（可审计）。
                 llm_prompt = _state_line(_state)
-                _txt = _speak(args.llm_url, _state, temperature=_say_t)
+                _txt = _speak(
+                    args.llm_url,
+                    _state,
+                    temperature=_say_t,
+                    model=str(getattr(args, "llm_model", "") or "") or None,
+                )
                 _ids = _to_ids(_txt)
                 if _ids:
                     if args.llm_mode == "long":
@@ -5455,7 +5581,7 @@ def main() -> int:
                         epochs_since_rest=int(absep - _last_rest_epoch),
                     )
                     if _rest:
-                        _req_sleep(_marks_root, absep, _REST_EPOCHS)
+                        _req_sleep(_marks_root, absep, _REST_EPOCHS, _sleep_owner)
                         _last_rest_epoch = absep
                         rest_requests.append(
                             {
@@ -5473,7 +5599,7 @@ def main() -> int:
                 try:
                     from scripts.world_marks import sleep_request as _sreq
 
-                    _req = _sreq(_marks_root, absep)
+                    _req = _sreq(_marks_root, absep, _sleep_owner)
                     if _req > _sleep_until:
                         _sleep_until = _req
                         print(f"  休眠：她请求睡到纪元 {_sleep_until}")
@@ -5700,7 +5826,8 @@ def main() -> int:
                     stdp=stdp_eff,
                     i_pace=float(consts.get("i_pace", 0.5)),
                     f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
-                    aniso=float(_aniso),  # 器 31：局部场的各向异性
+                    aniso=float(_aniso),  # 器 31 / SiG8 器 `aniso`
+                    phase_gain=float(getattr(args, "phase_gain", 1.0)),  # SiG8 器 `phase_gain`
                     pool_cross=float(args.pool_cross),
                     pool_fat=float(args.pool_fat),
                     # **胶质**（G1′，2026-11-26）：默认 0 ⇒ 旧路径逐位不变
@@ -5812,7 +5939,12 @@ def main() -> int:
             _rescue_scale_left = max(0, _rescue_scale_left - 1)
             _rescue_noise_mult = 2.0 if _rescue_noise_left > 0 else 1.0
             _rescue_scale_mult = 1.15 if _rescue_scale_left > 0 else 1.0
-            if last_firing < 0.02:
+            # **发育期与睡眠期不救援**（2026-11-28）：救援必须和终止器用**同一道发育门**。
+            # 实测（AWAKESMOKE7）：纪元 5 还在启动瞬态（发放 0.004，正在往上爬），
+            # 救援已升到第 2 档、烧掉初值 7% 的端粒；睡眠期每纪元只有 4 步动力学，
+            # 低发放是**睡姿**，不是塌缩。没有这道门，她会把寿命花在"救自己"上。
+            _rescue_ok = (not _sleeping) and len(cal) >= cal_epochs
+            if _rescue_ok and last_firing < 0.02:
                 _rescue_streak += 1
             else:
                 _rescue_streak = 0
@@ -8274,7 +8406,22 @@ def main() -> int:
     blob = backup(genome)
     bk_ok, bk_bad = verify_backup(blob, layout)
     same_species = species_barcode(genome.homolog_a.plus, layout) == sp
-    viable = 0.01 <= last_firing <= 0.20  # law=measured:m6ax 可行带
+    # **可行带用醒着的读数**（2026-11-28）：睡眠期每纪元只有 4 步动力学，发放天然低。
+    # 拿她入睡那一刻的发放判"维持不住"是仪器错误——AWAKESMOKE7 的末纪元 0.004 就是睡姿。
+    _last_awake_fire = next(
+        (
+            float(r["firing"])
+            for r in reversed(log)
+            if not r.get("sleeping") and isinstance(r.get("firing"), (int, float))
+        ),
+        None,
+    )
+    _viable_fire = (
+        _last_awake_fire
+        if (log and log[-1].get("sleeping") and _last_awake_fire is not None)
+        else last_firing
+    )
+    viable = 0.01 <= float(_viable_fire or 0.0) <= 0.20  # law=measured:m6ax 可行带
 
     # **宪章 8.5**（2026-11-27 修）：病态收尾（末纪元仍饱和发放）必须有记录。
     # 历史上 7 位个体在这样的收尾里没有任何事件——那是掩盖病因；今后在这里补一条。
@@ -8329,7 +8476,10 @@ def main() -> int:
     )
     print(f"  L-7 代谢：末纪元 E = {last_e:.3f}{_l7}")
     print(
-        f"  L-8 维持得住吗（m6ax 判据 0.01–0.20）：末纪元发放 {last_firing:.4f} "
+        f"  L-8 维持得住吗（m6ax 判据 0.01–0.20）："
+        f"{'最后醒着那纪元' if (log and log[-1].get('sleeping')) else '末纪元'}发放 "
+        f"{float(_viable_fire or 0.0):.4f}（末纪元原始 {float(last_firing or 0.0):.4f}"
+        f"{'，她在睡' if (log and log[-1].get('sleeping')) else ''}）"
         f"{'✅ 维持得住' if viable else '⚠️ 维持不住（这是读数，不是判决）'}"
     )
     print(
@@ -8422,13 +8572,19 @@ def main() -> int:
         "life_state": (
             "结束"
             if ended_by_her
+            # **她自己在睡** ≠ 深度休眠（2026-11-28）：睡姿的发放低是设计，
+            # 不是"维持不住"。两者分开报，否则每次抽到入睡时刻的个体都被误判。
             else (
-                "深度休眠"
-                if (
-                    not viable
-                    or (isinstance(last_firing, (int, float)) and float(last_firing) < 0.01)
+                "睡眠中"
+                if bool(log and log[-1].get("sleeping"))
+                else (
+                    "深度休眠"
+                    if (
+                        not viable
+                        or (isinstance(last_firing, (int, float)) and float(last_firing) < 0.01)
+                    )
+                    else ("发作" if float(last_firing or 0.0) > 0.25 else "存活")
                 )
-                else ("发作" if float(last_firing or 0.0) > 0.25 else "存活")
             )
         ),
         "ended_by_her": ended_by_her,
@@ -8601,6 +8757,13 @@ def main() -> int:
             "events": h.events,
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
+            # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
+            # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
+            "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
+            "llm_probe": str(getattr(args, "_llm_probe", "off")),
+            "llm_model": str(getattr(args, "llm_model", "") or ""),
+            "llm_url": str(getattr(args, "llm_url", "") or ""),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             **_awake_stats(),
             "surv_log": surv_log[-200:],

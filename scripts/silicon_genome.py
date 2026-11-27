@@ -568,10 +568,15 @@ SIG8_MAP = (
     # —— **底噪恒温器**（2026-11-26 实测：N-1..N-4 全过）——
     ("noise_hs_target", 0.0, 1.0),  # law=genome 目标发放（→ 0.03..0.25）
 )
-SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（草案；当前 164）
+SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（当前 169）
 
-#: 草案状态：`False` = **还没进出生路径**（`GEN_LADDER` 仍以 SiG7 为最新代）。
-SIG8_ACTIVE = False  # law=instrument 器数上限（当前 143）
+#: **已生效**（2026-11-28）：SiG8 进 `GEN_LADDER`，出生默认就是这一代。
+#: 生效前必须满足的两条已经满足：①`engine_params_sig8` 有消费者（`life_run` 把 20 个器接进
+#: `args`，优先级 显式命令行 > 基因组 > 全开默认）；②反例测试在 `tests/test_complex_guards.py`
+#: 与 `tests/test_sig8_wiring.py`。
+#: **N 仍未定**（两个种子选出不同的 N）⇒ 按 `design-sig8-complex-components.md` §七-5 的兜底：
+#: 出生用 N=1024，并在出生档案里写明"本轮 N 未被选择规则支持"。
+SIG8_ACTIVE = True  # law=instrument 器数上限（当前 169）
 
 
 def sig7_of(segment: str):
@@ -677,7 +682,14 @@ def refractory_of(segment: str):
 
 
 def spec_of_segment(segment: str) -> str:
-    """这段基因组属于哪一代格式。**按层存在与否判，不按文件名**。"""
+    """这段基因组属于哪一代格式。**按层存在与否判，不按文件名**。
+
+    **SiG8 必须排在最前**（2026-11-28）：169 器的段同样有 SiG7 层（它更长），
+    先判 SiG7 会把新个体归进 SiG7 的分代档案里——分代的意义就没了。
+    判代只看"层在不在"，与 `SIG8_ACTIVE` 无关（开关管出生，不管归代）。
+    """
+    if sig8_of(segment) is not None:
+        return "SiG8"
     if sig7_of(segment) is not None:
         return "SiG7"
     if sig6_of(segment) is not None:
@@ -1089,7 +1101,7 @@ SIG4_ORGANS = TOOL_BASE + len(TOOL_MAP)  # 53
 
 
 def sig8_of(segment: str):
-    """SiG8 层：层不存在（短于 164 器）就返回 None。**草案**，见 `SIG8_ACTIVE`。"""
+    """SiG8 层：层不存在（短于 169 器）就返回 None。"""
     return _layer(segment, SIG8_BASE, SIG8_MAP)
 
 
@@ -1097,34 +1109,41 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
     """SiG8 的器值（0..1）→ 引擎形参。**纯函数**，便于单测。
 
     每个映射都对着 `run_spont` 的一个现成形参；缺省（0）落到"关"上。
+    **输入先夹到 [0,1]**（2026-11-28）：调控层/损伤会把表达推到 1 以外
+    （`_layer` 乘调控增益），而这里的每个键都只在这个区间里有定义——
+    `slow_fraction=1.15` 会让 `_n_slow > N`，那不是"更强的慢层"，是越界。
     """
+
+    def _c(k: str) -> float:
+        return max(0.0, min(1.0, float(p[k])))
+
     return {
-        "slow_frac": float(p["slow_fraction"]),
-        "slow_tau": 5.0 + 195.0 * float(p["slow_tau"]),
-        "slow_bias": float(p["slow_bias"]) - 0.5,
-        "hetero_tau": 0.6 * float(p["hetero_tau"]),
+        "slow_frac": _c("slow_fraction"),
+        "slow_tau": 5.0 + 195.0 * _c("slow_tau"),
+        "slow_bias": _c("slow_bias") - 0.5,
+        "hetero_tau": 0.6 * _c("hetero_tau"),
         # 相位估计量三档：<1/3 关；<2/3 瞬时场相位（4）；否则脉冲 EMA（2）
         "inverse_phase": 0
-        if float(p["phase_estimator"]) < 1.0 / 3.0
-        else (4 if float(p["phase_estimator"]) < 2.0 / 3.0 else 2),
-        "phase_gain": float(p["phase_gain"]),
-        "pool_cross": float(p["entity_cross"]),
-        "pool_fat": float(p["entity_fatigue"]),
-        "pool_own": float(p["entity_own"]),
-        "conv_radius": round(12.0 * float(p["conv_radius"])),
-        "conv_gain": -float(p["conv_gain"]),
-        "counter_gain": float(p["counter_gain"]),
-        "noise_hs_target": 0.03 + 0.22 * float(p["noise_hs_target"]),
-        "counter_lag": 1 + round(3.0 * float(p["counter_lag"])),
-        "aniso": float(p["aniso"]),
-        "basin_depth": 0.2 * float(p["basin_depth"]),
+        if _c("phase_estimator") < 1.0 / 3.0
+        else (4 if _c("phase_estimator") < 2.0 / 3.0 else 2),
+        "phase_gain": _c("phase_gain"),
+        "pool_cross": _c("entity_cross"),
+        "pool_fat": _c("entity_fatigue"),
+        "pool_own": _c("entity_own"),
+        "conv_radius": round(12.0 * _c("conv_radius")),
+        "conv_gain": -_c("conv_gain"),
+        "counter_gain": _c("counter_gain"),
+        "noise_hs_target": 0.03 + 0.22 * _c("noise_hs_target"),
+        "counter_lag": 1 + round(3.0 * _c("counter_lag")),
+        "aniso": _c("aniso"),
+        "basin_depth": 0.2 * _c("basin_depth"),
         # 按池自适应 τ（mode 3）：κ ∈ [0,2]、target ∈ [0.02,0.10]
-        "liquid_mode": 3 if float(p["pool_tau_kappa"]) > 0.0 else 0,
-        "liquid_kappa": 2.0 * float(p["pool_tau_kappa"]),
-        "liquid_target": 0.02 + 0.08 * float(p["pool_tau_target"]),
+        "liquid_mode": 3 if _c("pool_tau_kappa") > 0.0 else 0,
+        "liquid_kappa": 2.0 * _c("pool_tau_kappa"),
+        "liquid_target": 0.02 + 0.08 * _c("pool_tau_target"),
         # 逆元 I-1：β ∈ [0,1]、m ∈ {2..16}
-        "inverse_beta": float(p["inverse_beta"]),
-        "inverse_modes": 2 + round(14.0 * float(p["inverse_modes"])),
+        "inverse_beta": _c("inverse_beta"),
+        "inverse_modes": 2 + round(14.0 * _c("inverse_modes")),
     }
 
 
@@ -1500,6 +1519,9 @@ GEN_LADDER: tuple[tuple[str, int], ...] = (
     ("SiG4", SIG4_ORGANS),  # 53
     ("SiG6", SIG6_ORGANS),  # 123
     ("SiG7", SIG7_ORGANS),  # 149
+    # **SiG8**（2026-11-28 生效）：相位/振荡/慢层族 20 器，全部指到现成的引擎形参。
+    # 旧基因组（≤149 器）没有这一层 ⇒ `engine_params_sig8` 返回 {} ⇒ 逐位不变。
+    ("SiG8", SIG8_ORGANS),  # 169
 )
 
 

@@ -527,6 +527,11 @@ class HistoryAxis:
             "readout_silent",
             # **宪章 8.5 的修复口径**（2026-11-27）：病态收尾（末纪元仍饱和）必须有记录。
             "saturation_at_end",
+            # **2026-11-28 补齐**：这两条早就写进调用点了，但没登记白名单——
+            # 触发的那一刻才抛 ValueError，和 S7_D193 死法一模一样
+            # （`survival_override` 当场结束了 SURVIVE_2000b）。
+            "rest_request",
+            "survival_override",
         ):
             # **`infra_death`**：基础设施死亡（CUDA/断电/进程被杀）——**我们的账，不是她的**。
             # 与 `collapse`（她的终止器）和 `thaw`（休眠/恢复）分开记（宪章 8.5 的修复口径）。

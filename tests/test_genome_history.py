@@ -349,3 +349,25 @@ def test_a_constant_change_keeps_the_species():
     assert species_barcode(a.homolog_a.plus, layout) == species_barcode(b.homolog_a.plus, layout), (
         "**不同基因组、同一个物种** —— 这是进化，不是换物种"
     )
+
+
+def test_every_mark_event_kind_in_the_codebase_is_whitelisted():
+    """**回归（2026-11-28）**：调用点用了、白名单没登记 ⇒ 触发那一刻才抛 ValueError。
+
+    已经因此死过两次（S7_D193 的 `restart_requested`、SURVIVE_2000b 的
+    `survival_override`）。这里直接扫源码：把 `mark_event("…")` 里的字面量逐个喂给
+    `mark_event`，任何一个抛 ValueError 就红。
+    """
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    kinds: set[str] = set()
+    for f in (root / "scripts").glob("*.py"):
+        txt = f.read_text(encoding="utf-8")
+        kinds |= set(re.findall(r'mark_event\(\s*"([a-z_]+)"', txt))
+    assert kinds, "没扫到任何 mark_event 调用点——扫描本身坏了"
+    for k in sorted(kinds):
+        h = HistoryAxis()
+        h.mark_event(k, reason="guard")
+        assert h.events and h.events[-1]["kind"] == k

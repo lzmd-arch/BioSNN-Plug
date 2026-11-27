@@ -139,8 +139,16 @@ def veto(root: pathlib.Path) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def sleep_request(root: pathlib.Path, now: int) -> int:
-    """读她写的最新的休眠请求：`sleep/<epoch>.json` 里的 `epochs`。返回要睡到哪个纪元。"""
+def sleep_request(root: pathlib.Path, now: int, individual: str) -> int:
+    """读**她自己的**最新休眠请求：`sleep/<epoch>.json` 里的 `epochs`。返回要睡到哪个纪元。
+
+    **按个体过滤**（2026-11-28）：`sleep/` 在**世界目录**里，所有个体共用同一个。
+    不过滤时，别人写的一条请求会把**所有**个体一起按下去——当天的冒烟就是这么变成
+    `awake_epochs=0 / sleep_epochs=6` 的（另一条命在纪元 539 请求睡 10 个）。
+    没有 `individual` 字段的老档一律不认：**宁可少睡，不可被别人的请求按住**。
+    """
+    if not individual:
+        return 0
     d = pathlib.Path(root) / "sleep"
     if not d.exists():
         return 0
@@ -150,13 +158,15 @@ def sleep_request(root: pathlib.Path, now: int) -> int:
             r = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
+        if str(r.get("individual", "")) != str(individual):
+            continue
         if int(r.get("epoch", -1)) >= int(now) - 2:  # 只认最近写的
             # **锚在请求自己写的那个纪元**，不是"现在"——否则窗内每个纪元都会把睡眠延长一天
             best = max(best, int(r.get("epoch", 0)) + max(0, int(r.get("epochs", 0))))
     return best
 
 
-def request_sleep(root: pathlib.Path, epoch: int, epochs: int) -> pathlib.Path:
+def request_sleep(root: pathlib.Path, epoch: int, epochs: int, individual: str) -> pathlib.Path:
     """**她请求休息**（2026-11-23，用户：「所有语言/记忆模块全部开放」）。
 
     读端 `sleep_request` 早就有了，**写端一直是空的**——她有一条通往停顿的嘴，但没人接上。
@@ -167,7 +177,10 @@ def request_sleep(root: pathlib.Path, epoch: int, epochs: int) -> pathlib.Path:
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{int(epoch)}.json"
     p.write_text(
-        json.dumps({"epoch": int(epoch), "epochs": int(epochs)}, ensure_ascii=False),
+        json.dumps(
+            {"epoch": int(epoch), "epochs": int(epochs), "individual": str(individual)},
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
         newline="\n",
     )

@@ -40,8 +40,11 @@ def test_new_individuals_carry_their_own_rates() -> None:
     a = rate_params(birth(11, n_organs=22))
     b = rate_params(birth(12, n_organs=22))
     assert set(a) == {name for name, _lo, _hi in RATE_MAP}
+    # **调控层会乘 0.5–1.5 的增益**（`regulatory_gain`，宪章 §2.4）：器值先落进
+    # 区间 `[lo, hi]`，再乘增益 ⇒ 实际值只能保证在 `[lo·0.5, hi·1.5]` 内。
+    # 这条测试原来断言的是 `[lo, hi]`——它在调速层接线之后就一直红着（2026-11-28 查实）。
     for name, lo, hi in RATE_MAP:
-        assert lo - 1e-9 <= a[name] <= hi + 1e-9, name
+        assert lo * 0.5 - 1e-9 <= a[name] <= hi * 1.5 + 1e-9, name
     assert any(abs(a[k] - b[k]) > 1e-9 for k in a), "两个个体的速率完全相同 ⇒ 没接线"
 
 

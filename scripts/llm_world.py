@@ -42,19 +42,50 @@ def state_line(state: dict) -> str:
     )
 
 
-def speak(url: str, state: dict, *, temperature: float = 0.8, timeout: float = 45.0) -> str:
+def default_model(url: str, timeout: float = 3.0) -> str | None:
+    """**服务上到底有哪个模型**（2026-11-28）：llama-server 忽略模型名，Ollama 不忽略。
+
+    取 `/v1/models` 的第一个非嵌入模型；探不到就返回 None（调用方保留旧默认名）。
+    """
+    import urllib.request as _u
+
+    try:
+        with _u.build_opener(_u.ProxyHandler({})).open(
+            url.rstrip("/") + "/v1/models", timeout=timeout
+        ) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        ids = [str(m.get("id", "")) for m in data.get("data", []) if m.get("id")]
+        chat = [i for i in ids if "embed" not in i.lower()]
+        return chat[0] if chat else None
+    except Exception:
+        return None
+
+
+def speak(
+    url: str,
+    state: dict,
+    *,
+    temperature: float = 0.8,
+    timeout: float = 45.0,
+    model: str | None = None,
+) -> str:
     """世界回她一句话（≤60 字）。失败抛异常，由调用方记 `llm_ok=False`。"""
     payload = {
-        "model": "qwen",
+        "model": model or "qwen",
         "messages": [
             {
                 "role": "system",
-                "content": "你是她世界里的声音。只回一句不超过 30 字的中文短句，"
+                # `/no_think` 是 Qwen3 的关思考标记（Ollama 会把它当普通文本读，正合适）。
+                # **2026-11-28 实测**：Ollama 不认 `chat_template_kwargs`，思考与正文共用
+                # `max_tokens` ⇒ 64 个 token 全花在思考上，`content` 空串（16 s 换回一个空回复）。
+                "content": "/no_think 你是她世界里的声音。只回一句不超过 30 字的中文短句，"
                 "不要解释、不要列表、不要引号。",
             },
             {"role": "user", "content": state_line(state) + "用一句短句回应她。"},
         ],
-        "max_tokens": 64,
+        "max_tokens": 96,
+        # Ollama 的原生字段：显式关思考（llama-server 忽略未知字段，不变）
+        "think": False,
         "temperature": float(temperature),
         "chat_template_kwargs": {"enable_thinking": False},
     }
@@ -75,3 +106,29 @@ def health(url: str, timeout: float = 3.0) -> bool:
             return json.loads(r.read().decode("utf-8")).get("status") == "ok"
     except Exception:
         return False
+
+
+def probe(url: str, timeout: float = 2.0) -> bool:
+    """**出生时探一次**（2026-11-28）：这个地址上有没有能用的 OpenAI 兼容服务。
+
+    - llama-server：`/health` 返回 `{"status":"ok"}`；
+    - Ollama：没有 `/health`，改探 `/v1/models`（它也有 OpenAI 兼容层）。
+    **不走系统代理**：本机代理会把 loopback 也送进代理（本项目踩过），
+    这里显式 `ProxyHandler({})`——探的是本机，不是外网。
+    """
+    import urllib.request as _u
+
+    opener = _u.build_opener(_u.ProxyHandler({}))
+    base = url.rstrip("/")
+    for path, check in (("/health", "health"), ("/v1/models", "models")):
+        try:
+            with opener.open(base + path, timeout=timeout) as r:
+                body = r.read().decode("utf-8")
+            if check == "health":
+                if json.loads(body).get("status") == "ok":
+                    return True
+            elif r.status == 200:
+                return True
+        except Exception:
+            continue
+    return False

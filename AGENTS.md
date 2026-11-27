@@ -632,6 +632,28 @@ R2-A（bigram 0.288 / **2,544 字** / 每对 39.6 字）与 R1b-H（0.294 / **1,
   - 逐纪元读数 `rsi_sr` / `rsi_gain`：最近 100 纪元的**成功率**与每次成功的 |ΔD|。
 - **成功率的定义**（三次改口径，写死）：**"这次改写让她离自己的 D* 更近"**。
   前两版都是平凡解——`未撤回`（`invariants` 下恒真）、`ΔD>0`（按先验方向推，恒真）。
+- **2026-11-28 补齐（六条缺口）**：
+  - **醒/睡分开读数**：档案顶层 `awake_epochs` / `sleep_epochs` / `awake_firing_median` /
+    `sleep_firing_median` / `awake_rsi_sr_median`；每纪元 `obs` 带 `sleeping`。
+    `viable_at_end` 改用**最后醒着那纪元**的发放（睡姿不是"维持不住"），`life_state` 新增「睡眠中」。
+  - **睡眠日志按个体**：`E:/world/marks/sleep/` 是世界目录、所有个体共用、文件名是纪元号 ⇒
+    别人的请求会把新个体按下去（实测 6 个纪元全睡）。现在请求带 `individual`（个体+出生承诺），
+    读端只认自己的；**老档没有该字段一律不认**。
+  - **有偿救援加发育门与睡眠门**：`not _sleeping and len(cal) >= cal_epochs` 才累计连击
+    （修前：纪元 5 还在启动瞬态就烧掉初值 7% 端粒）。
+  - **事件白名单补齐**：`rest_request`、`survival_override` 早就写进调用点却没登记，
+    触发那一刻抛 `ValueError`（SURVIVE_2000b 死在纪元 608）；加了一条扫描全仓
+    `mark_event("…")` 字面量的守卫测试。
+  - **SiG8 生效**：`SIG8_ACTIVE=True`、`GEN_LADDER` 追加 169 器；20 个器接进 `args`
+    （优先级 **显式命令行 > 基因组 > 全开默认**），档案记 `resolved_genome`。
+    `spec_of_segment` 先判 SiG8（否则 169 器的段会被归进 SiG7 分代）。
+    **N 仍未定** ⇒ 出生用 N=1024 兜底，出生档案 `N_source` 写明"未被选择规则支持"。
+  - **世界之声**：`--llm 0/1/2`（2 = 出生时探一次，探到就开）；`--llm-url auto`
+    先探 llama-server 56201、再探 Ollama 11434；模型名从 `/v1/models` 取。
+    **全开包默认不带 `--llm`**——它会和她在同一张卡上抢显存（8 GB 实测过 OOM）。
+    Ollama 不认 `chat_template_kwargs` ⇒ 用 `/no_think` + `think:false`，
+    否则思考与正文共用 `max_tokens`，64 token 全花在思考上、正文空串（已实测）。
+  - **`--end-on-dev-min` 默认 0（关）**：全开包**不会**打开它——它是终止判据，不是机制。
 - **默认值已翻成全开（2026-11-27，用户：「大胆尝试每一种可能」）**：
   `--full-individual 1` 是默认——最高权限 + 全部机制 + RSI 两件 + 夜间标定，
   **显式旗标仍然优先**，`--full-individual 0` 是唯一退出口。

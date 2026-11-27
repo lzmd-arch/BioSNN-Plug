@@ -66,7 +66,14 @@ out = {"inner": args.inner}
 
 
 def test_the_real_script_reports_the_known_case() -> None:
-    """真文件上的回归：`life_run.py` 的 `--homeostat-integral` 是这一类。"""
+    """真文件上的回归：`life_run.py` 的 `--edit-veto` 是这一类。
+
+    **原来的已知案例是 `--homeostat-integral`**（2026-11-19 的 PI 扫描事故）。
+    2026-11-28 复核：它现在经由 `switches = {"homeostat_i": float(args.homeostat_integral)}`
+    间接消费，而 `serialized()` 把"进字面量字典"判为记账 ⇒ 审计**看不见**它了。
+    这是审计的盲区（dict 中转），不是参数变成了无门控；所以回归案例换成同一类的
+    `--edit-veto`（只在权限开关打开时被读），盲区本身记在这里。
+    """
     src = (ROOT / "scripts" / "life_run.py").read_text(encoding="utf-8")
     out = audit_gated_reads(ast.parse(src), "scripts/life_run.py")
-    assert any("--homeostat-integral" in r for r in out), out
+    assert any("--edit-veto" in r for r in out), out

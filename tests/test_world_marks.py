@@ -38,3 +38,21 @@ def test_own_symbols_clamps_and_handles_nan():
 
     assert own_symbols([-5.0, 99.0], scale=1.0) == "0f"
     assert own_symbols([float("nan")], scale=1.0) == "0"
+
+
+def test_sleep_request_is_isolated_per_individual(tmp_path):
+    """**回归（2026-11-28）**：`sleep/` 是世界目录，所有个体共用。
+
+    修前：别人在纪元 539 写的一条请求会把纪元 0 的新个体按到 549
+    （实测冒烟 6 个纪元全是 sleeping）。修后：只认带自己 `individual` 的请求。
+    """
+    wm.request_sleep(tmp_path, 539, 10, "other-individual")
+    assert wm.sleep_request(tmp_path, 0, "mine") == 0
+    wm.request_sleep(tmp_path, 3, 10, "mine")
+    assert wm.sleep_request(tmp_path, 3, "mine") == 13
+    assert wm.sleep_request(tmp_path, 3, "other-individual") == 549
+    # 没有 individual 字段的老档不认（宁可少睡，也不被别人按住）
+    (tmp_path / "sleep" / "7.json").write_text('{"epoch": 7, "epochs": 99}', encoding="utf-8")
+    # 7 号只在 now∈[5,9] 的窗内有效；这里 now=7 正好在窗内——
+    # 若老档被认，返回值会是 106，修后应为 0（自己那条已出窗）
+    assert wm.sleep_request(tmp_path, 7, "mine") == 0
