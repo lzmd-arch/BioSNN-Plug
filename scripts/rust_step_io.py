@@ -253,6 +253,14 @@ def pack_p337(
     blob += struct.pack("<I", int(_ca.size))
     blob += _ca.tobytes()
     # **v10：复值引擎**（cos/sin 由 torch 预计算，逐位）
+    # **v12：慢层**（2026-11-28）：前 n_slow 个神经元的 τ 已在 leak 里，这里只传计数与偏置
+    # v13：外加 `g_inh`（全局抑制强度）
+    blob += struct.pack(
+        "<Iff",
+        int(scal.get("n_slow", 0)),
+        float(np.float32(scal.get("slow_bias", 0.0))),
+        float(np.float32(scal.get("g_inh", 0.0))),
+    )
     blob += struct.pack("<I", 1 if complex_cfg is not None else 0)
     if complex_cfg is not None:
         _cwx, _swx = complex_cfg

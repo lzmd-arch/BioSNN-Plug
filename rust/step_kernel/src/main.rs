@@ -102,6 +102,11 @@ struct Session {
     basin_pi: f32,
     // **v9：外置驱动**
     cur_add: Vec<f32>,
+    // **v12：慢层**
+    n_slow: usize,
+    slow_bias: f32,
+    // **v13：全局抑制**
+    g_inh: f32,
     // **v10：复值引擎**
     complex_on: bool,
     cwx: Vec<f32>,
@@ -112,6 +117,7 @@ struct Session {
     rec_y: Vec<f32>,
     // 复用缓冲：避免每步分配
     gfac: Vec<f32>,
+    pmean: Vec<f32>,
     rec: Vec<f32>,
     psum: Vec<f32>,
     phk: Vec<f32>,
@@ -195,6 +201,12 @@ impl Session {
         o += 4;
         let cur_add = rv_f32(a, o, ca_len);
         o += ca_len * 4;
+        let n_slow = rd_u32(a, o) as usize;
+        o += 4;
+        let slow_bias = rd_f32(a, o);
+        o += 4;
+        let g_inh = rd_f32(a, o);
+        o += 4;
         // **v10**：复值引擎（ω 的 cos/sin 由 Python 预计算）
         let complex_on = rd_u32(a, o) != 0;
         o += 4;
@@ -335,6 +347,9 @@ impl Session {
             basin_depth,
             basin_pi,
             cur_add,
+            n_slow,
+            slow_bias,
+            g_inh,
             complex_on,
             cwx,
             swx,
@@ -343,6 +358,7 @@ impl Session {
             py,
             rec_y: vec![0.0; bn],
             gfac: vec![0.0; bn],
+            pmean: vec![0.0; b],
             rec: vec![0.0; bn],
             psum: vec![0.0; b * nk],
             phk: vec![0.0; b * nk],
@@ -413,6 +429,9 @@ impl Session {
             basin_depth,
             basin_pi,
             cur_add,
+            n_slow,
+            slow_bias,
+            g_inh,
             complex_on,
             cwx,
             swx,
@@ -421,6 +440,7 @@ impl Session {
             py,
             rec_y,
             gfac,
+            pmean,
             rec,
             psum,
             phk,
@@ -438,8 +458,13 @@ impl Session {
         let glia_mode = *glia_mode;
         let use_glia = glia_gain > 0.0;
         let use_noise = noise_sigma != 0.0;
-        let use_bio =
-            use_glia || use_noise || *basin_depth > 0.0 || !cur_add.is_empty() || *complex_on;
+        let use_bio = use_glia
+            || *g_inh != 0.0
+            || use_noise
+            || *basin_depth > 0.0
+            || !cur_add.is_empty()
+            || *complex_on
+            || *n_slow > 0;
         // **v6 卷积场**：环面上的高斯平滑（核在 Python 里算好），`cur += g·(z − smooth)`
         let conv_on = *conv_gain != 0.0 && *conv_r > 0 && {
             let side = (n as f64).sqrt().round() as usize;
@@ -544,11 +569,31 @@ impl Session {
                     fat[j] = fat_rho * fat[j] + om_fat * phk[j];
                 }
             }
+            // **逐池发放的批内均值**（`phk.mean(1)`）——全局抑制用，注意**不是** `fsum`（那是 fat）
+            for bb in 0..b {
+                let mut s2 = 0.0f32;
+                for k in 0..nk {
+                    s2 += phk[bb * nk + k];
+                }
+                pmean[bb] = s2 * (1.0f32 / nk as f32);
+            }
             let mut acc = 0.0f32;
             for j in 0..b * nk {
                 acc += phk[j];
             }
-            let phi_g = acc * inv_bk;
+            // **慢层不进共模**：`run_spont` 是 `phi_g = z[:, n_slow:].mean()`，
+            // 但 `phk`（逐池发放）**仍含慢层**——两件事，别一起改。
+            let phi_g = if *n_slow > 0 {
+                let mut a2 = 0.0f32;
+                for bb in 0..b {
+                    for i in *n_slow..n {
+                        a2 += zf[bb * n + i];
+                    }
+                }
+                a2 / ((b * (n - *n_slow)) as f32)
+            } else {
+                acc * inv_bk
+            };
             for bb in 0..b {
                 let mut s = 0.0f32;
                 for k in 0..nk {
@@ -708,6 +753,14 @@ impl Session {
                             base
                         }
                     };
+                    // **全局抑制**（v13）：`cur += g_inh·(phk_k − mean_k)`
+                    if *g_inh != 0.0 {
+                        c = c + *g_inh * (phk[bb * nk + k] - pmean[bb]);
+                    }
+                    // 慢层偏置在**池项之前**（`run_spont` 的顺序）
+                    if *n_slow > 0 && i < *n_slow && *slow_bias != 0.0 {
+                        c = c + *slow_bias;
+                    }
                     if pfat > 0.0 {
                         c = c - pfat * fat[bb * nk + k];
                     }
@@ -823,7 +876,8 @@ fn hist_offset(a: &[u8]) -> usize {
     // 布局：148 + k2²×4（卷积核结束）→ 多井 2×f32 → ca_len(u32) → cur_add
     let ca_len = rd_u32(a, 156 + k2 * k2 * 4) as usize;
     // v10：复值引擎 —— complex_on(4) + cwx(n) + swx(n) + w(bn) + px(bn) + py(bn)
-    let cx_off = 160 + k2 * k2 * 4 + ca_len * 4;
+    // v12/13：慢层 n_slow(u32) + slow_bias(f32) + g_inh(f32)
+    let cx_off = 172 + k2 * k2 * 4 + ca_len * 4;
     let cx_on = rd_u32(a, cx_off) != 0;
     let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
     cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4

@@ -269,7 +269,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             cfg["seed"],
             n,
             cfg.get("hetero_tau", 0.0),
-            cfg.get("n_slow", 0),
+            int(round(float(cfg.get("slow_frac", 0.0)) * n)),
             cfg.get("slow_tau", 500.0),
         )
     if state is None:
@@ -317,6 +317,10 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "ref_mode": int(cfg["ref_mode"]),
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
+        # **v12 慢层**
+        "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+        "slow_bias": float(cfg.get("slow_bias", 0.0)),
+        "g_inh": float(cfg.get("g_inh", 0.0)),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     # **噪声由 Python 生成**（v5）：内核里没有 RNG，也不需要。
@@ -481,7 +485,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
             cfg["seed"],
             n,
             cfg.get("hetero_tau", 0.0),
-            cfg.get("n_slow", 0),
+            int(round(float(cfg.get("slow_frac", 0.0)) * n)),
             cfg.get("slow_tau", 500.0),
         )
     if state is None:
@@ -526,6 +530,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         # `eta_gain >= 0` ⇒ 自发期 cur 也乘增益；更新率 `eta_hist` 见下（Python 侧）
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
+        # **v12 慢层**
+        "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+        "slow_bias": float(cfg.get("slow_bias", 0.0)),
+        "g_inh": float(cfg.get("g_inh", 0.0)),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     snaps_in: list[np.ndarray] = []

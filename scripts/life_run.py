@@ -686,6 +686,11 @@ def _hybrid_epoch(
     near_aniso: float = 0.0,
     cur_add=None,
     omega=None,
+    slow_frac: float = 0.0,
+    slow_tau: float = 500.0,
+    slow_bias: float = 0.0,
+    g_inh: float = 0.0,
+    theta: float = 0.5,
     v_start,
     record_len,
     return_state,
@@ -719,7 +724,7 @@ def _hybrid_epoch(
         "scale": float(scale),
         "gf": float(gf),
         "g_local": float(g_local),
-        "theta": 0.5,
+        "theta": float(theta),
         "reset": float(reset),
         "r": float(r),
         "rho": float(rho),
@@ -760,6 +765,11 @@ def _hybrid_epoch(
     # **上一纪元的膜电位要接回来**（2026-11-28 修）：以前 `v_start` 被静默丢掉，
     # 于是每个纪元都从零开始——读数逐纪元完全相同，长跑里根本看不出来。
     cfg["v_start"] = None if v_start is None else v_start.detach().to("cpu").numpy()
+    # **v12 慢层**：τ 由 make_leak 给，逻辑在内核里
+    cfg["slow_frac"] = float(slow_frac)
+    cfg["slow_tau"] = float(slow_tau)
+    cfg["slow_bias"] = float(slow_bias)
+    cfg["g_inh"] = float(g_inh)
     # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
     if omega is not None:
         cfg["omega"] = np.asarray(omega.detach().to("cpu", torch.float32).numpy(), np.float32)
@@ -5791,6 +5801,12 @@ def main() -> int:
                     near_aniso=float(_aniso),
                     cur_add=sleeve_drive,
                     omega=_omega,
+                    slow_frac=float(getattr(args, "slow_frac", 0.0)),
+                    slow_tau=float(getattr(args, "slow_tau", 500.0)),
+                    slow_bias=float(getattr(args, "slow_bias", 0.0)),
+                    g_inh=float(g_inh_eff),
+                    # **theta 必须与 py 路径同源**：`args.theta × theta 恒温器`
+                    theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5809,6 +5825,8 @@ def main() -> int:
                         or float(args.drive_freq) != 0.0,
                         # **cur_add 已进内核**（v9）：sleeve 的常数驱动逐纪元传进去
                         "cur_add": False,
+                        # **慢层已进内核**（v12）；但 `slow_isolated != 0`（接线重排）还没做
+                        "slow_isolated": int(getattr(args, "slow_isolated", 0)) != 0,
                         # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式
                         # `sinf_poly`（SLEEF 与 libm 差 1 ulp，逐位永远对不上）
                         "basin": False,
@@ -5857,6 +5875,13 @@ def main() -> int:
                         net = (net[0], net[1], net[2], net[3].clamp_(0, _K_now - 1))
                 except Exception as _ge:
                     print(f"  索引护栏失败（{type(_ge).__name__}: {_ge}）")
+                if __import__("os").environ.get("QS_HYBRID_DEBUG"):
+                    print(
+                        f"  [cmp] beta={beta_eff:.4f} g_inh={g_inh_eff:.4f} eta={_eta_run:.3f} "
+                        f"law={bool(law)} stdp={float(stdp_eff):.4f} th_hs={_th_hs:.4f} "
+                        f"scale={scale_eff:.5f} gf={g_field_eff:.5f} gloc={g_local_eff:.5f}",
+                        flush=True,
+                    )
                 _out_py = run_spont(
                     net_seed,
                     0.5,

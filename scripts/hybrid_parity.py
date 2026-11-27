@@ -59,6 +59,10 @@ def reference(
     basins=1.0,
     cur_add=None,
     omega=None,
+    slow_frac=0.0,
+    slow_tau=500.0,
+    slow_bias=0.0,
+    g_inh=0.0,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -71,7 +75,11 @@ def reference(
     f_target = 0.08
     w_in = w_in * scale
     pace = torch.from_numpy(make_pace(seed, n, 0.02, 0.5))
-    leak = torch.from_numpy(make_leak(seed, n, hetero_tau))
+    _n_slow = round(float(slow_frac) * n) if slow_frac > 0.0 else 0
+    _slow_mask = torch.zeros(n)
+    if _n_slow > 0:
+        _slow_mask[:_n_slow] = 1.0
+    leak = torch.from_numpy(make_leak(seed, n, hetero_tau, _n_slow, slow_tau))
     counts = torch.bincount(pid, minlength=K).float().clamp(min=1.0)
     onehot = torch.zeros(n, K)
     onehot[torch.arange(n), pid] = 1.0 / counts[pid]
@@ -117,7 +125,7 @@ def reference(
         phk = z @ onehot
         if pfat > 0.0 or pcross > 0.0:
             fat = fat_rho * fat + (1.0 - fat_rho) * phk
-        phi_g = phk.mean()
+        phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
         loc = phi_g if near_idx is None else z[:, near_idx].mean(2)
         fld = phk[:, pid] if (field_scope == "pool" and K > 1) else phi_g
         if tok is None:
@@ -130,6 +138,12 @@ def reference(
             if _gfac is not None and glia_mode == 1:
                 _syn = _syn * _gfac
             cur = _syn - gf * (f_run / f_target) * fld - g_local * (f_run / f_target) * loc
+        if g_inh != 0.0:
+            cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        if _n_slow > 0 and slow_bias != 0.0:
+            # **只加在慢层神经元上**；用 0/1 掩码而不是切片，因为自发期的 `cur` 是 1-D
+            # （`x + 0.0` 逐位等于 `x`，所以快层不受影响）
+            cur = cur + slow_bias * _slow_mask
         if pfat > 0.0:
             cur = cur - pfat * fat[:, pid]
         if pcross > 0.0:
@@ -239,6 +253,10 @@ def case(
     near_r=0,
     cur_add=None,
     omega=None,
+    slow_frac=0.0,
+    slow_tau=500.0,
+    slow_bias=0.0,
+    g_inh=0.0,
 ):
     net = M.build_pools(seed, "cpu", K)
     if near_r:
@@ -266,6 +284,8 @@ def case(
         kw.update(cur_add=torch.from_numpy(np.ascontiguousarray(cur_add, np.float32)))
     if omega is not None:
         kw.update(omega=torch.as_tensor(np.asarray(omega, np.float32)))
+    if slow_frac > 0.0:
+        kw.update(slow_frac=slow_frac, slow_tau=slow_tau, slow_bias=slow_bias)
     if conv_gain != 0.0 and conv_radius > 0:
         kw.update(conv_radius=conv_radius, conv_gain=conv_gain)
     if basin_depth > 0.0:
@@ -290,7 +310,7 @@ def case(
         K,
         scope,
         0.0,
-        0.0,
+        g_inh,
         eta_gain,
         t_spont=TS,
         record_len=TS,
@@ -306,7 +326,7 @@ def case(
         K,
         scope,
         0.0,
-        0.0,
+        g_inh,
         eta_gain,
         t_spont=TS,
         record_len=TI,
@@ -334,6 +354,10 @@ def case(
         near_idx=near_idx,
         cur_add=cur_add,
         omega=omega,
+        slow_frac=slow_frac,
+        slow_tau=slow_tau,
+        slow_bias=slow_bias,
+        g_inh=g_inh,
         scale=scale,
         K=K,
         noise_sigma=noise_sigma,
@@ -386,6 +410,10 @@ def case(
         cfg["near_idx"] = np.ascontiguousarray(near_idx.numpy(), np.uint32)
     if omega is not None:
         cfg["omega"] = np.asarray(omega, np.float32)
+    cfg["slow_frac"] = float(slow_frac)
+    cfg["slow_tau"] = float(slow_tau)
+    cfg["slow_bias"] = float(slow_bias)
+    cfg["g_inh"] = float(g_inh)
     out = run_epoch(net, hist, cfg)
     st = out["state"]
     bits = lambda a, b: np.array_equal(np.asarray(a).view(np.uint32), np.asarray(b).view(np.uint32))
@@ -417,6 +445,13 @@ CASES = [
     ("V1 卷积 r=1 高通", dict(conv_radius=1, conv_gain=-0.27)),
     ("B1 多井 depth=0.15", dict(basin_depth=0.15, basins=2.0)),
     ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
+    ("S1 慢层 8%", dict(slow_frac=0.08, slow_tau=20.0, slow_bias=0.1)),
+    ("I1 全局抑制 g_inh=0.3", dict(g_inh=0.3, pown=0.4)),
+    ("I2 全局抑制 + 慢层", dict(g_inh=0.2, slow_frac=0.05, slow_tau=10.0)),
+    (
+        "S2 慢层 + 池项 + 噪声",
+        dict(slow_frac=0.05, slow_tau=8.0, slow_bias=-0.2, pown=0.4, noise_sigma=0.03),
+    ),
     (
         "X1 复值引擎 ω=0.02",
         dict(omega=torch.randn(1024, generator=torch.Generator().manual_seed(3)).numpy() * 0.02),
@@ -438,6 +473,8 @@ CASES = [
         ),
     ),
     ("T1 长自发期 TS=64 + 增益", dict(TS=64, eta_gain=2.0, pown=0.4)),
+    ("T3 长自发期 TS=512（life_run 工作点）", dict(TS=512, eta_gain=2.0, pown=0.4, pfat=0.3)),
+    ("T4 长输入 TI=512（life_run 的工作点）", dict(TI=512, TS=8, eta_gain=2.0)),
     ("T2 长自发期 TS=64 + 噪声", dict(TS=64, noise_sigma=0.05, eta_gain=2.0)),
     ("L2 索引局部场 + eta + 池项", dict(g_local=0.4, near_r=6, eta_gain=2.0, pown=0.4)),
     (
