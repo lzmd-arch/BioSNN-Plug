@@ -222,6 +222,8 @@ def reference(
         dict(
             v=v.reshape(-1).numpy(),
             w=(wv.reshape(-1).numpy() if wv is not None else None),
+            px=(px_s.reshape(-1).numpy() if px_s is not None else None),
+            py=(py_s.reshape(-1).numpy() if py_s is not None else None),
             ref=rf.reshape(-1).numpy(),
             thr=thr.reshape(-1).numpy(),
             f_run=f_run,
