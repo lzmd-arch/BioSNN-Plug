@@ -2249,6 +2249,13 @@ def main() -> int:
         "她永远不直接改我们的盘。",
     )
     ap.add_argument(
+        "--survive-ceiling",
+        type=float,
+        default=-1.0,
+        help="**生存护栏**：发放上限。-1=关；0=自动（她的终止门槛−0.05）；>0=绝对值。"
+        "超过时把输入尺度乘存活因子（×0.92/次，恢复 1%/纪元，下限 0.3）",
+    )
+    ap.add_argument(
         "--full-individual",
         type=int,
         default=1,
@@ -2610,6 +2617,7 @@ def main() -> int:
             "edit_unmoved_eps": 0.01,
             "rsi_holdout": 0.2,
             "rsi_holdout_epochs": 20,
+            "survive_ceiling": 0.0,
         }
         _toks = list(_sys.argv[1:])
         _injected = {}
@@ -3357,6 +3365,8 @@ def main() -> int:
     # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
     edit_pending: dict | None = None
     holdout_pending: dict | None = None  # RSI 留出验收：待复核的那一次改写
+    _surv_mult = 1.0  # 生存护栏乘子（1.0 = 不介入）
+    surv_log: list[dict] = []
     holdout_log: list[dict] = []
     edit_hist: list[tuple] = []  # (epoch, 是否成功, |ΔD|) —— RSI 读数用
     edit_blacklist: set = set()
@@ -4322,6 +4332,8 @@ def main() -> int:
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
+            "surv_log": surv_log[-200:],
+            "surv_mult": round(float(_surv_mult), 4),
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
@@ -5537,7 +5549,7 @@ def main() -> int:
             _parity_n = int(getattr(args, "engine_parity", 0))
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
-                scale_eff = scale_eff * float(_rescue_scale_mult)
+                scale_eff = scale_eff * float(_rescue_scale_mult) * float(_surv_mult)
                 # **索引护栏**（2026-11-26）：写回/结构编辑之后 `pre`/`pid` 可能越界——
                 # 台账里 `f629b47e` 与今天的 100 纪元臂都是 `CUDA device-side assert`（index out of bounds）。
                 # 这里**每纪元**校验并夹紧，越界时打印纪元与范围，不让它把进程打死。
@@ -7394,6 +7406,33 @@ def main() -> int:
         _recent_fire.append(float(last_firing) if isinstance(last_firing, (int, float)) else 0.0)
         if len(_recent_fire) > 20:
             _recent_fire.pop(0)
+        # **生存护栏**（2026-11-28）：发放不许越过「她自己的终止门槛 − 0.05」。
+        _ceil = float(getattr(args, "survive_ceiling", -1.0))
+        if _ceil >= 0.0:
+            _ceil_abs = (
+                _ceil
+                if _ceil > 0.0
+                else (
+                    max(0.05, float(term_org["seizure_threshold"]) - 0.05)
+                    if term_org is not None
+                    else 0.20
+                )
+            )
+            _f_now_s = float(last_firing) if isinstance(last_firing, (int, float)) else 0.0
+            if _f_now_s > _ceil_abs:
+                _surv_mult = max(0.3, _surv_mult * 0.92)
+                surv_log.append(
+                    {
+                        "epoch": absep,
+                        "firing": round(_f_now_s, 4),
+                        "ceiling": round(_ceil_abs, 3),
+                        "mult": round(_surv_mult, 3),
+                    }
+                )
+                if len(surv_log) > 200:
+                    del surv_log[:-200]
+            else:
+                _surv_mult = min(1.0, _surv_mult * 1.01)
         # **RSI 留出复核**：到点用当前 D 算一次 ΔD（与即时裁决无关）
         if holdout_pending is not None and absep - int(holdout_pending["epoch"]) >= int(
             getattr(args, "rsi_holdout_epochs", 20)
@@ -8527,6 +8566,8 @@ def main() -> int:
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
+            "surv_log": surv_log[-200:],
+            "surv_mult": round(float(_surv_mult), 4),
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
