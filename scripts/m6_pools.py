@@ -332,6 +332,7 @@ def run_spont(
     v_init: str = "zeros",
     # **只读调试出口**（2026-11-28）：给了 list 就逐步 append `v`。默认 None ⇒ 主路径逐位不变。
     debug_trace: list | None = None,
+    debug_trace_z: list | None = None,
     # **自适应基线（B 方案，2026-11-23）**：每个神经元减掉自己**输入驱动**的慢均值，
     # 让驱动只保留相对近期水平的变化（"输入永远是新的"）。0 = 关 ⇒ 旧路径逐位不变。
     adapt_base: float = 0.0,
@@ -1045,6 +1046,8 @@ def run_spont(
         v, z = nv, nz
         if debug_trace is not None:
             debug_trace.append(v.detach().clone())
+        if debug_trace_z is not None:
+            debug_trace_z.append(z.detach().clone())
         v = _inv_apply(t, v)
         if float(inv_eta_n) > 0.0 and _inv_res is not None:
             # **I-2n（2026-11-25）**：两个因子各自按**本步幅度**归一 ⇒ 信号与活动强度解耦。
@@ -1488,6 +1491,8 @@ def run_spont(
         v, z = nv, nz
         if debug_trace is not None:
             debug_trace.append(v.detach().clone())
+        if debug_trace_z is not None:
+            debug_trace_z.append(z.detach().clone())
         v = _inv_apply(t, v)
         if float(inv_eta_n) > 0.0 and _inv_res is not None:
             # **I-2n（2026-11-25）**：两个因子各自按**本步幅度**归一 ⇒ 信号与活动强度解耦。
