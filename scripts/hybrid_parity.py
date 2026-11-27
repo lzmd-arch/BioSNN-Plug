@@ -57,6 +57,7 @@ def reference(
     conv_gain=0.0,
     basin_depth=0.0,
     basins=1.0,
+    cur_add=None,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -140,6 +141,8 @@ def reference(
                     _F.pad(z.view(b, 1, _side, _side), (_r, _r, _r, _r), mode="circular"), _kb
                 ).view(b, n)
                 cur = cur + conv_gain * (z - _sm)
+        if cur_add is not None:
+            cur = cur + cur_add
         if basin_depth > 0.0:
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
         nv = leak * v + cur + rec - z * reset
@@ -212,6 +215,7 @@ def case(
     basin_depth=0.0,
     basins=1.0,
     near_r=0,
+    cur_add=None,
 ):
     net = M.build_pools(seed, "cpu", K)
     if near_r:
@@ -235,6 +239,8 @@ def case(
         # **v5**：run_spont 也要拿到同一组噪声/胶质参数（否则对拍的是两套动力学）
         noise_sigma=noise_sigma,
     )
+    if cur_add is not None:
+        kw.update(cur_add=torch.from_numpy(np.ascontiguousarray(cur_add, np.float32)))
     if conv_gain != 0.0 and conv_radius > 0:
         kw.update(conv_radius=conv_radius, conv_gain=conv_gain)
     if basin_depth > 0.0:
@@ -301,6 +307,7 @@ def case(
         ref_mode=ref_mode,
         eta_gain=eta_gain,
         near_idx=near_idx,
+        cur_add=cur_add,
         scale=scale,
         K=K,
         noise_sigma=noise_sigma,
@@ -337,6 +344,7 @@ def case(
         field_scope=scope,
         eta_gain=eta_gain,
         near_idx=near_idx,
+        cur_add=cur_add,
         # **v5**
         noise_sigma=noise_sigma,
         glia_gain=glia_gain,
@@ -381,6 +389,13 @@ CASES = [
     ("V1 卷积 r=1 高通", dict(conv_radius=1, conv_gain=-0.27)),
     ("B1 多井 depth=0.15", dict(basin_depth=0.15, basins=2.0)),
     ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
+    (
+        "CA1 外置驱动 cur_add",
+        dict(
+            B=8,
+            cur_add=torch.rand(8, 1024, generator=torch.Generator().manual_seed(5)).numpy() - 0.5,
+        ),
+    ),
     ("T1 长自发期 TS=64 + 增益", dict(TS=64, eta_gain=2.0, pown=0.4)),
     ("T2 长自发期 TS=64 + 噪声", dict(TS=64, noise_sigma=0.05, eta_gain=2.0)),
     ("L2 索引局部场 + eta + 池项", dict(g_local=0.4, near_r=6, eta_gain=2.0, pown=0.4)),

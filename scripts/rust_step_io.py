@@ -162,6 +162,7 @@ def pack_p337(
     noise=None,
     conv: tuple[float, int, np.ndarray] | None = None,
     basin: tuple[float, float] | None = None,
+    cur_add=None,
 ) -> bytes:
     """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。
 
@@ -242,6 +243,10 @@ def pack_p337(
         (0.0, 0.0) if basin is None else (float(np.float32(basin[0])), float(np.float32(basin[1])))
     )
     blob += struct.pack("<ff", _b_depth, _b_pi)
+    # **v9：外置驱动 `cur_add`**（sleeve）：每步加到 cur 上的常数电流（bn 个 f32）
+    _ca = np.zeros(0, np.float32) if cur_add is None else np.ascontiguousarray(cur_add, np.float32).reshape(-1)
+    blob += struct.pack("<I", int(_ca.size))
+    blob += _ca.tobytes()
     for key, dt in (
         ("leak", np.float32),
         ("v", np.float32),

@@ -81,6 +81,8 @@ struct Session {
     // **v7：多井**
     basin_depth: f32,
     basin_pi: f32,
+    // **v9：外置驱动**
+    cur_add: Vec<f32>,
     // 复用缓冲：避免每步分配
     gfac: Vec<f32>,
     rec: Vec<f32>,
@@ -162,6 +164,10 @@ impl Session {
         o += 4;
         let basin_pi = rd_f32(a, o);
         o += 4;
+        let ca_len = rd_u32(a, o) as usize;
+        o += 4;
+        let cur_add = rv_f32(a, o, ca_len);
+        o += ca_len * 4;
 
         let leak = rv_f32(a, o, n);
         o += n * 4;
@@ -283,6 +289,7 @@ impl Session {
             conv_sm: vec![0.0; bn],
             basin_depth,
             basin_pi,
+            cur_add,
             gfac: vec![0.0; bn],
             rec: vec![0.0; bn],
             psum: vec![0.0; b * nk],
@@ -353,6 +360,7 @@ impl Session {
             conv_sm,
             basin_depth,
             basin_pi,
+            cur_add,
             gfac,
             rec,
             psum,
@@ -371,7 +379,7 @@ impl Session {
         let glia_mode = *glia_mode;
         let use_glia = glia_gain > 0.0;
         let use_noise = noise_sigma != 0.0;
-        let use_bio = use_glia || use_noise || *basin_depth > 0.0;
+        let use_bio = use_glia || use_noise || *basin_depth > 0.0 || !cur_add.is_empty();
         // **v6 卷积场**：环面上的高斯平滑（核在 Python 里算好），`cur += g·(z − smooth)`
         let conv_on = *conv_gain != 0.0 && *conv_r > 0 && {
             let side = (n as f64).sqrt().round() as usize;
@@ -633,13 +641,18 @@ impl Session {
                     if pown > 0.0 {
                         c = c - pown * phk[bb * nk + k];
                     }
-                    if conv_on {
-                        c = c + conv_gain * (zf[idx] - conv_sm[idx]);
+                    // **顺序照抄 `run_spont`**（2026-11-28）：池项 → cur_add → 多井 → 卷积。
+                    // 浮点加法不满足结合律，顺序错了就不是逐位。
+                    if !cur_add.is_empty() {
+                        c = c + cur_add[idx];
                     }
                     if *basin_depth > 0.0 {
                         // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
                         // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
                         c = c - *basin_depth * (((*basin_pi * v[idx]) as f64).sin() as f32);
+                    }
+                    if conv_on {
+                        c = c + conv_gain * (zf[idx] - conv_sm[idx]);
                     }
                     let nv_raw = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
                     // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
@@ -712,10 +725,12 @@ fn hist_offset(a: &[u8]) -> usize {
     let vocab = rd_u32(a, 20) as usize;
     let bn = b * n;
     // leak(n) + v/ref/thr(3×bn) + z(bn) + gain(n) + **g_slow(bn, v5)** + w_in(vocab×n)
-    // 头：120 + v5 的 4×f32+u32(20) + v6 的 f32+u32(8) + 核 (2r+1)²×4 = **148 + k²×4**
+    // 头：120 + v5(20) + v6(8) + 核(2r+1)²×4 + v7 的多井(8) + v9 的 cur_add(4+bn×4)
     let r = rd_u32(a, 144) as usize;
     let k2 = 2 * r + 1;
-    156 + k2 * k2 * 4 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
+    // 布局：148 + k2²×4（卷积核结束）→ 多井 2×f32 → ca_len(u32) → cur_add
+    let ca_len = rd_u32(a, 156 + k2 * k2 * 4) as usize;
+    160 + k2 * k2 * 4 + ca_len * 4 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
 }
 
 /// 一次进、一次出（含状态），并**把跑完的会话交回去**（常驻模式要接着用它）。

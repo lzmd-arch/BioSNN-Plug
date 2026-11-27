@@ -684,6 +684,7 @@ def _hybrid_epoch(
     conv_gain: float = 0.0,
     near_radius: int = 32,
     near_aniso: float = 0.0,
+    cur_add=None,
     v_start,
     record_len,
     return_state,
@@ -758,6 +759,9 @@ def _hybrid_epoch(
     # **上一纪元的膜电位要接回来**（2026-11-28 修）：以前 `v_start` 被静默丢掉，
     # 于是每个纪元都从零开始——读数逐纪元完全相同，长跑里根本看不出来。
     cfg["v_start"] = None if v_start is None else v_start.detach().to("cpu").numpy()
+    # **v9 外置驱动**（sleeve）：常数电流，逐纪元重算
+    if cur_add is not None:
+        cfg["cur_add"] = cur_add.detach().to("cpu", torch.float32).numpy()
     globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
         _keys = (
@@ -5777,6 +5781,7 @@ def main() -> int:
                     conv_gain=float(args.conv_gain),
                     near_radius=int(radius_eff),
                     near_aniso=float(_aniso),
+                    cur_add=sleeve_drive,
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5792,7 +5797,8 @@ def main() -> int:
                         "drive": float(args.drive_amp) != 0.0
                         or int(args.drive_noise) != 0
                         or float(args.drive_freq) != 0.0,
-                        "cur_add": sleeve_drive is not None,
+                        # **cur_add 已进内核**（v9）：sleeve 的常数驱动逐纪元传进去
+                        "cur_add": False,
                         "basin": float(basin_depth) != 0.0,
                         # **噪声已进内核**（v5，2026-11-28）：由 Python 生成、内核只做乘加。
                         # glia_mode=2 仍未实现（torch 那边会把 leak 广播成 (B,N) 再永久改写）。

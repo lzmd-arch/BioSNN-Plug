@@ -340,6 +340,15 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     basin_cfg = None
     if _b_depth > 0.0:
         basin_cfg = (_b_depth, math.pi * float(cfg.get("basins", 1.0)))
+    # **v9 外置驱动**：`cur_add` 是每步加在 cur 上的常数（bn 个 f32）
+    _cur_add = cfg.get("cur_add")
+    cur_add_cfg = None if _cur_add is None else np.asarray(_cur_add, np.float32).reshape(-1)
+    if cur_add_cfg is not None:
+        if cur_add_cfg.size == n:
+            # sleeve 的驱动是**逐神经元**的（n），run_spont 里按 (B,N) 广播
+            cur_add_cfg = np.tile(cur_add_cfg, b)
+        if cur_add_cfg.size != bn:
+            raise SystemExit(f"[hybrid] cur_add 长度 {cur_add_cfg.size} ≠ bn {bn}")
     glia_cfg = (
         (
             float(cfg.get("glia_gain", 0.0)),
@@ -386,6 +395,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     noise=noise_seg,
                     conv=conv_cfg,
                     basin=basin_cfg,
+                    cur_add=cur_add_cfg,
                 )
                 out = proc.setup(blob)
                 snaps = (
