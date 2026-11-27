@@ -12,8 +12,8 @@
 from __future__ import annotations
 
 import atexit
-import math
 import contextlib
+import math
 import os
 import subprocess
 import sys

@@ -137,7 +137,7 @@ def main() -> int:
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# 器审计：**全部 %d 个器**的接线（SiG6 + SiG7 + SiG8）" % len(rows),
+        f"# 器审计：**全部 {len(rows)} 个器**的接线（SiG6 + SiG7 + SiG8）",
         "",
         f"共 {len(rows)} 个器（53 主器 + 53 调控器 + SiG6 + SiG7 + SiG8 20）；"
         f"**死旋钮 {len(inert)} 个**。",

@@ -160,7 +160,7 @@ def pack_p337(
     glia: tuple[float, float, float, int] | None = None,
     noise_sigma: float = 0.0,
     noise=None,
-    conv: tuple[float, int, "np.ndarray"] | None = None,
+    conv: tuple[float, int, np.ndarray] | None = None,
     basin: tuple[float, float] | None = None,
 ) -> bytes:
     """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。

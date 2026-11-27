@@ -129,7 +129,7 @@ def reference(
             # 与 run_spont 同一段：环面高斯平滑 ⇒ `cur += g·(z − smooth)`
             import torch.nn.functional as _F
 
-            _side = int(round(n**0.5))
+            _side = round(n**0.5)
             if _side * _side == n:
                 _r = max(1, int(conv_radius))
                 _ax = torch.arange(-_r, _r + 1).float()
@@ -211,8 +211,13 @@ def case(
     conv_gain=0.0,
     basin_depth=0.0,
     basins=1.0,
+    near_r=0,
 ):
     net = M.build_pools(seed, "cpu", K)
+    if near_r:
+        from scripts.hybrid_engine import make_near_idx
+
+        near_idx = torch.from_numpy(make_near_idx(int(near_r), int(M.L), 0.0))
     hist = torch.randint(0, M.V, (B, TI), generator=torch.Generator().manual_seed(7))
     kw = dict(
         hist_in=hist,
@@ -234,6 +239,9 @@ def case(
         kw.update(conv_radius=conv_radius, conv_gain=conv_gain)
     if basin_depth > 0.0:
         kw.update(basin_depth=basin_depth, basins=basins)
+    if near_r:
+        # `run_spont` 内部按 `field_radius < L` 自己建邻域表 ⇒ 半径必须一起给
+        kw.update(field_radius=int(near_r))
     if glia_gain > 0.0:
         kw.update(
             glia_gain=glia_gain,
@@ -328,6 +336,7 @@ def case(
         hetero_tau=hetero_tau,
         field_scope=scope,
         eta_gain=eta_gain,
+        near_idx=near_idx,
         # **v5**
         noise_sigma=noise_sigma,
         glia_gain=glia_gain,
@@ -339,6 +348,8 @@ def case(
         basin_depth=basin_depth,
         basins=basins,
     )
+    if near_idx is not None:
+        cfg["near_idx"] = np.ascontiguousarray(near_idx.numpy(), np.uint32)
     out = run_epoch(net, hist, cfg)
     st = out["state"]
     bits = lambda a, b: np.array_equal(np.asarray(a).view(np.uint32), np.asarray(b).view(np.uint32))
@@ -369,6 +380,8 @@ CASES = [
     # **v6：卷积场**
     ("V1 卷积 r=1 高通", dict(conv_radius=1, conv_gain=-0.27)),
     ("B1 多井 depth=0.15", dict(basin_depth=0.15, basins=2.0)),
+    ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
+    ("L2 索引局部场 + eta + 池项", dict(g_local=0.4, near_r=6, eta_gain=2.0, pown=0.4)),
     (
         "B2 多井 + 卷积 + 池项",
         dict(basin_depth=0.10, basins=3.0, conv_radius=1, conv_gain=-0.2, pown=0.4),

@@ -457,9 +457,13 @@ def run_spont(
     near_idx = None
     _fmat_c = None  # AMEND-23：局部场的复值副本（只在 field_phase=2 时建，避免每步转换）
     if field_radius < L:
-        if N > 4096:
-            # **大 N 走索引**：稠密 fmat 是 N×N，12K 神经元要 576 MB、构造临时量翻三倍。
-            # 索引版只存每个神经元的邻居下标（N × 邻域数），数值上是同一个均值。
+        # **局部场统一走索引**（2026-11-28）：原来 N ≤ 4096 用稠密 `fmat`（N×N）、
+        # 大 N 用索引。**两种写法在环面上数学等价**（行和处处相等 ⇒ fmat 就是邻居均值，
+        # 实测同一 z 上只差 ≤3e-8、179/8192 个元素），但稠密那条走 BLAS 分块，
+        # **无法与任何手写内核逐位对上**（Rust 移植的死结）。
+        # 统一成索引：省 4 MB×N²，模型只有一套数值身份，Rust 内核已有这条分支。
+        # 代价：历史档案的数值身份**变了一次**（≤1 ulp），台账已记。
+        if True:
             ii = torch.arange(N, device=dev)
             xi, yi = ii % L, ii // L
             r = int(field_radius)
@@ -673,10 +677,12 @@ def run_spont(
             if _cwx is not None:
                 rec_y = rec_y * gain.unsqueeze(0)
         # **全局与局部可以同时存在**：全局给长程相干，局部给空间分化
+        # **索引优先**（2026-11-28）：统一走索引之后 `fmat` 永远是 None，
+        # 而 `near_idx` 才是有值的那一个——旧写法会悄悄退回标量 phi_g。
         loc = (
-            phi_g
-            if fmat is None
-            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+            z[:, near_idx].mean(2)
+            if near_idx is not None
+            else (phi_g if fmat is None else z @ fmat)
         )
         # **状态门控**（用户 2026-11-17）：两种场按当前活动交替，不静态混合。
         # 高活动 ⇒ λ→1 ⇒ 走局部；低活动 ⇒ λ→0 ⇒ 走全局。
@@ -1103,10 +1109,12 @@ def run_spont(
         if pool_fat > 0.0 or pool_cross > 0.0:
             fat = pool_fat_rho * fat + (1.0 - pool_fat_rho) * phk
         phi_g = z[:, _n_slow:].mean() if _n_slow > 0 else phk.mean()
+        # **索引优先**（2026-11-28）：统一走索引之后 `fmat` 永远是 None，
+        # 而 `near_idx` 才是有值的那一个——旧写法会悄悄退回标量 phi_g。
         loc = (
-            phi_g
-            if fmat is None
-            else (z[:, near_idx].mean(2) if near_idx is not None else z @ fmat)
+            z[:, near_idx].mean(2)
+            if near_idx is not None
+            else (phi_g if fmat is None else z @ fmat)
         )
         if hormone_sweep > 0.0:
             # **自主节律**：锯齿波扫过两个 regime。

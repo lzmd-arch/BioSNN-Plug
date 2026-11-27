@@ -74,7 +74,7 @@ from scripts.genome_codec import (
 )
 from scripts.genome_history import HistoryAxis, fubini_study
 from scripts.hist_families import make_family_hist
-from scripts.m6_pools import T_LATE, L, build_pools, inv_diag, pool_rates, run_spont
+from scripts.m6_pools import T_LATE, build_pools, inv_diag, pool_rates, run_spont
 from scripts.qrng import BirthEntropy
 
 OUT = _pathlib.Path("sweep_results/life_run")
@@ -682,6 +682,8 @@ def _hybrid_epoch(
     glia_mode: int = 1,
     conv_radius: int = 0,
     conv_gain: float = 0.0,
+    near_radius: int = 32,
+    near_aniso: float = 0.0,
     v_start,
     record_len,
     return_state,
@@ -738,6 +740,15 @@ def _hybrid_epoch(
         "conv_radius": int(conv_radius),
         "conv_gain": float(conv_gain),
     }
+    # **索引式局部场**（2026-11-28）：与 `run_spont` 同一条路径——半径 < L 就建邻域表
+    import scripts.m6_pools as _mp_h
+
+    if int(near_radius) < int(_mp_h.L):
+        from scripts.hybrid_engine import make_near_idx as _mni
+
+        cfg["near_idx"] = np.ascontiguousarray(
+            _mni(int(near_radius), int(_mp_h.L), float(near_aniso)), np.uint32
+        )
     globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
         _keys = (
@@ -5752,6 +5763,8 @@ def main() -> int:
                     glia_mode=int(getattr(args, "glia_mode", 1)),
                     conv_radius=int(args.conv_radius),
                     conv_gain=float(args.conv_gain),
+                    near_radius=int(radius_eff),
+                    near_aniso=float(_aniso),
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5782,12 +5795,9 @@ def main() -> int:
                         # 局部场：`run_spont` 在 `N > 4096` 时 `fmat is None` 短路，
                         # `near_idx` 那一支不可达 ⇒ 实际是**标量** phi_g（内核支持）。
                         # 只有小格点（N ≤ 4096）走稠密 `z @ fmat`，那一支没进内核 ⇒ 拒绝。
-                        f"g_local_dense(r={int(radius_eff)}<L={int(L)},N={int(L) ** 2})": float(
-                            g_local_eff
-                        )
-                        != 0.0
-                        and int(radius_eff) < int(L)
-                        and int(L) * int(L) <= 4096,
+                        # **局部场已统一成索引式**（2026-11-28）：内核用 nidx 分支，
+                        # 与 run_spont 逐位对上（对拍 L1/L2）。
+                        "g_local": False,
                         "v_init": str(args.v_init) != "zeros" and carry_v is None,
                         "record_phase": str(args.record_phase) != "spont",
                         "latency": int(args.latency_readout) != 0,
