@@ -527,7 +527,11 @@ def run_spont(
     if omega is not None:
         _om = torch.as_tensor(omega, dtype=torch.float32, device=dev).reshape(-1)
         _cwx, _swx = torch.cos(_om), torch.sin(_om)
-        w = torch.zeros((B, N), device=dev) if w_start is None else w_start.to(dev).clone()
+        w = (
+            torch.zeros((B, N), device=dev)
+            if w_start is None or tuple(w_start.shape) != (B, N)
+            else w_start.to(dev).clone()
+        )  # 换档后尺寸不符 ⇒ 重置（2026-11-27）
         pxs = torch.zeros((B, N), device=dev)
         pys = torch.zeros((B, N), device=dev)
     # **逆元装置的相位分支**（设计 §5，默认关）：
@@ -1067,8 +1071,11 @@ def run_spont(
                 gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
 
-    if v0 is not None:
+    if v0 is not None and tuple(v0.shape) == tuple(v.shape):
         v = v0.clone()  # 吸引子计数用：绕过历史，直接给初值
+    elif v0 is not None:
+        # **换档后旧初值尺寸不符**（2026-11-27）：丢掉它，用本纪元刚跑出来的 v。
+        pass
     if v_add is not None:
         v = v + v_add  # 扰动（M10 用）：在输入停止的那一刻加
 
