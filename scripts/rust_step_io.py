@@ -244,7 +244,11 @@ def pack_p337(
     )
     blob += struct.pack("<ff", _b_depth, _b_pi)
     # **v9：外置驱动 `cur_add`**（sleeve）：每步加到 cur 上的常数电流（bn 个 f32）
-    _ca = np.zeros(0, np.float32) if cur_add is None else np.ascontiguousarray(cur_add, np.float32).reshape(-1)
+    _ca = (
+        np.zeros(0, np.float32)
+        if cur_add is None
+        else np.ascontiguousarray(cur_add, np.float32).reshape(-1)
+    )
     blob += struct.pack("<I", int(_ca.size))
     blob += _ca.tobytes()
     for key, dt in (
