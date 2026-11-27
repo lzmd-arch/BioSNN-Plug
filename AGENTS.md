@@ -644,8 +644,11 @@ R2-A（bigram 0.288 / **2,544 字** / 每对 39.6 字）与 R1b-H（0.294 / **1,
   - **事件白名单补齐**：`rest_request`、`survival_override` 早就写进调用点却没登记，
     触发那一刻抛 `ValueError`（SURVIVE_2000b 死在纪元 608）；加了一条扫描全仓
     `mark_event("…")` 字面量的守卫测试。
-  - **SiG8 生效**：`SIG8_ACTIVE=True`、`GEN_LADDER` 追加 169 器；20 个器接进 `args`
-    （优先级 **显式命令行 > 基因组 > 全开默认**），档案记 `resolved_genome`。
+  - **SiG8 生效**：`SIG8_ACTIVE=True`、`GEN_LADDER` 追加 169 器；20 个器里 **16 个**接进 `args`
+    （优先级 **显式命令行 > 基因组 > 全开默认**），档案记 `resolved_genome`；
+    另外 4 个（`inverse_phase`/`phase_gain`/`inverse_beta`/`inverse_modes`）归
+    `--inverse-device`（默认 0）管，记进 `genome_gated`——**开关不在基因里**
+    （IR-1 未过；且 I-1 每 8 步重估主方向，实测把纪元从 ~2.7 s 拖到 ~22 s）。
     `spec_of_segment` 先判 SiG8（否则 169 器的段会被归进 SiG7 分代）。
     **N 仍未定** ⇒ 出生用 N=1024 兜底，出生档案 `N_source` 写明"未被选择规则支持"。
   - **世界之声**：`--llm 0/1/2`（2 = 出生时探一次，探到就开）；`--llm-url auto`

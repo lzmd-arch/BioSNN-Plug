@@ -983,6 +983,12 @@ def code_commit() -> str:
 
 
 # ---------------------------------------------------------------- #
+#: **装置族**：这些器只在 `--inverse-device 1` 时才接进引擎。
+#: 理由写在设计里（`design-sig8-v2.md` §四）：逆元装置 IR-1 未过，"判据不过就继续关着"；
+#: 而且 I-1 每 8 步要重估一次主方向——实测把一步从 1.3 s 拖到 20 s 量级，
+#: 长跑会被它一个人吃掉。器还在（表达"她是谁"），但**开关不在基因里**。
+SIG8_GATED_BY_DEVICE = frozenset({"inverse_phase", "phase_gain", "inverse_beta", "inverse_modes"})
+
 #: SiG8 的 `map_sig8` 键 → 命令行属性名。只有三个换了名字，其余同名。
 SIG8_ARG_ALIAS: dict[str, str] = {
     "liquid_kappa": "pool_tau_kappa",
@@ -1004,9 +1010,14 @@ def _apply_sig8(args, sig_segment: str, argv: list[str]) -> dict[str, float]:
 
     p = engine_params_sig8(sig_segment)
     applied: dict[str, float] = {}
+    gated: dict[str, float] = {}
+    device_on = bool(int(getattr(args, "inverse_device", 0)))
     for k, v in p.items():
         if k == "liquid_mode":
             continue  # mode 由 kappa>0 决定，不是独立旋钮（life_run 自己算）
+        if k in SIG8_GATED_BY_DEVICE and not device_on:
+            gated[k] = v  # 记账：她带着这个装置，但**开关不在基因里**
+            continue
         attr = SIG8_ARG_ALIAS.get(k, k)
         flag = "--" + attr.replace("_", "-")
         if not any(t == flag or t.startswith(flag + "=") for t in argv):
@@ -1014,6 +1025,8 @@ def _apply_sig8(args, sig_segment: str, argv: list[str]) -> dict[str, float]:
             applied[attr] = v
     if applied:  # 老基因组：**一个属性都不动**（连 `_resolved_genome` 也不留）
         args._resolved_genome = applied
+    if gated:
+        args._genome_gated = gated
     return applied
 
 
@@ -1341,6 +1354,14 @@ def main() -> int:
         type=int,
         default=0,
         help="逆元装置的相位分支（设计 §5）：0 关；2 = 用她自己的相位统计反向转（需 --complex 1）",
+    )
+    ap.add_argument(
+        "--inverse-device",
+        type=int,
+        default=0,
+        help="**逆元装置族的总开关**（默认 0 = 关）：相位分支、I-1（inverse_beta）都归它管。"
+        "设计原话「判据不过就继续关着，不因为写了就默认开」；"
+        "开着时 SiG8 的 `phase_estimator`/`phase_gain`/`inverse_beta`/`inverse_modes` 才生效。",
     )
     ap.add_argument(
         "--phase-gain",
@@ -4469,6 +4490,8 @@ def main() -> int:
             # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
             # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
             "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **她带着、但开关不在基因里**（逆元装置族）：值记下来，等 `--inverse-device 1`
+            "genome_gated": dict(getattr(args, "_genome_gated", {}) or {}),
             # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
             "llm_probe": str(getattr(args, "_llm_probe", "off")),
             "llm_model": str(getattr(args, "llm_model", "") or ""),
@@ -8760,6 +8783,8 @@ def main() -> int:
             # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
             # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
             "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **她带着、但开关不在基因里**（逆元装置族）：值记下来，等 `--inverse-device 1`
+            "genome_gated": dict(getattr(args, "_genome_gated", {}) or {}),
             # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
             "llm_probe": str(getattr(args, "_llm_probe", "off")),
             "llm_model": str(getattr(args, "llm_model", "") or ""),

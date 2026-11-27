@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import pathlib
 
-from scripts.life_run import SIG8_ARG_ALIAS, _apply_sig8
+from scripts.life_run import SIG8_ARG_ALIAS, SIG8_GATED_BY_DEVICE, _apply_sig8
 from scripts.silicon_genome import GEN_LADDER, SIG8_MAP, SIG8_ORGANS, birth, map_sig8
 
 
@@ -38,6 +38,7 @@ def _args() -> argparse.Namespace:
         fire_homeostat_target=0.06,
         inverse_beta=0.0,
         inverse_modes=8,
+        inverse_device=0,
         _sentinel=1,
     )
 
@@ -56,14 +57,35 @@ def test_sig8_genome_flows_into_args():
     a = _args()
     applied = _apply_sig8(a, seg8, [])
     assert applied and a._resolved_genome is applied
-    # 每个注入值都等于映射值（没有偷偷夹取）
+    # 每个注入值都等于映射值（没有偷偷夹取）；装置族的键走 `_genome_gated`
     from scripts.silicon_genome import engine_params_sig8
 
     want = engine_params_sig8(seg8)
     for k, v in want.items():
         if k == "liquid_mode":
             continue
+        if k in SIG8_GATED_BY_DEVICE:
+            assert k in a._genome_gated and k not in applied
+            continue
         assert getattr(a, SIG8_ARG_ALIAS.get(k, k)) == v
+
+
+def test_inverse_device_switch_turns_the_gated_family_on():
+    """**开关不在基因里**：`--inverse-device 1` 才让装置族的器生效（默认关）。
+
+    设计原话：判据不过就继续关着；而且它每 8 步重估一次主方向，
+    开着会把长跑拖到 20 s/纪元量级（实测）。
+    """
+    seg8 = birth(613, n_organs=SIG8_ORGANS)
+    a = _args()
+    a.inverse_device = 1
+    applied = _apply_sig8(a, seg8, [])
+    from scripts.silicon_genome import engine_params_sig8
+
+    want = engine_params_sig8(seg8)
+    for k in SIG8_GATED_BY_DEVICE:
+        assert SIG8_ARG_ALIAS.get(k, k) in applied, k
+        assert getattr(a, SIG8_ARG_ALIAS.get(k, k)) == want[k], k
 
 
 def test_explicit_command_line_wins_over_genome():
