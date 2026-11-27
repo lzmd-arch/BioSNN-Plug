@@ -1878,6 +1878,14 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="引擎设备（auto = 有卡用卡）。**端到端 CPU 与 CUDA 一样慢**（各 ~10 s/纪元）："
+        "瓶颈是 Python 500 步循环，不是张量后端；真正的杠杆是 Rust 步进内核"
+        "（`--engine-impl hybrid`）。这条旗标用于排查，不是提速手段。",
+    )
+    ap.add_argument(
         "--attend",
         type=int,
         default=0,
@@ -2915,7 +2923,19 @@ def main() -> int:
         if not _given("--refuse-write") and args.refuse_write == 0:
             args.refuse_write = 1
     SAMPLE_CAP = int(args.dim_samples)
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    # **设备可选**（2026-11-28）。注意：**端到端两种设备一样慢**（各 ~10 s/纪元）——
+    # 逐 kernel 的实测（N=1024、B=8、544 步）是 torch-CUDA 4.79 ms/步、torch-CPU 0.80 ms/步、
+    # Rust 内核 0.27 ms/步，但那一层只占她一个纪元的 **~4%**：剩下的 6.6 s 是
+    # **Python 解释器在跑那个 500 步的循环**（含 liquid/慢层/不应期/记录），换 torch 后端动不了它。
+    # ⇒ 这条旗标只在排查"是不是 GPU 的问题"时有用；**真正的杠杆是 Rust 步进内核**。
+    _dev_arg = str(getattr(args, "device", "auto") or "auto")
+    dev = (
+        ("cuda" if torch.cuda.is_available() else "cpu")
+        if _dev_arg == "auto"
+        else ("cuda" if _dev_arg == "cuda" and torch.cuda.is_available() else "cpu")
+    )
+    if _dev_arg != "auto":
+        print(f"  引擎设备：{dev}（--device {_dev_arg}）")
     args.out.mkdir(parents=True, exist_ok=True)
 
     # ---------------- 1 出生 ----------------
