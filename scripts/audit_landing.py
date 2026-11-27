@@ -40,9 +40,9 @@ def _has_any_archive(field: str) -> bool:
 
 def main() -> int:
     life = _src(SED / "scripts" / "life_run.py")
-    m6 = _src(SED / "scripts" / "m6_pools.py")
+    _src(SED / "scripts" / "m6_pools.py")
     gen = _src(SED / "scripts" / "silicon_genome.py")
-    hist = _src(SED / "scripts" / "genome_history.py")
+    _src(SED / "scripts" / "genome_history.py")
     items = [
         # 基因组
         ("G-a", "器 118 `prune_rate` 接线", "prune_rate" in life and "sig6" in life),

@@ -16,7 +16,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.life_run import dim_split, expand_dim, spin_glass_overlap  # noqa: E402
+from scripts.life_run import dim_split, spin_glass_overlap  # noqa: E402
 
 
 def test_q_is_one_when_the_two_halves_agree() -> None:

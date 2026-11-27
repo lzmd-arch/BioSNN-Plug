@@ -20,7 +20,6 @@ M6t 只测了一个时间点：输入停止后第 1024 步（窗口 960–1023�
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

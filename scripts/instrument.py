@@ -28,7 +28,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806  —— 线性代数里 X/W/A/C 是惯例
 import math
 
 import torch

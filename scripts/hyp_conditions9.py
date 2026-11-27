@@ -66,7 +66,7 @@ def main() -> None:
         dd = ddev(snaps)
         path.append((lvl, dd))
         print(f"  压力 {lvl:.2f}：D_dev {dd:5.2f}")
-    asc = {lvl: dd for lvl, dd in path[:4]}
+    asc = dict(path[:4])
     desc = {lvl: dd for lvl, dd in path[4:] if lvl in asc}
     diffs = {lvl: desc[lvl] - asc[lvl] for lvl in desc}
     print("  升 vs 降：" + "，".join(f"{k:.2f} {diffs[k]:+.2f}" for k in sorted(diffs)))

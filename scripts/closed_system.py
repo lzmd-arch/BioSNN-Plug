@@ -39,7 +39,7 @@ z ← exp(i·H·s) · z ，  H 厄米
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806  # 物理惯例：H 是哈密顿量
+# 物理惯例：H 是哈密顿量
 import torch
 
 SIDE = 32

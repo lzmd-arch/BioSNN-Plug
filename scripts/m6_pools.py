@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import math
@@ -22,6 +21,9 @@ import sys as _sys
 
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
+# 本文件先改 sys.path 再 import，顺序不能动
+import os as _os
+
 import torch
 import torch.nn.functional as F  # noqa: N812
 
@@ -29,7 +31,6 @@ from scripts.bio_all import make_task
 from scripts.m7_history import A_HIGH, A_LOW, T_HIST
 
 OUT = _pathlib.Path("sweep_results/m6_pools")
-import os as _os
 
 #: **格点边长可配置**（`SIG_LATTICE`）。默认 32 ⇒ N=1024，与旧行为逐位相同。
 #: 12 000 神经元的极端测试用 `SIG_LATTICE=110`（110²=12100）。

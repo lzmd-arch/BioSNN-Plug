@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import itertools
 import json

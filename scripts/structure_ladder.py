@@ -43,7 +43,6 @@ U-1 测出「SNN 的 `p` 与随机向量等价」。但若结构本身就无法�
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806  —— 矩阵推导里用 X/W/A/T 是惯例，改名反而难读
 import argparse
 import json
 import pathlib as _pathlib

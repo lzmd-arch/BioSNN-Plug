@@ -16,7 +16,6 @@ M6p 的比值 `d_hist/d_null` 全部是被 `d_null` 撑起来的：`d_hist` 在�
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import pathlib as _pathlib

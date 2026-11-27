@@ -11,29 +11,35 @@
 """
 
 from __future__ import annotations
-import json, math, pathlib, statistics as st, sys
+
+import json
+import math
+import pathlib
+import statistics as st
+import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import torch
-from scripts.m6_pools import run_spont, build_pools
+
+from scripts.m6_pools import build_pools, run_spont
 
 OUT = pathlib.Path("sweep_results/queue")
 OUT.mkdir(parents=True, exist_ok=True)
-BASE = dict(
-    alpha=0.5,
-    hist_seed=0,
-    scale=1.0,
-    p=0.02,
-    dev="cpu",
-    t_hist=256,
-    t_spont=512,
-    record_len=128,
-    K=4,
-)
+BASE = {
+    "alpha": 0.5,
+    "hist_seed": 0,
+    "scale": 1.0,
+    "p": 0.02,
+    "dev": "cpu",
+    "t_hist": 256,
+    "t_spont": 512,
+    "record_len": 128,
+    "K": 4,
+}
 
 
 def pool_rates(snaps, pid, K=4):
-    B, N, T = snaps.shape
+    _B, _N, T = snaps.shape
     out = torch.zeros(K, T)
     for k in range(K):
         idx = pid == k
@@ -76,7 +82,7 @@ def ppc(snaps):
 
 def main():
     _r, snaps0, _ = run_spont(1, **BASE)
-    N = snaps0.shape[1]
+    snaps0.shape[1]
     _wi, _pr, _wr, pid = build_pools(1, "cpu", 4, 0.0)
     res = {}
     for scope in ("all", "pool"):
@@ -87,11 +93,11 @@ def main():
             M = plv_matrix(pr)
             off = M[~torch.eye(4, dtype=torch.bool)].mean().item()
             rows.append(
-                dict(
-                    pool_fire=[round(float(x.mean()), 4) for x in pr],
-                    plv=round(off, 4),
-                    ppc=round(ppc(sn), 4),
-                )
+                {
+                    "pool_fire": [round(float(x.mean()), 4) for x in pr],
+                    "plv": round(off, 4),
+                    "ppc": round(ppc(sn), 4),
+                }
             )
         res[scope] = rows
     out = {"runs": res}
@@ -100,7 +106,7 @@ def main():
     fa = [st.median(r["pool_fire"][i] for r in res["all"]) for i in range(4)]
     fp = [st.median(r["pool_fire"][i] for r in res["pool"]) for i in range(4)]
     ratio = p / max(a, 1e-9)
-    fire_chg = max(abs(x - y) / max(x, 1e-9) for x, y in zip(fa, fp))
+    fire_chg = max(abs(x - y) / max(x, 1e-9) for x, y in zip(fa, fp, strict=False))
     out["Q3"] = {
         "plv_all": round(a, 4),
         "plv_pool": round(p, 4),

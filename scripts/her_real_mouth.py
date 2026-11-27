@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
 
 try:  # 她的记忆工具（只读；内容不进日志）
-    from scripts import memory_tool  # noqa: E402
+    from scripts import memory_tool
 except Exception as _exc:  # pragma: no cover
     memory_tool = None  # type: ignore[assignment]
     print("记忆工具不可用:", _exc)
@@ -108,10 +108,9 @@ def main() -> int:
     try:
         from scripts.silicon_genome import language_of
 
-        lang = language_of(json.loads(GENOME.read_text(encoding="utf-8"))["sig"]) or {}
+        language_of(json.loads(GENOME.read_text(encoding="utf-8"))["sig"]) or {}
     except Exception as exc:
         print(f"**语言器读取失败**：{type(exc).__name__}: {exc}")
-        lang = {}
     temp = float(a.temp)
     print(f"她的温度：{temp:.3f}")
     data = np.memmap(CORPUS, dtype=np.uint16, mode="r")
@@ -139,7 +138,7 @@ def main() -> int:
         r2 = torch.zeros_like(v)
         d1, d2 = math.exp(-1 / TAU_R[0]), math.exp(-1 / TAU_R[1])
 
-        def advance(tokens):
+        def advance(tokens, d1=d1, d2=d2):
             nonlocal v, z, ref, r1, r2
             for w in tokens:
                 cur = emb[w].unsqueeze(0) @ proj

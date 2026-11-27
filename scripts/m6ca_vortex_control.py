@@ -33,7 +33,6 @@ z.mean(2)  # (B, N, record_len) 沿时间取平均
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

@@ -18,12 +18,17 @@ v3 换两条路，各自与对照比：
 
 from __future__ import annotations
 
-import argparse, math, pathlib, statistics as st, sys
+import argparse
+import math
+import pathlib
+import statistics as st
+import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import torch
+
 from scripts.m6_pools import run_spont
-from scripts.zeta_drive_v2 import _zeros, _gue_gaps, _pr, _spec_ent, _acf_life
+from scripts.zeta_drive_v2 import _acf_life, _gue_gaps, _pr, _spec_ent, _zeros
 
 
 def event_times(gaps, n):
@@ -68,16 +73,16 @@ def main():
     zs = _zeros(65)
     gaps_z = _gue_gaps(zs)
     n = a.t_hist + a.t_spont
-    base = dict(
-        alpha=0.5,
-        hist_seed=0,
-        scale=1.0,
-        p=0.02,
-        dev="cpu",
-        t_hist=a.t_hist,
-        t_spont=a.t_spont,
-        record_len=128,
-    )
+    base = {
+        "alpha": 0.5,
+        "hist_seed": 0,
+        "scale": 1.0,
+        "p": 0.02,
+        "dev": "cpu",
+        "t_hist": a.t_hist,
+        "t_spont": a.t_spont,
+        "record_len": 128,
+    }
     res = {}
     for s in range(a.seeds):
         rng = torch.Generator().manual_seed(3000 + s)

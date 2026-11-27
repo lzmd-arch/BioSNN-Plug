@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import math
 import pathlib
@@ -47,7 +46,7 @@ def main() -> int:
     if a.f > 0:
         perm = torch.randperm(N, generator=torch.Generator().manual_seed(a.seed + 777))
         om = om.clone()
-        om[perm[: int(round(a.f * N))]] = 0.0
+        om[perm[: round(a.f * N)]] = 0.0
 
     mus, sds, REPS = [], [], []
     for k in range(4):

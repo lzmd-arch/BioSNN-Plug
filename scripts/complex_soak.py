@@ -15,12 +15,10 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import importlib.util
 import json
 import pathlib
-import statistics
 import sys
 import time
 
@@ -106,23 +104,23 @@ def _mg0(base, seed, t, families, dev) -> bool:
         return False
     net = build_pools(seed, dev, 4, 0.0)
     hist = make_family_hist(0, 1000, t, families, dev, conc=0.7)
-    kw = dict(
-        t_hist=t,
-        t_spont=t,
-        record_len=min(64, t),
-        hist_in=hist,
-        net=net,
-        g_local=0.0,
-        g_field=1.0,
-        field_radius=8.0,
-        inh_frac=0.0,
-        hetero_tau=0.0,
-        stdp=0.0,
-        field_modes=1,
-        field_mode_gain=1.0,
-        slow_frac=0.0,
-        eta_gain=-1.0,
-    )
+    kw = {
+        "t_hist": t,
+        "t_spont": t,
+        "record_len": min(64, t),
+        "hist_in": hist,
+        "net": net,
+        "g_local": 0.0,
+        "g_field": 1.0,
+        "field_radius": 8.0,
+        "inh_frac": 0.0,
+        "hetero_tau": 0.0,
+        "stdp": 0.0,
+        "field_modes": 1,
+        "field_mode_gain": 1.0,
+        "slow_frac": 0.0,
+        "eta_gain": -1.0,
+    }
     a = base.run_spont(seed, 0.5, 0, 1.0, 0.02, dev, 4, return_state=True, **kw)
     b = run_spont(seed, 0.5, 0, 1.0, 0.02, dev, 4, return_state=True, **kw)
     return all(torch.equal(a[i], b[i]) for i in range(4))

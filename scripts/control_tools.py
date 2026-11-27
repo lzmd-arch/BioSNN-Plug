@@ -32,16 +32,16 @@ class PID:
         return max(-self.clamp, min(self.clamp, out))
 
 
-def autotune(k: float, l: float, t: float) -> tuple[float, float, float]:
+def autotune(k: float, ln: float, t: float) -> tuple[float, float, float]:
     """Ziegler–Nichols 开环法：从阶跃响应的增益 `K`、纯滞后 `L`、时间常数 `T` 给 PID 参数。
 
     这是**文明里的现成公式**，不是我们拍的。过冲偏大是它的已知性格（可再整定）。
     """
-    if l <= 0 or t <= 0 or k <= 0:
+    if ln <= 0 or t <= 0 or k <= 0:
         return (0.0, 0.0, 0.0)
-    kp = 1.2 * t / (k * l)
-    ti = 2.0 * l
-    td = 0.5 * l
+    kp = 1.2 * t / (k * ln)
+    ti = 2.0 * ln
+    td = 0.5 * ln
     # **默认降一半**：经典 ZN 在纯滞后的对象上会发散（2026-11-19 自检：
     # (3,1.5,1.5) 在 k=2/l=1/t=5 上 y→−0.93；一半 (1.5,0.75,0.75) 精确收敛到 1.000）。
     # 工程惯例：ZN 给的是"激进"起点，实际整定常降 30–50%。

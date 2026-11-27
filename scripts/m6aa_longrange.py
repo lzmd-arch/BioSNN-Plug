@@ -18,7 +18,6 @@ M6y 的结论是"高维与整合反相关"：局部场给 PR 39.8 但整合只�
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import itertools
 import json

@@ -92,16 +92,16 @@ def main() -> int:
     a = ap.parse_args()
     zeros = _map(ZEROS)
     uniform = [F_LO + (F_HI - F_LO) * i / (len(ZEROS) - 1) for i in range(len(ZEROS))]
-    base = dict(
-        alpha=0.5,
-        hist_seed=0,
-        scale=1.0,
-        p=0.02,
-        dev="cpu",
-        t_hist=a.t_hist,
-        t_spont=a.t_spont,
-        record_len=128,
-    )
+    base = {
+        "alpha": 0.5,
+        "hist_seed": 0,
+        "scale": 1.0,
+        "p": 0.02,
+        "dev": "cpu",
+        "t_hist": a.t_hist,
+        "t_spont": a.t_spont,
+        "record_len": 128,
+    }
     n = a.t_hist + a.t_spont
     rows: dict[str, list[float]] = {"none": [], "zeros": [], "uniform": [], "poisson": []}
     for s in range(a.seeds):

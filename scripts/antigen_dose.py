@@ -18,8 +18,8 @@ import torch
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 
-from scripts.life_run import cloud_bc, spectral  # noqa: E402  同一把尺子
-from scripts.m6_pools import build_pools, run_spont  # noqa: E402
+from scripts.life_run import cloud_bc, spectral
+from scripts.m6_pools import build_pools, run_spont
 
 FRACS = (0.0, 0.01, 0.03, 0.10, 0.30)
 T_HIST, T_SPONT = 512, 256
@@ -89,7 +89,7 @@ def main() -> int:
     if ds == sorted(ds) or ds == sorted(ds, reverse=True):
         print("Z-6b：D 单调 ⇒ 温度旋钮，不是抗原")
         return 2
-    print(f"Z-6c 或无峰：D = {['%.2f' % x for x in ds]}，不满足倒 U")
+    print(f"Z-6c 或无峰：D = {[f'{x:.2f}' for x in ds]}，不满足倒 U")
     return 2
 
 

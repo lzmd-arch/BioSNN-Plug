@@ -34,7 +34,6 @@ V < V_dead ⇒ 该个体死亡（活动归零）
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

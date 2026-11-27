@@ -9,8 +9,6 @@
 **骨架上不加任何东西**：所有臂都在同一份 Qwen logprobs 上比较。
 """
 
-# ruff: noqa: N803, N806  —— 这是矩阵记号，A/P/Q/W 是本文件的可读性承重件
-
 from __future__ import annotations
 
 import argparse

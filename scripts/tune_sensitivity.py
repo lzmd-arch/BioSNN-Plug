@@ -49,7 +49,7 @@ def main() -> int:
         if n < 2:
             continue
 
-        def med(bucket):
+        def med(bucket, organ=organ):
             v = bucket.get(organ, [])
             return st.median(v) if v else float("nan")
 

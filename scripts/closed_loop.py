@@ -40,7 +40,7 @@ ROOT = _pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 try:  # 语言器在 worktree 的基因组里；主树没有它时用保守默认
-    from scripts.silicon_genome import language_of  # noqa: E402
+    from scripts.silicon_genome import language_of
 except ImportError:  # pragma: no cover
     language_of = None  # type: ignore[assignment]
 

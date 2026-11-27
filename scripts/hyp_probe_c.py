@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import itertools
 import json
 import pathlib
@@ -102,7 +101,7 @@ def main() -> int:
     ap.add_argument("--birth-root", default=r"C:\Users\离中梦蝶\Desktop\千岁档案馆\SiG7\birth")
     a = ap.parse_args()
     rows = load(pathlib.Path(a.arc_root), pathlib.Path(a.birth_root))
-    print(f"可用档案 {len(rows)} 份，覆盖 {len(set(r['seed'] for r in rows))} 个基因组")
+    print(f"可用档案 {len(rows)} 份，覆盖 {len({r['seed'] for r in rows})} 个基因组")
     within_d, between_d, within_o, between_o = [], [], [], []
     for x, y in itertools.combinations(rows, 2):
         d = float(

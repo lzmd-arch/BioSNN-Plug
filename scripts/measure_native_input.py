@@ -77,7 +77,7 @@ def main() -> int:
     print(f"原生语料 {n:,} tokens")
     windows = []
     g = np.random.default_rng(20261119)
-    for k in range(B):
+    for _k in range(B):
         off = int(g.integers(0, n - T - 1))
         windows.append(torch.from_numpy(np.asarray(data[off : off + T], dtype=np.int64)))
     toks = torch.stack(windows).to(dev)  # (B, T)

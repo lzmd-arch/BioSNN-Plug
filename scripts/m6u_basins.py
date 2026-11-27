@@ -11,7 +11,6 @@ M6s 已证 `g_inh ≥ 1` 时终态是**离散多吸引子**（近配对 0.11–0
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import math

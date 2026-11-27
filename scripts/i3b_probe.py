@@ -79,7 +79,7 @@ def main() -> int:
     a = ap.parse_args()
     gains = tuple(float(x) for x in a.gains.split(","))
     if 0.0 not in gains:  # 差分要以 gain=0 为基准，不能拿列表第一个当对照
-        gains = (0.0,) + gains
+        gains = (0.0, *gains)
     seeds = [int(x) for x in a.seeds.split(",")]
     print("seed   gain   发放     真实族秩  同世界秩  族间相似  分支比")
     for seed in seeds:
@@ -110,7 +110,7 @@ def _one(net, seed: int, gains, omega_sigma: float = 0.0) -> None:
     d_rank = [r["rank"] - rows[0]["rank"] for r in rows]
     d_same = [r["same_rank"] - rows[0]["same_rank"] for r in rows]
     print("\ngain  Δ真实族  Δ同世界  Δ(真实−同世界)")
-    for r, a, b in zip(rows, d_rank, d_same):
+    for r, a, b in zip(rows, d_rank, d_same, strict=False):
         print(f"{r['gain']:4.2f}  {a:+7.2f}  {b:+7.2f}  {a - b:+7.2f}")
     return 0
 

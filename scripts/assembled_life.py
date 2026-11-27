@@ -124,7 +124,7 @@ def main() -> int:
     lang = language_of(seg) or {}
     g_field = float(sp["g_field"]) * BODY_SCALE
     temp = float(lang.get("say_temperature", 0.5))
-    pace = max(1, int(round(float(lang.get("voice_pace", 1.0)))))
+    pace = max(1, round(float(lang.get("voice_pace", 1.0))))
     leash = float(lang.get("memory_leash", 0.0))
     use_mem = (a.memory == 1) if a.memory >= 0 else (leash > 0.5)
     print(

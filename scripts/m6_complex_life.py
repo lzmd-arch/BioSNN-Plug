@@ -14,10 +14,9 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806, N803
 import torch
 
-from scripts.m6_pools import I_PACE, N, T_HIST, T_LATE, T_SPONT, pool_id
+from scripts.m6_pools import I_PACE, T_HIST, T_LATE, T_SPONT, N
 
 #: 这一版支持的 kwargs。列表之外的**一律报错**。
 _SUPPORTED = {
@@ -118,7 +117,7 @@ def run_complex_spont(
     if net is None:
         raise SystemExit("[complex] CL-v1 要求 net（不许内部重建接线）")
 
-    w_in, pre, wrec, pid = net
+    w_in, pre, wrec, _pid = net
     w_in = w_in * float(scale)
     leak = (
         float(getattr(__import__("scripts.m6_pools", fromlist=["LEAK"]), "LEAK", 0.95))
@@ -127,7 +126,7 @@ def run_complex_spont(
     )
     theta = 0.5
 
-    B, T = hist_in.shape
+    B, _T = hist_in.shape
     g = torch.Generator().manual_seed(seed + 60601)
     omega = torch.randn(N, generator=g).to(dev) * omega_sigma
     cos_w, sin_w = torch.cos(omega), torch.sin(omega)
@@ -161,10 +160,7 @@ def run_complex_spont(
         nx = leak * (cos_w * x - sin_w * y) + rec_x - reset_coupling * px
         ny = leak * (sin_w * x + cos_w * y) + rec_y - reset_coupling * py
         nx = nx - g_field * (f_run / max(f_target, 1e-9)) * phi_g
-        if step < t_hist:
-            drive = w_in[hist_in[:, step]] * gain.unsqueeze(0)
-        else:
-            drive = pace.unsqueeze(0)
+        drive = w_in[hist_in[:, step]] * gain.unsqueeze(0) if step < t_hist else pace.unsqueeze(0)
         nx = nx + drive
         if noise_sigma > 0.0:
             nx = nx + noise_sigma * torch.randn(nx.shape, generator=ng, device=dev)

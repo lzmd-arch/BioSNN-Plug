@@ -29,7 +29,6 @@ z_n ← α_n·z_n + scale·Σ_m W_nm·φ(z_m) + I_n
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

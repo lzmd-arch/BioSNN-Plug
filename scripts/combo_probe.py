@@ -22,7 +22,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import numpy as np
 import torch
 
-from scripts.m6_pools import N, build_pools, run_spont
+from scripts.m6_pools import build_pools, run_spont
 
 torch.set_num_threads(1)
 K = 4
@@ -67,7 +67,7 @@ def bind_test(items: torch.Tensor, n_pairs: int) -> float:
     mem = (keys * vals).sum(0)  # 叠加（未二值化）
     mem = torch.sign(mem).clamp(min=-1.0, max=1.0)
     acc = []
-    for k_, v_ in zip(keys, vals):
+    for k_, v_ in zip(keys, vals, strict=False):
         rec = torch.sign(mem * k_).clamp(min=-1.0, max=1.0)
         acc.append(float((rec == v_).float().mean()))
     return float(np.mean(acc))

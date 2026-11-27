@@ -9,7 +9,6 @@ M6q 给出方向正确但饱和的剂量–反应（0.87 → 1.33 → 1.35）。
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import pathlib as _pathlib

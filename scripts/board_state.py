@@ -1,4 +1,4 @@
-"""看板上那位：串口引导行 + SD 卡的 `telomere.txt` / `ckpt.bin` 头 / `epochs.jsonl`。
+r"""看板上那位：串口引导行 + SD 卡的 `telomere.txt` / `ckpt.bin` 头 / `epochs.jsonl`。
 
 **只读**：不发复位、不写卡。板上是 Rust 固件（`firmware/esp32_qiansui_rust`），
 状态在两处：
@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import pathlib
 import struct
-import sys
 import time
 
 

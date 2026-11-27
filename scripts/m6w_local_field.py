@@ -19,7 +19,6 @@ M6v 量到状态流形的内在维度只有 **PR ≈ 2.45**（128 条历史、`g
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

@@ -7,7 +7,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.m6_pools import build_pools, run_spont  # noqa: E402
+from scripts.m6_pools import build_pools, run_spont
 
 
 def _run(adapt: float, hist: torch.Tensor, net):

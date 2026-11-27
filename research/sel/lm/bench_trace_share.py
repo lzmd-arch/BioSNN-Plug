@@ -18,7 +18,7 @@ import torch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 
-from research.sel.lm.model import LMTrace, TokenEProp  # noqa: E402
+from research.sel.lm.model import TokenEProp
 
 
 def bench(

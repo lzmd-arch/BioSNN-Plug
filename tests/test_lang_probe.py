@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.lang_probe import fit_acc  # noqa: E402
+from scripts.lang_probe import fit_acc
 
 
 def test_decoder_finds_signal():

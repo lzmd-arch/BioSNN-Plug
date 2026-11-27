@@ -40,9 +40,10 @@ def _all_sources() -> dict[str, str]:
             # **必须用 `/` 分隔**：`str(relative_to)` 在 Windows 上给反斜杠，
             # 而下面的 `rel.startswith("scripts/")` 会因此**一个文件都不扫**。
             # 2026-11-19 发现：这个审计在本机一直是空转，四类检查全报 0。
-            out[p.relative_to(ROOT).as_posix()] = p.read_text(encoding="utf-8")
+            text = p.read_text(encoding="utf-8")
         except Exception:
-            pass
+            continue
+        out[p.relative_to(ROOT).as_posix()] = text
     return out
 
 
@@ -113,10 +114,8 @@ def audit_params(tree: ast.AST, rel: str) -> list[str]:
                 continue
             # 只在本节点体内找这个名字
             used = any(
-                isinstance(n, ast.Name)
-                and n.id == a
-                or isinstance(n, ast.Attribute)
-                and getattr(n.value, "id", None) == a
+                (isinstance(n, ast.Name) and n.id == a)
+                or (isinstance(n, ast.Attribute) and getattr(n.value, "id", None) == a)
                 for n in ast.walk(node)
             )
             if not used:

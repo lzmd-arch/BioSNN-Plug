@@ -19,7 +19,6 @@ import json
 import pathlib
 import re
 import statistics as st
-import sys
 
 LINE = re.compile(r"tick=(\d+)\s+D=([\d.]+)\s+f=([\d.]+)\s+tok=(\d+)\s+bat=(\d+)%")
 

@@ -11,7 +11,14 @@ Q2/Q3（逐池仪器、裂脑全量）、Q5/Q6（PPC、涡旋）、Q12（Rust �
 """
 
 from __future__ import annotations
-import json, os, pathlib, statistics as st, subprocess, sys, time
+
+import json
+import os
+import pathlib
+import statistics as st
+import subprocess
+import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BIRTH = ROOT / "sweep_results/full/FULL16/BIRTH-RECORD.json"
@@ -64,11 +71,14 @@ def run(tag, extra, epochs=60, seed=None, timeout=2400):
         return {"tag": tag, "error": f"rc={p.returncode}", "stderr": (p.stderr or "")[-200:]}
     log = json.loads(rp.read_text(encoding="utf-8"))["log"]
     aw = [r for r in log if not r.get("sleep")]
-    med = lambda k: (
-        round(st.median([r[k] for r in aw if isinstance(r.get(k), (int, float))]), 4)
-        if aw
-        else None
-    )
+
+    def med(k):
+        return (
+            round(st.median([r[k] for r in aw if isinstance(r.get(k), (int, float))]), 4)
+            if aw
+            else None
+        )
+
     rec = {
         "tag": tag,
         "epochs": len(log),

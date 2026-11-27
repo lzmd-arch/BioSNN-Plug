@@ -27,7 +27,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806  -- 矩阵推导里 X/W/A/T/K 是惯例
 import argparse
 import itertools
 import json

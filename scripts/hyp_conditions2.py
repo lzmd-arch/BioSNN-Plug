@@ -75,7 +75,7 @@ def spearman(a, b) -> float:
     ra = [sorted(a).index(x) for x in a]
     rb = [sorted(b).index(y) for y in b]
     ma, mb = st.mean(ra), st.mean(rb)
-    num = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+    num = sum((x - ma) * (y - mb) for x, y in zip(ra, rb, strict=False))
     den = (sum((x - ma) ** 2 for x in ra) * sum((y - mb) ** 2 for y in rb)) ** 0.5
     return num / den if den else float("nan")
 
@@ -99,8 +99,7 @@ def h20_2() -> None:
             if all(
                 seg[k][1]["rate_std"] <= seg[k + 1][1]["rate_std"] for k in range(len(seg) - 1)
             ) and all(seg[k][1]["D"] <= seg[k + 1][1]["D"] for k in range(len(seg) - 1)):
-                if j - i > best[0]:
-                    best = (j - i, i)
+                best = (j - i, i) if j - i > best[0] else best
     if best[0] >= 2:
         seg = rows[best[1] : best[1] + best[0]]
         ns = [x[0] for x in seg]
@@ -119,7 +118,8 @@ def h26() -> None:
     runs = []
     for f in sorted(glob.glob(str(ARC / "*-final.json"))):
         try:
-            d = json.load(open(f, encoding="utf-8"))
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
         except Exception:
             continue
         dc = None

@@ -15,7 +15,6 @@ M6x 第一格：`field_radius=2` 给出 PR 59.6、持久 0.049，但解码只有
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

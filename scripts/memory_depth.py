@@ -18,7 +18,6 @@ v3/v4 里 `γ`（结构）与 `η`（活动）都通了机制、都没接到分�
 
 from __future__ import annotations
 
-# ruff: noqa: N806, N803
 import argparse
 import json
 import pathlib as _pathlib

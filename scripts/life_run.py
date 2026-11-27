@@ -41,7 +41,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import hashlib
 import json
@@ -51,6 +50,8 @@ import pathlib as _pathlib
 import sys as _sys
 
 _sys.path.insert(0, _pathlib.Path(__file__).resolve().parents[1].as_posix())
+
+import contextlib
 
 import numpy as np
 import torch
@@ -224,7 +225,7 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     }
 
 
-def text_vocab64_lut(path: str, sample: int = 20_000_000) -> "np.ndarray":  # noqa: F821
+def text_vocab64_lut(path: str, sample: int = 20_000_000) -> np.ndarray:
     """按语料词频建 64 桶查找表（top-63 + 稀有桶）。结果缓存在 `<path>.vocab64.json`。"""
     import json as _json
     import os as _os
@@ -251,10 +252,8 @@ def text_vocab64_lut(path: str, sample: int = 20_000_000) -> "np.ndarray":  # no
         vals, counts = _np.unique(sub, return_counts=True)
         order = vals[_np.argsort(-counts)][:63]
         top = [int(x) for x in order]
-        try:
+        with contextlib.suppress(Exception):
             _pathlib.Path(cache).write_text(_json.dumps({"top": top}), encoding="utf-8")
-        except Exception:
-            pass
     lut = _np.full(65536, 63, dtype=_np.int64)
     for i, v in enumerate(top):
         if 0 <= v < 65536:
@@ -1169,7 +1168,7 @@ def self_measure_bit(feat: float, hist: list[float], q: float) -> int:
     if len(hist) < 8:
         return int(feat > 0.5)
     ordered = sorted(hist)
-    k = min(len(ordered) - 1, max(0, int(round(q * (len(ordered) - 1)))))
+    k = min(len(ordered) - 1, max(0, round(q * (len(ordered) - 1))))
     return int(feat > ordered[k])
 
 
@@ -2906,7 +2905,8 @@ def main() -> int:
     # **基因组的尺寸必须与引擎一致**（2026-11-23）。
     # SIG_LATTICE 改了网络大小，而基因组里 N 还写着 1024 ⇒ ω 建成 1024、网络是 8836 ⇒ 直接崩。
     # 对齐要**留痕**：写进 overrides，不许静默。
-    from scripts.m6_pools import L as _NET_L, N as _NET_N
+    from scripts.m6_pools import L as _NET_L
+    from scripts.m6_pools import N as _NET_N
 
     if int(vals.get("N", 0)) != int(_NET_N):
         overrides["N"] = int(_NET_N)
@@ -4685,7 +4685,7 @@ def main() -> int:
         f_tgt = float(consts.get("f_target", F_TARGET_FALLBACK))
         _pace = int(args.dialog_every) if args.dialog_every else 0
         if dlg_lang is not None and switches["self_measure"]:
-            _pace = max(1, int(round(float(dlg_lang["voice_pace"]))))
+            _pace = max(1, round(float(dlg_lang["voice_pace"])))
         if _pace and absep and absep % _pace == 0:
             _dlg_i = absep // _pace
             if args.dialog_first and 1 <= _dlg_i <= len(args.dialog_first):
@@ -5799,10 +5799,8 @@ def main() -> int:
                         carry_v = carry_v + 0.1 * carry_v.std() * _r / _r.std().clamp(min=1e-9)
                 _cost = min(_cost, max(0.0, _budget_left))
                 _rescue_spent += _cost
-                try:
+                with contextlib.suppress(Exception):
                     h.telomere.remaining = max(0.0, float(h.telomere.remaining) - _cost)
-                except Exception:
-                    pass
                 _rescue_events.append(
                     {
                         "epoch": absep,
@@ -5823,7 +5821,7 @@ def main() -> int:
                 _dev_low_streak = 0
             if _dev_low_streak >= max(1, int(getattr(args, "end_on_dev_k", 3))):
                 ended_by_her = True
-                ended_why = f"**数据驱动的终止**：D_dev = {_d_dev:.2f} < {_dmin:.2f} 已 {_dev_low_streak} 纪元（真冻结）"
+                ended_why = f"**数据驱动的终止**：D_dev = {_dv:.2f} < {_dmin:.2f} 已 {_dev_low_streak} 纪元（真冻结）"
                 h.mark_event("collapse", reason=ended_why)
                 ending_epoch = absep
                 print(f"  纪元 {absep}：**判冻结，行程结束**（{ended_why}）")
@@ -6971,7 +6969,7 @@ def main() -> int:
                         # **判为 apply 就要真的写**：原来只计数、从不调用 `apply()`，
                         # 等于"审完了就扔进井里"。exec 仍要人批（`apply` 内部保证）。
                         if _st == "apply":
-                            try:
+                            with contextlib.suppress(Exception):
                                 _apply_req(
                                     _q2,
                                     _qp.stem,
@@ -6979,8 +6977,6 @@ def main() -> int:
                                     human=False,
                                     trust_roots=_trust,
                                 )
-                            except Exception:
-                                pass
                 host_receipts = _cnt
             except Exception:
                 pass
@@ -7624,8 +7620,6 @@ def main() -> int:
                 list(layout),
             )
             if sig_segment:
-                import contextlib
-
                 from scripts.silicon_genome import append_to_carrier as _grow
                 from scripts.silicon_genome import encode_reading as _enc_read
 

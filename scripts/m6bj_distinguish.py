@@ -35,7 +35,6 @@ r"""M6bj：**个体差异是一个成对的量** —— 迹距离 / 保真度 / 
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

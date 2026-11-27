@@ -32,7 +32,6 @@ M6ba2 已经证明 **方差 ≠ 信息**：前 4 主成分吃掉 99.9998% 的方
 
 from __future__ import annotations
 
-# ruff: noqa: N806, N803
 import argparse
 import itertools
 import json

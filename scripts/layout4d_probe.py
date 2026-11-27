@@ -15,7 +15,6 @@ IR-3 与信息环路按预注册**不进入判决**。结果见 `sweep_results/l
 
 from __future__ import annotations
 
-import math
 import pathlib
 import sys
 
@@ -77,7 +76,11 @@ def main() -> int:
     bases = {}
     for s in seeds:
         (_, snaps, _), net = run(s, t_spont=512)
-        bases[s] = dict(align=pool_align(snaps, net[3], K), R=vec_strength(snaps), D=dim(snaps))
+        bases[s] = {
+            "align": pool_align(snaps, net[3], K),
+            "R": vec_strength(snaps),
+            "D": dim(snaps),
+        }
     # [2] IR-3
     okn = 0
     print("[2] IR-3（α=0.1）逐种子：")

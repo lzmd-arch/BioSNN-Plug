@@ -13,12 +13,18 @@
 """
 
 from __future__ import annotations
-import argparse, math, pathlib, statistics as st, sys
+
+import argparse
+import math
+import pathlib
+import statistics as st
+import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import torch
+
 from scripts.m6_pools import run_spont
-from scripts.zeta_drive_v2 import _zeros, _gue_gaps
+from scripts.zeta_drive_v2 import _gue_gaps, _zeros
 
 
 def phase_seq(times, n):
@@ -51,16 +57,16 @@ def main():
     ap.add_argument("--t-spont", type=int, default=512)
     a = ap.parse_args()
     n = a.t_hist + a.t_spont
-    base = dict(
-        alpha=0.5,
-        hist_seed=0,
-        scale=1.0,
-        p=0.02,
-        dev="cpu",
-        t_hist=a.t_hist,
-        t_spont=a.t_spont,
-        record_len=128,
-    )
+    base = {
+        "alpha": 0.5,
+        "hist_seed": 0,
+        "scale": 1.0,
+        "p": 0.02,
+        "dev": "cpu",
+        "t_hist": a.t_hist,
+        "t_spont": a.t_spont,
+        "record_len": 128,
+    }
     _r, snaps0, _ = run_spont(1, **base)
     N = snaps0.shape[1]
     omega = torch.full((N,), 0.05)

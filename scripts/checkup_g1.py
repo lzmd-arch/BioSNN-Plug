@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import pathlib as _pathlib
@@ -48,9 +49,11 @@ def main() -> int:
     E = [float(x.get("E") or 0) for x in q]
     ut = [float(x.get("u_t") or 0) for x in q]
     bins = max(1, n // 10)
-    seg = lambda v: [
-        round(sum(v[i : i + bins]) / len(v[i : i + bins]), 3) for i in range(0, n, bins)
-    ][:10]
+
+    def seg(v):
+        return [round(sum(v[i : i + bins]) / len(v[i : i + bins]), 3) for i in range(0, n, bins)][
+            :10
+        ]
 
     lines += ["## 1. `u_t` / 工具 / 外置机体", ""]
     lines += [
@@ -58,7 +61,7 @@ def main() -> int:
     ]
     tools = [x.get("tool_kind") for x in q if x.get("tool_kind")]
     lines += [
-        f"- 工具调用：{len(tools)} 次（{dict((k, tools.count(k)) for k in set(tools))}）"
+        f"- 工具调用：{len(tools)} 次（{ {k: tools.count(k) for k in set(tools)} }）"
         if tools
         else "- 工具调用：无"
     ]
@@ -76,9 +79,9 @@ def main() -> int:
     lines += ["## 2. 2 井：状态与 D", ""]
     states = [x.get("mind_state") for x in q]
     tr = {}
-    for a, b in zip(states, states[1:], strict=False):
+    for a, b in itertools.pairwise(states):
         tr[(a, b)] = tr.get((a, b), 0) + 1
-    lines += [f"- 状态计数：{dict((s, states.count(s)) for s in set(states) if s)}"]
+    lines += [f"- 状态计数：{ {s: states.count(s) for s in set(states) if s} }"]
     lines += [f"- 主要转移：{sorted(tr.items(), key=lambda kv: -kv[1])[:5]}"]
     lines += [f"- `D` 分箱：{seg(D)}", ""]
 

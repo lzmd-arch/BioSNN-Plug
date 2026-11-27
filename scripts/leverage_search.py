@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import math
 import pathlib
@@ -39,24 +38,24 @@ def main() -> int:
     dev = "cpu"
     base = build_pools(a.seed, dev, 4, 0.0)
     om = torch.randn(N, generator=torch.Generator().manual_seed(a.seed + 60601)) * a.omega_sigma
-    kw = dict(
-        t_hist=a.t,
-        t_spont=a.t,
-        record_len=64,
-        net=None,
-        omega=om,
-        theta=a.theta,
-        g_local=a.g_local,
-        g_field=1.0,
-        field_radius=8.0,
-        inh_frac=0.0,
-        hetero_tau=0.0,
-        stdp=0.0,
-        field_modes=1,
-        field_mode_gain=1.0,
-        slow_frac=0.0,
-        eta_gain=-1.0,
-    )
+    kw = {
+        "t_hist": a.t,
+        "t_spont": a.t,
+        "record_len": 64,
+        "net": None,
+        "omega": om,
+        "theta": a.theta,
+        "g_local": a.g_local,
+        "g_field": 1.0,
+        "field_radius": 8.0,
+        "inh_frac": 0.0,
+        "hetero_tau": 0.0,
+        "stdp": 0.0,
+        "field_modes": 1,
+        "field_mode_gain": 1.0,
+        "slow_frac": 0.0,
+        "eta_gain": -1.0,
+    }
     print(f"{'r':>6} {'发放':>8} {'A-秩':>6} {'B-秩':>6}  判定")
     for r in [float(x) for x in a.scales.split(",") if x.strip()]:
         if a.mode == "wrec":

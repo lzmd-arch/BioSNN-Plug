@@ -73,7 +73,7 @@ def main() -> int:
     hist = make_family_hist(0, 11, 256, 1, dev, conc=1.0)
     gen = torch.Generator().manual_seed(31337)
     perm = torch.randperm(n_neur, generator=gen, device=dev)
-    sub_a, sub_b = perm[: a.subset], perm[a.subset : 2 * a.subset]
+    _sub_a, _sub_b = perm[: a.subset], perm[a.subset : 2 * a.subset]
 
     def run(bias_vec, g_field):
         out = run_spont(

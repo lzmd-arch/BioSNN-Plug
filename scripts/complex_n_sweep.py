@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib
@@ -54,7 +53,6 @@ def _measure(
     g = torch.Generator().manual_seed(seed + 60601)
     om = torch.randn(N, generator=g) * omega_sigma
     hist = make_family_hist(0, 1000, t, families, dev, conc=conc)
-    box: list = []
     wbox: list = []
     rates, snaps, _ = run_spont(
         seed,
@@ -168,19 +166,19 @@ def main() -> int:
             else:
                 hi = gain
 
-    row = dict(
-        N=N,
-        L=L,
-        omega_sigma=a.omega_sigma,
-        knob=a.knob,
-        gain=gain,
-        fire=fire,
-        fire_hit=hit,
-        D=dh,
-        D_phase=dp,
-        w_abs=wm,
-        evals=len(got),
-    )
+    row = {
+        "N": N,
+        "L": L,
+        "omega_sigma": a.omega_sigma,
+        "knob": a.knob,
+        "gain": gain,
+        "fire": fire,
+        "fire_hit": hit,
+        "D": dh,
+        "D_phase": dp,
+        "w_abs": wm,
+        "evals": len(got),
+    }
     out = a.out or pathlib.Path(f"sweep_results/complex_life/n_{N}_s{a.omega_sigma}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")

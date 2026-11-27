@@ -21,7 +21,7 @@ import torch
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
 
-from scripts.m6_pools import N, build_pools, run_spont  # noqa: E402
+from scripts.m6_pools import N, build_pools, run_spont
 
 
 def fingerprint(rates: torch.Tensor) -> list[float]:
@@ -70,8 +70,8 @@ def main() -> int:
     ms = sum(same) / len(same)
     ratio = mc / ms if ms > 1e-12 else float("inf")
     print(f"N={N}  跨输入距离 {mc:.6g}  同输入重复 {ms:.6g}  比值 {ratio:.2f}")
-    print(f"指纹样例 bit0={['%.5f' % x for x in fps[(0, 0)]]}")
-    print(f"指纹样例 bit1={['%.5f' % x for x in fps[(0, 1)]]}")
+    print(f"指纹样例 bit0={[f'{x:.5f}' for x in fps[(0, 0)]]}")
+    print(f"指纹样例 bit1={[f'{x:.5f}' for x in fps[(0, 1)]]}")
     if ratio > 5.0:
         print("T1-1 成立：仪器能看见输入")
         return 0

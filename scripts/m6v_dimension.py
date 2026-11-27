@@ -16,7 +16,6 @@ M6s/M6u/M12 都只数了"有多少个互不相同的持久态"（`g_inh=0` 时 1
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import pathlib as _pathlib

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806  # H 是哈密顿量的惯例写法
+# H 是哈密顿量的惯例写法
 import torch
 
 from scripts.closed_system import (

@@ -32,7 +32,6 @@ r"""世界模型作为环境：**精确密度矩阵演化**下的秩-相干桥
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import pathlib as _pathlib

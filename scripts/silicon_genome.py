@@ -305,7 +305,7 @@ OMEGA_MAGIC = "GGGGGG"
 
 def encode_omega(seq: str, sigma: float) -> str:
     """把 `σ_ω` 写进基因组。`σ_ω = 0` 即实值个体（与旧基因组等价）。"""
-    v = max(0, min(255, int(round(float(sigma) * 1000))))
+    v = max(0, min(255, round(float(sigma) * 1000)))
     return append_to_carrier(seq, "b", 0, OMEGA_MAGIC + _enc(v, 4))
 
 
@@ -1111,11 +1111,11 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
         "pool_cross": float(p["entity_cross"]),
         "pool_fat": float(p["entity_fatigue"]),
         "pool_own": float(p["entity_own"]),
-        "conv_radius": int(round(12.0 * float(p["conv_radius"]))),
+        "conv_radius": round(12.0 * float(p["conv_radius"])),
         "conv_gain": -float(p["conv_gain"]),
         "counter_gain": float(p["counter_gain"]),
         "noise_hs_target": 0.03 + 0.22 * float(p["noise_hs_target"]),
-        "counter_lag": 1 + int(round(3.0 * float(p["counter_lag"]))),
+        "counter_lag": 1 + round(3.0 * float(p["counter_lag"])),
         "aniso": float(p["aniso"]),
         "basin_depth": 0.2 * float(p["basin_depth"]),
         # 按池自适应 τ（mode 3）：κ ∈ [0,2]、target ∈ [0.02,0.10]
@@ -1124,7 +1124,7 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
         "liquid_target": 0.02 + 0.08 * float(p["pool_tau_target"]),
         # 逆元 I-1：β ∈ [0,1]、m ∈ {2..16}
         "inverse_beta": float(p["inverse_beta"]),
-        "inverse_modes": 2 + int(round(14.0 * float(p["inverse_modes"]))),
+        "inverse_modes": 2 + round(14.0 * float(p["inverse_modes"])),
     }
 
 
@@ -1226,7 +1226,7 @@ def duplicate_organ(segment: str, idx: int | None = None, seed: int = 0) -> tupl
         return segment, {"dup": False, "why": "空段"}
     i = len(ra) - 1 if idx is None else max(0, min(int(idx), len(ra) - 1))
     j = min(i, len(rb) - 1)
-    out = _rebuild(segment, ra + [dict(ra[i])], rb + [dict(rb[j])])
+    out = _rebuild(segment, [*ra, dict(ra[i])], [*rb, dict(rb[j])])
     return out, {"dup": True, "organ": i, "count": len(ra) + 1}
 
 
@@ -1290,8 +1290,8 @@ def inherit_segment(
     # **结构变异**（SiG4 的 `dup_rate`）：器数可以长——孩子多一个器，之后独立突变。
     if dup_p > 0.0 and a and b and g.random() < float(dup_p):
         k = g.randrange(len(a))
-        a2 = a + [dict(a[k])]
-        b2 = b + [dict(b[min(k, len(b) - 1)])]
+        a2 = [*a, dict(a[k])]
+        b2 = [*b, dict(b[min(k, len(b) - 1)])]
         out = build_segment(
             [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in a2],
             [build_organ(o["promoter"], o["code"], o.get("carrier", "")) for o in b2],
@@ -1326,12 +1326,7 @@ def set_organ(
     """
     info = split_segment(segment)
     rail_list = info["rail_a"] if rail == "a" else info["rail_b"] if rail == "b" else None
-    if rail_list is None:
-        for org in (info["rail_a"][idx], info["rail_b"][idx]):
-            pass
-        targets = [info["rail_a"][idx], info["rail_b"][idx]]
-    else:
-        targets = [rail_list[idx]]
+    targets = [info["rail_a"][idx], info["rail_b"][idx]] if rail_list is None else [rail_list[idx]]
     v = max(0.0, min(1.0, float(value)))
     for org in targets:
         # **码体是整串碱基的 base-4 整数**（`param_from_code` 除以 `4^len−1`），

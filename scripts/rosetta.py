@@ -190,7 +190,7 @@ def main() -> int:
         r.setdefault("lang", None)  # 她还没有嘴 ⇒ None；将来这里读她自己的输出
     n = len(rows)
     with_state = sum(1 for r in rows if r["state"])
-    with_mouth = sum(1 for r in rows if r["has_mouth"])
+    sum(1 for r in rows if r["has_mouth"])
     with_lang = sum(1 for r in rows if r.get("lang") is not None)
     # **三线确认才落锤**（《奥伯拉丁的回归》的机制）：A+S+L 全齐才叫 confirmed。
     confirmed = sum(1 for r in rows if r["state"] and r.get("lang") is not None)

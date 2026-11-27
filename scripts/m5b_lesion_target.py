@@ -16,7 +16,6 @@ M5（Round D）发现"切掉低活跃神经元之后解码**变好**"⇒ 它切�
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import pathlib as _pathlib
 import statistics
-import sys
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 

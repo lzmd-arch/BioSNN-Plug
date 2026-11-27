@@ -46,25 +46,24 @@ import torch
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from research.sel.lm.hierarchical import build_huffman_paths  # noqa: E402
 from scripts import memory_tool  # noqa: E402
 from scripts.silicon_genome import (  # noqa: E402
     SIG4_ORGANS,
-    inherit_segment,
-    recombine,
     anatomy_of,
-    calibration_of,
-    regulation_of,
-    shape_of,
-    structural_of,
-    termination_of,
-    bound_of,
     birth,
+    bound_of,
+    calibration_of,
     engine_params,
+    inherit_segment,
     language_of,
     nudge_organ,
     rate_params,
+    recombine,
+    regulation_of,
+    shape_of,
+    structural_of,
     temperature,
+    termination_of,
 )
 
 CKPT = ROOT / "sweep_results" / "lm_1b" / "run05b_ckpt.pt"
@@ -188,9 +187,9 @@ def main() -> int:
     ana = anatomy_of(seg)
     body_scale = float(cal["body_scale"]) if cal else BODY_SCALE
     basins = float(shp["basin_count"]) if shp else 1.0
-    shape_dirs = max(1, int(round(basins)))
+    shape_dirs = max(1, round(basins))
     _gu = torch.Generator().manual_seed(a.seed + 991)
-    shape_u = [
+    [
         (torch.randint(0, 2, (N,), generator=_gu).float() * 2 - 1).to(dev)
         for _ in range(shape_dirs)
     ]  # 每个井方向一个 ±1 随机投影
@@ -205,10 +204,9 @@ def main() -> int:
     g_field0 = float(sp["g_field"]) * body_scale * (1.0 + enh) * a.gf_scale
     g_local0 = float(sp["g_local"]) * body_scale / 4.0 * (1.0 - rep) * a.gl_scale
     p_long = float(sp["p_long"]) if a.p_long < 0 else float(a.p_long)
-    amp_gate = float(0.0)  # law=genome 常数留档；v2 默认关（v1 接线曾塌）
     temp = float(lang.get("say_temperature", 0.5))
-    pace = max(1, int(round(float(lang.get("voice_pace", 1.0)))))
-    speak_thr = float(lang.get("speak_threshold", 0.2))
+    max(1, round(float(lang.get("voice_pace", 1.0))))
+    float(lang.get("speak_threshold", 0.2))
     leash = float(lang.get("memory_leash", 0.0))
     use_mem = (a.memory == 1) if a.memory >= 0 else (leash > 0.5)
     # 自选面板
@@ -249,6 +247,7 @@ def main() -> int:
         f"p_long {p_long:.3f}  温度 {temp:.2f}  记忆 {'开' if use_mem else '关'}"
     )
     ended = ""
+    signal = 0.0  # 第 0 纪元里 math.tanh(signal) 还没算（F821）；后续纪元由 drift+err 覆盖
     for ep in range(a.epochs):
         off = int(rnd.integers(0, n - T - 1))
         toks = (
@@ -317,7 +316,7 @@ def main() -> int:
             # **井挖在她实际变化的方向上**：上一纪元的前 k 个状态主方向。
             _d = [d for d in (c.get("dirs") or []) if d is not None]
             if _d:
-                shape_u = _d[:shape_dirs]
+                _d[:shape_dirs]
         d_now = c["D"]
         firing = float(Z.mean())
         # 量子时间（相邻状态的余弦差）与端粒
@@ -334,14 +333,14 @@ def main() -> int:
             telo = min(float(sp["telomere_t0"]), telo + _gain)
             E = max(0.0, E - _gain * K_TELASE_COST)
         # 界 / 漂移 / 自我模型
-        if len(cal) < int(round(float(rp.get("cal_epochs", 8.0)))):
+        if len(cal) < round(float(rp.get("cal_epochs", 8.0))):
             cal.append(d_now)
             if len(cal) == 8:
                 D_center = float(np.median(cal))
         drift = max(0.0, abs(d_now - D_center) - bd["D_half"])
         pred = d_now + (d_hist[-1] - d_hist[-2]) if len(d_hist) >= 2 else d_now
         err = abs(d_now - pred)
-        skill = 1.0 - err / max(abs(d_now - d_hist[-1]) if d_hist else 1.0, 1e-6)
+        1.0 - err / max(abs(d_now - d_hist[-1]) if d_hist else 1.0, 1e-6)
         signal = drift + err
         d_hist.append(d_now)
         # **发作检测 + 终止**：发放 ≥ 门 连续 K 纪元 ⇒ 一次终止脉冲（她自己的面板动作）。

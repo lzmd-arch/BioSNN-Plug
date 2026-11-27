@@ -30,7 +30,6 @@ d_i = PR( 块 i 的 (B, n_i) 状态矩阵 )
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

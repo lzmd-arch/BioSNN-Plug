@@ -18,7 +18,6 @@ import json
 import pathlib
 import re
 import statistics as st
-import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "sweep_results" / "z4"
 KEYS = ("rate_std", "firing", "D", "spec_ent", "D_dev")

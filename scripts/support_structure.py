@@ -26,7 +26,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import torch
 
 from scripts.genome_history import betti

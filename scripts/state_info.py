@@ -34,7 +34,6 @@ next-token 探针**照报但不作判据**：观测是从 `pref[s]` 抽出来的
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806  -- 矩阵推导里 X/W/A/T/K 是惯例
 import argparse
 import json
 import pathlib as _pathlib

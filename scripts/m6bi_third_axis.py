@@ -42,7 +42,6 @@ r"""M6bi：**第三轴按状态量来读** —— 展开维度 / 纠缠熵 / 量
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

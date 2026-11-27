@@ -28,7 +28,6 @@ eps_e_t   = pole · eps_e_{t-1} + onehot(token_t)
 
 from __future__ import annotations
 
-import math
 import pathlib
 import sys
 
@@ -123,9 +122,9 @@ def _bench(dev: str = "cuda") -> int:
                 best = min(best, time.perf_counter() - t0)
             return best, out
 
-        t_seq, a = _time(lambda: trace_scan_seq(x, decay))
-        t_par, b = _time(lambda: trace_scan_parallel(x, decay, chunk=64))
-        t0 = t1 = t2 = 0.0
+        t_seq, a = _time(lambda x=x, decay=decay: trace_scan_seq(x, decay))
+        t_par, b = _time(lambda x=x, decay=decay: trace_scan_parallel(x, decay, chunk=64))
+        t1 = t2 = 0.0
         t1, t2 = t_seq, t_par
         err = float((a - b).abs().max())
         print(

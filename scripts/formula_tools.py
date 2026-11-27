@@ -157,4 +157,4 @@ if __name__ == "__main__":
     print("MP 边缘(n=1024,N=7812):", round(mp_edge(1024, 7812), 3))
     print("**PR 噪声地板**(n=1024,N=7812):", round(noise_floor_pr(1024, 7812), 1))
     print("Price:", price([1, 2, 3], [0.1, 0.2, 0.3], [0.0, 0.01, -0.02]))
-    print("Landauer(310K): %.3e J" % landauer())
+    print(f"Landauer(310K): {landauer():.3e} J")

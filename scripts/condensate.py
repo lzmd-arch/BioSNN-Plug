@@ -24,7 +24,6 @@ BEC 的 **Penrose–Onsager 判据**：一体密度矩阵有一个**宏观占据
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import torch
 
 SIDE = 32

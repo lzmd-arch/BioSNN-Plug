@@ -1,4 +1,4 @@
-# ruff: noqa: N803, N806, N812, C408, E731
+# ruff: noqa: N812, C408, E731
 """§8.3 第 1 条：hybrid（`rust/step_kernel`）与 `run_spont` 的逐位对拍。
 
 对拍三样东西：

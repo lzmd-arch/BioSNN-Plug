@@ -32,6 +32,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import itertools
+
 import torch
 
 from scripts.m6_pools import run_spont
@@ -58,7 +60,7 @@ def _from_gaps(gaps: list[float]) -> list[float]:
 
 def _gue_gaps(t: list[float]) -> list[float]:
     g = []
-    for a, b in zip(t, t[1:]):
+    for a, b in itertools.pairwise(t):
         g.append((b - a) * math.log(a / (2 * math.pi)) / (2 * math.pi))
     return g
 
@@ -111,16 +113,16 @@ def main() -> int:
     zeros_f = _from_gaps(_gue_gaps(zs))
     n_f = N_FREQ - 1
     uniform_f = [F_LO + (F_HI - F_LO) * i / (n_f - 1) for i in range(n_f)]
-    base = dict(
-        alpha=0.5,
-        hist_seed=0,
-        scale=1.0,
-        p=0.02,
-        dev="cpu",
-        t_hist=a.t_hist,
-        t_spont=a.t_spont,
-        record_len=128,
-    )
+    base = {
+        "alpha": 0.5,
+        "hist_seed": 0,
+        "scale": 1.0,
+        "p": 0.02,
+        "dev": "cpu",
+        "t_hist": a.t_hist,
+        "t_spont": a.t_spont,
+        "record_len": 128,
+    }
     n = a.t_hist + a.t_spont
     res: dict[tuple[str, float], list[tuple[float, float, float]]] = {}
     for amp in (0.15, 0.35, 0.70):

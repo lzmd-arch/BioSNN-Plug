@@ -25,7 +25,6 @@ w_new  <-  稳态缩放到**修剪前的发放率**（突触缩放保的是活�
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

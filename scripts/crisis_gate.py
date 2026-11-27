@@ -15,7 +15,6 @@ import sys as _sys
 
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[1]))
 
-# ruff: noqa: N806
 import argparse
 import json
 import random

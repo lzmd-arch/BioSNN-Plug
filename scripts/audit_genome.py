@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import pathlib as _pathlib
-import re
 import sys
 
 ROOT = _pathlib.Path(__file__).resolve().parents[1]
@@ -41,13 +40,9 @@ def used(name: str, src: str) -> bool:
 
 
 def main() -> int:
-    rows = [
-        ("器", "参数", "值域"),
-    ]
     print(f"{'器':>3} {'参数':<18}{'值域':<16}{'life_run':>9}{'v2':>5}{'m6':>5}")
     dead: list[str] = []
     idx = 0
-    tables = [ORGAN_MAP, BOUND_MAP, None, None, RATE_MAP]
     for t, (name, lo, hi) in enumerate(ORGAN_MAP):
         flags = [used(name, s) for s in CODES.values()]
         print(

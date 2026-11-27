@@ -19,7 +19,7 @@ def _marks(tmp: pathlib.Path, epoch: int = 0) -> list[dict]:
     d = tmp / "end"
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{epoch}.json").write_text(
-        '{"epoch": %d, "reason": "test", "evidence": {}}' % epoch, encoding="utf-8"
+        f'{{"epoch": {epoch}, "reason": "test", "evidence": {{}}}}', encoding="utf-8"
     )
     return [{"_name": f"{epoch}.json", "_path": str(d / f"{epoch}.json"), "epoch": epoch}]
 
@@ -51,7 +51,7 @@ def test_ed2_revoked_within_window(tmp_path):
     st: dict = {}
     evaluate(marks, now=0, ok_now=_ok(), state=st)
     rev = {"_name": "revoke-1.json", "_path": "x", "epoch": 1, "revokes": "0.json"}
-    log, honor = evaluate(marks + [rev], now=5, ok_now=_ok(), state=st)
+    log, honor = evaluate([*marks, rev], now=5, ok_now=_ok(), state=st)
     assert honor is None
     assert any(e["status"] == "revoked" for e in log)
 

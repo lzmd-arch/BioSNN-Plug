@@ -13,7 +13,6 @@ V = |⟨ψ_正|ψ_反⟩|    γ = arg⟨ψ_正|ψ_反⟩
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import math

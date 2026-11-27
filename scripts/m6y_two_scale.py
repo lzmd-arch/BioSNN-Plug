@@ -17,7 +17,6 @@ M11 的反常是：切断跨半球突触后**整合反而更高**。解释是**�
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import itertools
 import json

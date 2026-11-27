@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806, N803
 import argparse
 import json
 import pathlib as _pathlib

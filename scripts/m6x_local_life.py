@@ -14,7 +14,6 @@ M6w 已证：`field_radius` 从 32 降到 2，状态流形的 PR 从 **2.49** �
 
 from __future__ import annotations
 
-# ruff: noqa: N806
 import argparse
 import json
 import pathlib as _pathlib

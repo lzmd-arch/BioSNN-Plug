@@ -12,7 +12,6 @@ M6p 的判决是"总体有分布、个体没状态"。诊断是**模型里没有
 
 from __future__ import annotations
 
-# ruff: noqa: N803, N806
 import argparse
 import json
 import pathlib as _pathlib

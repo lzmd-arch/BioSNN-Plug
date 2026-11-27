@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: N806  —— 线性代数里 X/W/A/C 是惯例
 import itertools
 import math
 import sys

@@ -21,7 +21,7 @@ v8 的诊断是"临界点是我手调的"。这一轮问：**相变点是否由 
 
 from __future__ import annotations
 
-# ruff: noqa: N802, N803, N806
+# ruff: noqa: N802
 import argparse
 import json
 import math

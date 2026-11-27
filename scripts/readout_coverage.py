@@ -12,7 +12,6 @@ from __future__ import annotations
 import collections
 import json
 import pathlib
-import sys
 
 ARC = pathlib.Path(r"C:\Users\离中梦蝶\Desktop\千岁档案馆\SiG7\arc")
 #: 字段 → 需要什么开关（None = 无条件计算）

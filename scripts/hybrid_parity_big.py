@@ -1,4 +1,4 @@
-# ruff: noqa: N803, N806, N812, C408, E731
+# ruff: noqa: N812, C408, E731
 """§8.3-1 的大 N 一支：N=8836（L=94）上与 `run_spont` 逐位对拍。
 
 **发现（2026-11-25）**：`m6_pools.run_spont` 里 `loc` 的写法是
