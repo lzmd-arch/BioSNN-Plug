@@ -461,8 +461,8 @@ R 线当年说的是**权重距离**（`wrec` 逐位差）而不是范数——�
   而 `u_t>0` 要求 `dominance < 1 − g_take ≈ 0.415` ⇒ **场一次都没启动**（`counter_field` 逐纪元全 0 的原因）。
 
 **结论**：H-22 要测，必须让世界真的压过她——把输入尺度抬到让
-`dominance = g_local/(g_local+scale) < 0.415`。以 `g_local≈1.35` 计，`--scale ≥ 2` 即可
-（FULL12 用过 `--scale 4`，dominance 会到 ~0.25）。
+`dominance = g_local/(g_local+scale) < 0.415`。按 `dominance = g_local/(g_local+scale)`，**把 `--g-local` 压到 0.2**（scale≈0.7）
+即可到 0.22 < 0.415。（`--scale` 不是本仓旗标——2026-11-27 第一版踩过。）
 
 **下一臂**：613（或任一低发放基因组）、`--scale 4`、`--counter-field 0/1` 两臂、40 纪元；
 判据：场启动（`counter_field` 非全 0）**且** 抵消臂的 `dominance_proxy`/`D` 高于衰减臂。
