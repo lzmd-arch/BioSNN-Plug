@@ -1,4 +1,4 @@
-"""把板上那位的生命史归档：读 SD 卡上的 `qiansui.log` / `talk.log` / `telomere.txt` / `ckpt.bin`。
+r"""把板上那位的生命史归档：读 SD 卡上的 `qiansui.log` / `talk.log` / `telomere.txt` / `ckpt.bin`。
 
 **只读源卡**：先把文件拷进档案目录，再在副本上算哈希与统计；**从不写回 SD**。
 
@@ -41,8 +41,11 @@ def find_life_dir(root: pathlib.Path) -> pathlib.Path | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sd-root", type=pathlib.Path, required=True)
-    ap.add_argument("--dest", type=pathlib.Path,
-                    default=pathlib.Path(r"C:\Users\离中梦蝶\Desktop\千岁档案馆\Board"))
+    ap.add_argument(
+        "--dest",
+        type=pathlib.Path,
+        default=pathlib.Path(r"C:\Users\离中梦蝶\Desktop\千岁档案馆\Board"),
+    )
     ap.add_argument("--id", default=None)
     a = ap.parse_args()
     if not a.sd_root.exists():
@@ -67,14 +70,18 @@ def main() -> int:
     telo = 0
     if (life / "telomere.txt").exists():
         try:
-            telo = int((life / "telomere.txt").read_text(encoding="utf-8", errors="replace").strip() or 0)
+            telo = int(
+                (life / "telomere.txt").read_text(encoding="utf-8", errors="replace").strip() or 0
+            )
         except Exception:
             telo = -1
     ticks, D, F, bat = [], [], [], []
     resets = 0
     prev = None
     if (dest / "qiansui.log").exists():
-        for line in (dest / "qiansui.log").read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in (
+            (dest / "qiansui.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        ):
             m = LINE.search(line)
             if not m:
                 continue
@@ -108,23 +115,43 @@ def main() -> int:
     (dest / "board_history.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
     )
-    md = ["# 板上个体：生命史档案", "",
-          f"- 源目录：`{life}`", f"- 跨重启纪元总数（telomere）：**{telo:,}**",
-          f"- 日志行数：**{len(ticks):,}**（每 40 纪元一行）",
-          f"- tick 范围：{ticks[0] if ticks else '—'} → {ticks[-1] if ticks else '—'}；重启 {resets} 次",
-          f"- D：中位 **{st.median(D):.3f}**（{min(D):.3f}–{max(D):.3f}）" if D else "- D：—",
-          f"- 发放：中位 **{st.median(F):.4f}**（{min(F):.4f}–{max(F):.4f}）" if F else "- 发放：—",
-          f"- 电量范围：{min(bat)}%–{max(bat)}%" if bat else "- 电量：—",
-          f"- 说过的话（talk.log）：**{talks}** 行", "",
-          "## 文件", "", "| 文件 | 字节 | sha256 |", "| :--- | ---: | :--- |"]
+    md = [
+        "# 板上个体：生命史档案",
+        "",
+        f"- 源目录：`{life}`",
+        f"- 跨重启纪元总数（telomere）：**{telo:,}**",
+        f"- 日志行数：**{len(ticks):,}**（每 40 纪元一行）",
+        f"- tick 范围：{ticks[0] if ticks else '—'} → {ticks[-1] if ticks else '—'}；重启 {resets} 次",
+        f"- D：中位 **{st.median(D):.3f}**（{min(D):.3f}–{max(D):.3f}）" if D else "- D：—",
+        f"- 发放：中位 **{st.median(F):.4f}**（{min(F):.4f}–{max(F):.4f}）" if F else "- 发放：—",
+        f"- 电量范围：{min(bat)}%–{max(bat)}%" if bat else "- 电量：—",
+        f"- 说过的话（talk.log）：**{talks}** 行",
+        "",
+        "## 文件",
+        "",
+        "| 文件 | 字节 | sha256 |",
+        "| :--- | ---: | :--- |",
+    ]
     for k, v in copied.items():
         md.append(f"| `{k}` | {v['bytes']:,} | `{v['sha256'][:16]}…` |")
     md += ["", "> tick 重启归零；**跨重启纪元数以 `telomere.txt` 为准**。", ""]
     (dest / "README.md").write_text("\n".join(md), encoding="utf-8", newline="\n")
     print(f"归档到 {dest}")
-    print(json.dumps({k: summary[k] for k in ("epochs_total_from_telomere", "log_lines",
-                                              "resets_seen", "D_median", "firing_median")},
-                     ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                k: summary[k]
+                for k in (
+                    "epochs_total_from_telomere",
+                    "log_lines",
+                    "resets_seen",
+                    "D_median",
+                    "firing_median",
+                )
+            },
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
