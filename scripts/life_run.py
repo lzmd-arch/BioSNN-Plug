@@ -694,6 +694,12 @@ def _hybrid_epoch(
     `refuse` 是「这一项不是默认值」的布尔表——**任何一项成立就拒绝运行**，
     而不是悄悄换一套动力学（那会让档案里的数字不可比）。
     """
+    if __import__("os").environ.get("QS_HYBRID_DEBUG"):
+        print(
+            f"  [hyb] hist {tuple(hist_in.shape)} mean={float(hist_in.float().mean()):.4f} "
+            f"first={hist_in.reshape(-1)[:5].tolist()} scale={float(scale):.4f}",
+            flush=True,
+        )
     off = sorted(k for k, v in refuse.items() if v)
     if off:
         raise SystemExit("[engine-impl hybrid] 只支持纯前向子集，这些不是默认值：" + ", ".join(off))
@@ -800,6 +806,9 @@ def _hybrid_epoch(
                 "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
                 "f_run": np.float64(cfg["f_target"]),
                 "fat": np.zeros(b * (int(pid.max().item()) + 1), np.float32),
+                # **v5 起的必需项**（2026-11-28）：少了它每个纪元都抛 KeyError('g_slow')，
+                # 被上层 `except` 吞掉、沿用上一纪元的窗口 ⇒ 读数逐纪元完全相同。
+                "g_slow": np.zeros(bn, np.float32),
             }
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
     sp = out["snaps_sp"]  # (b*n, t_spont) uint8，批次主序

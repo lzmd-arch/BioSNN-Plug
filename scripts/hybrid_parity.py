@@ -381,6 +381,8 @@ CASES = [
     ("V1 卷积 r=1 高通", dict(conv_radius=1, conv_gain=-0.27)),
     ("B1 多井 depth=0.15", dict(basin_depth=0.15, basins=2.0)),
     ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
+    ("T1 长自发期 TS=64 + 增益", dict(TS=64, eta_gain=2.0, pown=0.4)),
+    ("T2 长自发期 TS=64 + 噪声", dict(TS=64, noise_sigma=0.05, eta_gain=2.0)),
     ("L2 索引局部场 + eta + 池项", dict(g_local=0.4, near_r=6, eta_gain=2.0, pown=0.4)),
     (
         "B2 多井 + 卷积 + 池项",
