@@ -85,10 +85,7 @@ def test_slice_indices_are_not_constants() -> None:
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "slice_only.py"
         p.write_text(
-            "def f(seq):\n"
-            "    a = seq[32:]\n"
-            "    b = seq[:-4]\n"
-            "    return a + b\n",
+            "def f(seq):\n    a = seq[32:]\n    b = seq[:-4]\n    return a + b\n",
             encoding="utf-8",
         )
         assert offenders(p) == [], offenders(p)
