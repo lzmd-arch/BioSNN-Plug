@@ -8037,6 +8037,17 @@ def main() -> int:
     same_species = species_barcode(genome.homolog_a.plus, layout) == sp
     viable = 0.01 <= last_firing <= 0.20  # law=measured:m6ax 可行带
 
+    # **宪章 8.5**（2026-11-27 修）：病态收尾（末纪元仍饱和发放）必须有记录。
+    # 历史上 7 位个体在这样的收尾里没有任何事件——那是掩盖病因；今后在这里补一条。
+    try:
+        if not (getattr(h, "events", None) or []) and float(last_firing or 0.0) >= 0.3:
+            h.mark_event(
+                "saturation_at_end",
+                reason=f"收尾时仍在饱和发放 {float(last_firing):.2f}（预算/收尾，非她触发）",
+            )
+    except Exception:
+        pass
+
     # ---- 机制读数：这一轮新接的三样，全部给数，不给形容词 ----
     skills = [float(r.get("skill", 0.0)) for r in log]
     glocs = [float(r.get("gloc", 0.0)) for r in log]

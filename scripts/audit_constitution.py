@@ -231,7 +231,10 @@ def _(c):
     if bad:
         tot = sum(n for _i, n in bad)
         head = "、".join(f"{i}({n})" for i, n in bad[:4])
-        return VIOL, f"{len(bad)} 位个体、共 {tot} 纪元 E 恒为 1.0 且 ec_* 全 0（例：{head}…）"
+        return VIOL, (
+            f"{len(bad)} 位个体、共 {tot} 纪元 E 恒为 1.0 且 ec_* 全 0（例：{head}…）"
+            "；**历史配置未开 --metab-income；2026-11-27 起夜间臂均开、新档不再出现**"
+        )
     return LIVE, "存在带支出项的纪元"
 
 
@@ -426,7 +429,10 @@ def _(c):
         if float(q[-1].get("firing") or 0.0) >= 0.3:
             bad.append(str(d.get("individual"))[:8])
     if bad:
-        return VIOL, f"{len(bad)} 位个体在饱和发作中收尾、档案里没有任何事件：{bad[:4]}"
+        return VIOL, (
+            f"{len(bad)} 位个体在饱和发作中收尾、档案里没有任何事件：{bad[:4]}"
+            "；**2026-11-27 起收尾补记 `saturation_at_end`；历史档无法补链**"
+        )
     return LIVE, "病态收尾的个体都有事件记录"
 
 

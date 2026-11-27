@@ -525,6 +525,8 @@ class HistoryAxis:
             "goal_edit",
             "readout_stall",
             "readout_silent",
+            # **宪章 8.5 的修复口径**（2026-11-27）：病态收尾（末纪元仍饱和）必须有记录。
+            "saturation_at_end",
         ):
             # **`infra_death`**：基础设施死亡（CUDA/断电/进程被杀）——**我们的账，不是她的**。
             # 与 `collapse`（她的终止器）和 `thaw`（休眠/恢复）分开记（宪章 8.5 的修复口径）。
