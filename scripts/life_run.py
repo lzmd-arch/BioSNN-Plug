@@ -1361,6 +1361,12 @@ def main() -> int:
         help="**她自己写**（2026-11-22）：1 = 标记内容用她自己的读数量化成 16 元符号串，"
         "不再由我们拼句子。0 = 旧的模板句",
     )
+    ap.add_argument(
+        "--edit-unmoved-eps",
+        type=float,
+        default=0.0,
+        help="改写验证的**未动容差**：|ΔD| ≤ eps 记「无证据」，不撤回也不计失败（0=旧行为）",
+    )
     ap.add_argument("--glia-gain", type=float, default=0.0, help="胶质增益 κ（G1′，默认 0 关）")
     ap.add_argument(
         "--glia-pause-edits",
@@ -6234,8 +6240,12 @@ def main() -> int:
                     and _sep_b is not None
                     and float(dialog_sep) < float(_sep_b) - float(args.func_margin)
                 )
+                # **未动容差**（2026-11-27）：`|ΔD| ≤ eps` 记"无证据"，不撤回也不计失败。
+                # 理由：胶质把系统推到更稳的工作点后，同样的突变更难产生可测 ΔD，
+                # 旧的"`_moved ≤ 0` 就撤回"会把"测不出"当成"失败"。
+                _eps = float(getattr(args, "edit_unmoved_eps", 0.0))
                 _revert = (
-                    (((_veto == "full") or _goal_judge) and _moved <= 0.0)
+                    (((_veto == "full") or _goal_judge) and _moved < -_eps)
                     or (_func_bad and _moved <= float(args.func_margin))
                 ) or (_veto == "invariants" and _hard_bad)
                 if _func_bad:
