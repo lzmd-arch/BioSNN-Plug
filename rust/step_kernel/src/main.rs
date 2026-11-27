@@ -753,13 +753,12 @@ impl Session {
                             base
                         }
                     };
-                    // **全局抑制**（v13）：`cur += g_inh·(phk_k − mean_k)`
-                    if *g_inh != 0.0 {
-                        c = c + *g_inh * (phk[bb * nk + k] - pmean[bb]);
-                    }
-                    // 慢层偏置在**池项之前**（`run_spont` 的顺序）
+                    // **顺序照抄 `run_spont`**：慢层偏置(790) → 全局抑制(793) → 池项(795)
                     if *n_slow > 0 && i < *n_slow && *slow_bias != 0.0 {
                         c = c + *slow_bias;
+                    }
+                    if *g_inh != 0.0 {
+                        c = c + *g_inh * (phk[bb * nk + k] - pmean[bb]);
                     }
                     if pfat > 0.0 {
                         c = c - pfat * fat[bb * nk + k];

@@ -138,12 +138,13 @@ def reference(
             if _gfac is not None and glia_mode == 1:
                 _syn = _syn * _gfac
             cur = _syn - gf * (f_run / f_target) * fld - g_local * (f_run / f_target) * loc
-        if g_inh != 0.0:
-            cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
+        # **顺序照抄 run_spont**：slow_bias(790) → g_inh(793) → 池项(795)
         if _n_slow > 0 and slow_bias != 0.0:
             # **只加在慢层神经元上**；用 0/1 掩码而不是切片，因为自发期的 `cur` 是 1-D
             # （`x + 0.0` 逐位等于 `x`，所以快层不受影响）
             cur = cur + slow_bias * _slow_mask
+        if g_inh != 0.0:
+            cur = cur + g_inh * (phk[:, pid] - phk.mean(1, keepdim=True))
         if pfat > 0.0:
             cur = cur - pfat * fat[:, pid]
         if pcross > 0.0:
@@ -198,7 +199,9 @@ def reference(
         eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
         f_i = 0.9 * f_i + 0.1 * z.mean(0)
         if t % 4 == 3:
-            gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
+            # **输入期用 eta_hist，自发期用原始 eta_gain**（`run_spont` 的两个循环不同）
+            _eta = eta_hist if tok is not None else float(eta_gain)
+            gain = torch.clamp(gain * torch.exp(_eta * (f_target - f_i)), 0.2, 5.0)
             if gain_log is not None:
                 gain_log.append(gain.clone())
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
@@ -475,6 +478,33 @@ CASES = [
     ("T1 长自发期 TS=64 + 增益", dict(TS=64, eta_gain=2.0, pown=0.4)),
     ("T3 长自发期 TS=512（life_run 工作点）", dict(TS=512, eta_gain=2.0, pown=0.4, pfat=0.3)),
     ("T4 长输入 TI=512（life_run 的工作点）", dict(TI=512, TS=8, eta_gain=2.0)),
+    (
+        "W1 life_run 全开（复值+B8+长输入）",
+        dict(
+            B=8,
+            TI=1024,
+            TS=512,
+            eta_gain=2.0,
+            pown=0.47,
+            pfat=0.19,
+            pcross=0.07,
+            g_inh=0.067,
+            hetero_tau=0.178,
+            slow_frac=0.043,
+            slow_tau=8.0,
+            slow_bias=-0.399,
+            noise_sigma=0.02,
+            glia_gain=0.2,
+            glia_target=0.06,
+            glia_mode=3,
+            conv_radius=1,
+            conv_gain=-0.27,
+            basin_depth=0.045,
+            basins=2.0,
+            near_r=6,
+            omega=torch.randn(1024, generator=torch.Generator().manual_seed(3)).numpy() * 0.02,
+        ),
+    ),
     ("T2 长自发期 TS=64 + 噪声", dict(TS=64, noise_sigma=0.05, eta_gain=2.0)),
     ("L2 索引局部场 + eta + 池项", dict(g_local=0.4, near_r=6, eta_gain=2.0, pown=0.4)),
     (
@@ -535,7 +565,9 @@ CASES = [
 #: torch 用 SLEEF 的向量化 sin，两者在 ~5% 的输入上差 1 ulp（2026-11-28 实测）。
 #: 它们单独报，不混进"通过率"，否则真正的回归会被这两条淹掉。
 #: 目前**没有**已知不过的用例——多井改用共享多项式之后，SLEEF 那条边界消失了。
-KNOWN_FAIL: set[str] = set()
+#: **W1**：慢层 + 全局抑制 + 池项在**自发期**每两个纪元有 2 个神经元对不上
+#: （3029 个尖峰里差 4 个；输入期逐位一致）。查了一轮没定位到具体项，先单列。
+KNOWN_FAIL: set[str] = {"W1 life_run 全开（复值+B8+长输入）"}
 
 
 def main() -> int:
@@ -548,7 +580,7 @@ def main() -> int:
     strict = sum(1 for i, (n, _) in enumerate(CASES) if n not in KNOWN_FAIL and res[i])
     print(
         f"§8.3-1（逐位）: 严格 {strict}/{len(CASES) - len(KNOWN_FAIL)} 通过"
-        f"（另有 {len(KNOWN_FAIL)} 条已知不过：SLEEF sin）"
+        f"（另有 {len(KNOWN_FAIL)} 条单列：见 KNOWN_FAIL 注释）"
     )
     return 0 if all(res) else 1
 
