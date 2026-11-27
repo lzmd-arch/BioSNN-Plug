@@ -7138,6 +7138,13 @@ def main() -> int:
                             f"  换档：L {_L0} -> {_ladder[_i1]}（N {_n_now} -> {int(_mp.N)}，"
                             f"上限 {_cap}；耗时 {_last_wall_s:.1f}s）"
                         )
+                        # **换档后 ω 必须跟着长**（2026-11-27）：ω 按 N 确定性重建，
+                        # 不重建就会和新 N 的 v/w 尺寸不符——RSI_FULL_613 在纪元 168 崩在这里。
+                        if _omega is not None:
+                            _gn_r = torch.Generator().manual_seed(int(net_seed) + 60601)
+                            _omega = (torch.randn(int(_mp.N), generator=_gn_r) * _omega_sigma).to(
+                                dev
+                            )
                     elif _i1 != _i0:
                         resize_log.append(
                             {
