@@ -6054,7 +6054,10 @@ def main() -> int:
             _lo = 0.85 if int(getattr(args, "noise_hs_two_way", 0)) else 1.0
             _step_hi = float(getattr(args, "noise_hs_step", 1.30))
             _nz_hs = min(1000.0, max(0.1, float(_nz_hs) * min(_step_hi, max(_lo, _nr))))
-            print(f"  底噪倍率：{_nz_hs:.2f}（本纪元发放 {last_firing:.4f} / 目标 {_nt:.3f}）")
+            print(
+                f"  底噪倍率：{_nz_hs:.2f}（本纪元发放 {last_firing:.4f} / 目标 {_nt:.3f}）"
+                f"｜输入尺度 ×{float(_fire_hs):.2f}"
+            )
         # **逆元诊断**（2026-11-25）：残差幅度 ∝ 活动 —— 这是 I-2 活体失效的中心假设，
         # 必须逐纪元看到中介变量，而不是只看事后核秩。
         if float(getattr(args, "inverse_beta", 0.0)) > 0.0:
