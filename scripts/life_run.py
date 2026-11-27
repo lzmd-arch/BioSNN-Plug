@@ -1367,6 +1367,18 @@ def main() -> int:
         default=0.0,
         help="改写验证的**未动容差**：|ΔD| ≤ eps 记「无证据」，不撤回也不计失败（0=旧行为）",
     )
+    ap.add_argument(
+        "--rsi-holdout",
+        type=float,
+        default=0.0,
+        help="**RSI 留出验收**：这个比例的改写不由即时 ΔD 裁决，保留后延迟复核（0=旧行为）",
+    )
+    ap.add_argument(
+        "--rsi-holdout-epochs",
+        type=int,
+        default=20,
+        help="留出改写过多少纪元后复核（用另一个窗口算 ΔD）",
+    )
     ap.add_argument("--glia-gain", type=float, default=0.0, help="胶质增益 κ（G1′，默认 0 关）")
     ap.add_argument(
         "--glia-pause-edits",
@@ -3270,6 +3282,9 @@ def main() -> int:
     # 没走就回退，并记住「这个器的这个方向在我身上不通」。
     # 这是**后果塑造**，不是我们那张全局表（`ANATOMY_D` 非单调，已实测）。
     edit_pending: dict | None = None
+    holdout_pending: dict | None = None  # RSI 留出验收：待复核的那一次改写
+    holdout_log: list[dict] = []
+    edit_hist: list[tuple] = []  # (epoch, 是否成功, |ΔD|) —— RSI 读数用
     edit_blacklist: set = set()
     edit_skip: set = set()  # 本世改写失败的器（nudge 返回 False）——下一纪元换一个
     # **沉淀·读**：孩子出生就带着「祖辈试过、在我身上没用」的先验。
@@ -4230,6 +4245,7 @@ def main() -> int:
             "genesis_backup": backup(genesis),
             "records": h.records,
             "events": h.events,
+            "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
@@ -6248,6 +6264,37 @@ def main() -> int:
                     (((_veto == "full") or _goal_judge) and _moved < -_eps)
                     or (_func_bad and _moved <= float(args.func_margin))
                 ) or (_veto == "invariants" and _hard_bad)
+                # **RSI 留出验收**（2026-11-27）：一部分改写**不由即时 ΔD 裁决**——
+                # 保留它，过 H 个纪元再用另一个窗口复核。即时判据可以被她自己优化，
+                # 延迟复核不行；两边的差就是"判据被她游戏的程度"。
+                _hf = float(getattr(args, "rsi_holdout", 0.0))
+                if _hf > 0.0 and float(torch.rand(1).item()) < _hf:
+                    _revert = False
+                    holdout_pending = {
+                        "epoch": absep,
+                        "d_before": float(edit_pending["d_before"]),
+                        "want": float(_want),
+                        "organ": int(edit_pending.get("organ", -1)),
+                        "up": bool(edit_pending.get("up", True)),
+                    }
+                    if 0 <= _ei < len(edits) and isinstance(edits[_ei], dict):
+                        edits[_ei]["heldout"] = True
+                # **成功 = 更接近她自己的最优点 D***（2026-11-27 第三次改口径）：
+                # "未撤回"在 invariants 下恒真；"ΔD>0" 也恒真（她按先验方向推）。
+                # 只有"离 D* 更近"是全局目标，不会被局部方向定义成平凡解。
+                # 目标改写（goal）本身会移动 D*，不计入成功率。
+                _goal_edit = edit_pending.get("dyn") == "goal"
+                _ok_edit = (
+                    None
+                    if _goal_edit
+                    else int(
+                        abs(float(d_now) - float(d_star))
+                        < abs(float(edit_pending["d_before"]) - float(d_star))
+                    )
+                )
+                edit_hist.append((absep, _ok_edit, abs(float(_moved))))
+                if len(edit_hist) > 400:
+                    del edit_hist[:-400]
                 if _func_bad:
                     print(
                         f"    [双边] 功能退化：对话可分辨 {float(_sep_b):.3f} → "
@@ -7268,6 +7315,31 @@ def main() -> int:
         _recent_fire.append(float(last_firing) if isinstance(last_firing, (int, float)) else 0.0)
         if len(_recent_fire) > 20:
             _recent_fire.pop(0)
+        # **RSI 留出复核**：到点用当前 D 算一次 ΔD（与即时裁决无关）
+        if holdout_pending is not None and absep - int(holdout_pending["epoch"]) >= int(
+            getattr(args, "rsi_holdout_epochs", 20)
+        ):
+            _mh = (float(d_now) - float(holdout_pending["d_before"])) * float(
+                holdout_pending["want"]
+            )
+            holdout_log.append(
+                {
+                    "epoch": int(holdout_pending["epoch"]),
+                    "check": int(absep),
+                    "moved": round(_mh, 4),
+                    "organ": int(holdout_pending["organ"]),
+                    "up": bool(holdout_pending["up"]),
+                }
+            )
+            if len(holdout_log) > 200:
+                del holdout_log[:-200]
+            holdout_pending = None
+        # **RSI 读数**：最近 100 纪元的改写成功率与每次成功的 |ΔD|
+        _wh = [x for x in edit_hist if absep - int(x[0]) <= 100 and x[1] is not None]
+        _n_try = len(_wh)
+        _n_ok = sum(1 for x in _wh if x[1])
+        rsi_sr = round(_n_ok / _n_try, 4) if _n_try else None
+        rsi_gain = round(sum(x[2] for x in _wh if x[1]) / _n_ok, 5) if _n_ok else None
         # **胶质供给**（G3）：供给随最近发放升，但供给链有惯性；持续高发放会积债。
         _supply_gain = 1.0
         if int(getattr(args, "metab_supply", 0)) > 0:
@@ -7644,6 +7716,9 @@ def main() -> int:
             # **锁定强度 R**（2026-11-25）：复值引擎的相位结构读数；实值引擎记 None。
             # 加它的理由：逆元两版的负结果只有 R 能区分"结构被抹掉"与"结构变多"（D 会骗人）。
             "R": (None if not int(getattr(args, "complex", 0)) else round(vec_strength(snaps), 6)),
+            # **RSI 读数**（2026-11-27）：改写成功率 / 每次成功的 |ΔD|
+            "rsi_sr": rsi_sr,
+            "rsi_gain": rsi_gain,
             "T": dtheta,
             "firing": last_firing,
             # **逐神经元与临界性**（2026-11-21）：群体均值会把反相活动抵消成"平"；
@@ -8235,6 +8310,7 @@ def main() -> int:
         "birth_source": birth_source,
         "self_edit": int(args.self_edit),
         "edits": [e for e in edits if e],
+        "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
         "n_reverts": len(revert_log),
         "revert_log": revert_log,
         "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
@@ -8371,6 +8447,7 @@ def main() -> int:
             "genesis_backup": backup(genesis),
             "records": h.records,
             "events": h.events,
+            "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
