@@ -286,6 +286,10 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             # **胶质慢状态**（v5）：逐神经元发放 EMA，跨段结转；每个纪元从 0 开始
             # （`run_spont` 里 `_g_slow` 也是每次调用重建）
             "g_slow": np.zeros(bn, np.float32),
+            # **v10**：复值引擎的三个状态
+            "w": np.zeros(bn, np.float32),
+            "px": np.zeros(bn, np.float32),
+            "py": np.zeros(bn, np.float32),
         }
     if cfg.get("near_idx") is not None:
         state["nidx"] = np.ascontiguousarray(cfg["near_idx"], np.uint32)
@@ -340,6 +344,11 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     basin_cfg = None
     if _b_depth > 0.0:
         basin_cfg = (_b_depth, math.pi * float(cfg.get("basins", 1.0)))
+    # **v10 复值引擎**：ω 的 cos/sin 必须由 torch 算（numpy 的实现差 ulp）
+    cx_cfg = None
+    if cfg.get("omega") is not None:
+        _om = torch.as_tensor(np.asarray(cfg["omega"], np.float32), dtype=torch.float32)
+        cx_cfg = (torch.cos(_om).numpy(), torch.sin(_om).numpy())
     # **v9 外置驱动**：`cur_add` 是每步加在 cur 上的常数（bn 个 f32）
     _cur_add = cfg.get("cur_add")
     cur_add_cfg = None if _cur_add is None else np.asarray(_cur_add, np.float32).reshape(-1)
@@ -396,6 +405,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     conv=conv_cfg,
                     basin=basin_cfg,
                     cur_add=cur_add_cfg,
+                    complex_cfg=cx_cfg,
                 )
                 out = proc.setup(blob)
                 snaps = (

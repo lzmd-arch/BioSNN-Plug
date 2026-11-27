@@ -58,6 +58,7 @@ def reference(
     basin_depth=0.0,
     basins=1.0,
     cur_add=None,
+    omega=None,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -87,9 +88,18 @@ def reference(
     # **v5**：噪声用与内核完全相同的序列（同一个种子、每步一次 (b,n) 抽样）
     ng = torch.Generator().manual_seed(seed + 977) if noise_sigma != 0.0 else None
     g_slow = torch.zeros(b, n) if glia_gain > 0.0 else None
+    # **v10 复值引擎**
+    if omega is not None:
+        _om = torch.as_tensor(np.asarray(omega, np.float32), dtype=torch.float32)
+        cwx, swx = torch.cos(_om), torch.sin(_om)
+        wv = torch.zeros(b, n)
+        px_s = torch.zeros(b, n)
+        py_s = torch.zeros(b, n)
+    else:
+        cwx = swx = wv = px_s = py_s = None
 
     def step(t, tok):
-        nonlocal v, z, rf, thr, gain, f_i, f_run, fat, g_slow
+        nonlocal v, z, rf, thr, gain, f_i, f_run, fat, g_slow, wv, px_s, py_s
         rec = torch.zeros(b, n)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j]
@@ -145,7 +155,14 @@ def reference(
             cur = cur + cur_add
         if basin_depth > 0.0:
             cur = cur - basin_depth * torch.sin(math.pi * basins * v)
-        nv = leak * v + cur + rec - z * reset
+        if cwx is not None:
+            rec_y = torch.zeros(b, n)
+            for j in range(pre.shape[1]):
+                rec_y = rec_y + py_s[:, pre[:, j]] * wrec[:, j]
+            nw = leak * (swx * v + cwx * wv) + rec_y - py_s * reset
+            nv = leak * (cwx * v - swx * wv) + cur + rec - px_s * reset
+        else:
+            nv = leak * v + cur + rec - z * reset
         if noise_sigma != 0.0:
             nv = nv + noise_sigma * torch.randn(nv.shape, generator=ng)
         if nv_log is not None:
@@ -157,6 +174,10 @@ def reference(
         nz = torch.where(rf > 0, torch.zeros_like(fresh), fresh)
         if ref_mode == 1:
             thr = thr * decay + tgain * nz
+        if cwx is not None:
+            _mag = torch.sqrt(nv * nv + nw * nw).clamp(min=1e-9)
+            px_s, py_s = nv / _mag * nz, nw / _mag * nz
+            wv = nw
         rf = torch.clamp(rf + r * nz - rho, 0.0, r)
         v, z = nv, nz
         eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
@@ -216,6 +237,7 @@ def case(
     basins=1.0,
     near_r=0,
     cur_add=None,
+    omega=None,
 ):
     net = M.build_pools(seed, "cpu", K)
     if near_r:
@@ -241,6 +263,8 @@ def case(
     )
     if cur_add is not None:
         kw.update(cur_add=torch.from_numpy(np.ascontiguousarray(cur_add, np.float32)))
+    if omega is not None:
+        kw.update(omega=torch.as_tensor(np.asarray(omega, np.float32)))
     if conv_gain != 0.0 and conv_radius > 0:
         kw.update(conv_radius=conv_radius, conv_gain=conv_gain)
     if basin_depth > 0.0:
@@ -308,6 +332,7 @@ def case(
         eta_gain=eta_gain,
         near_idx=near_idx,
         cur_add=cur_add,
+        omega=omega,
         scale=scale,
         K=K,
         noise_sigma=noise_sigma,
@@ -358,6 +383,8 @@ def case(
     )
     if near_idx is not None:
         cfg["near_idx"] = np.ascontiguousarray(near_idx.numpy(), np.uint32)
+    if omega is not None:
+        cfg["omega"] = np.asarray(omega, np.float32)
     out = run_epoch(net, hist, cfg)
     st = out["state"]
     bits = lambda a, b: np.array_equal(np.asarray(a).view(np.uint32), np.asarray(b).view(np.uint32))
@@ -389,6 +416,19 @@ CASES = [
     ("V1 卷积 r=1 高通", dict(conv_radius=1, conv_gain=-0.27)),
     ("B1 多井 depth=0.15", dict(basin_depth=0.15, basins=2.0)),
     ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
+    (
+        "X1 复值引擎 ω=0.02",
+        dict(omega=torch.randn(1024, generator=torch.Generator().manual_seed(3)).numpy() * 0.02),
+    ),
+    (
+        "X2 复值 + 池项 + 噪声",
+        dict(
+            omega=torch.randn(1024, generator=torch.Generator().manual_seed(4)).numpy() * 0.02,
+            pown=0.4,
+            pfat=0.3,
+            noise_sigma=0.03,
+        ),
+    ),
     (
         "CA1 外置驱动 cur_add",
         dict(

@@ -83,6 +83,14 @@ struct Session {
     basin_pi: f32,
     // **v9：外置驱动**
     cur_add: Vec<f32>,
+    // **v10：复值引擎**
+    complex_on: bool,
+    cwx: Vec<f32>,
+    swx: Vec<f32>,
+    w: Vec<f32>,
+    px: Vec<f32>,
+    py: Vec<f32>,
+    rec_y: Vec<f32>,
     // 复用缓冲：避免每步分配
     gfac: Vec<f32>,
     rec: Vec<f32>,
@@ -168,6 +176,24 @@ impl Session {
         o += 4;
         let cur_add = rv_f32(a, o, ca_len);
         o += ca_len * 4;
+        // **v10**：复值引擎（ω 的 cos/sin 由 Python 预计算）
+        let complex_on = rd_u32(a, o) != 0;
+        o += 4;
+        let (cwx, swx, w, px, py) = if complex_on {
+            let cwx = rv_f32(a, o, n);
+            o += n * 4;
+            let swx = rv_f32(a, o, n);
+            o += n * 4;
+            let w = rv_f32(a, o, bn);
+            o += bn * 4;
+            let px = rv_f32(a, o, bn);
+            o += bn * 4;
+            let py = rv_f32(a, o, bn);
+            o += bn * 4;
+            (cwx, swx, w, px, py)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        };
 
         let leak = rv_f32(a, o, n);
         o += n * 4;
@@ -290,6 +316,13 @@ impl Session {
             basin_depth,
             basin_pi,
             cur_add,
+            complex_on,
+            cwx,
+            swx,
+            w,
+            px,
+            py,
+            rec_y: vec![0.0; bn],
             gfac: vec![0.0; bn],
             rec: vec![0.0; bn],
             psum: vec![0.0; b * nk],
@@ -361,6 +394,13 @@ impl Session {
             basin_depth,
             basin_pi,
             cur_add,
+            complex_on,
+            cwx,
+            swx,
+            w,
+            px,
+            py,
+            rec_y,
             gfac,
             rec,
             psum,
@@ -379,7 +419,8 @@ impl Session {
         let glia_mode = *glia_mode;
         let use_glia = glia_gain > 0.0;
         let use_noise = noise_sigma != 0.0;
-        let use_bio = use_glia || use_noise || *basin_depth > 0.0 || !cur_add.is_empty();
+        let use_bio =
+            use_glia || use_noise || *basin_depth > 0.0 || !cur_add.is_empty() || *complex_on;
         // **v6 卷积场**：环面上的高斯平滑（核在 Python 里算好），`cur += g·(z − smooth)`
         let conv_on = *conv_gain != 0.0 && *conv_r > 0 && {
             let side = (n as f64).sqrt().round() as usize;
@@ -449,6 +490,22 @@ impl Session {
                     let base = bb * n;
                     for i in 0..n {
                         rec[base + i] += wj[i] * zf[base + pj[i] as usize];
+                    }
+                }
+            }
+            // **复值引擎的虚部递推**（v10）：`rec_y` 与 `rec` 同序，只是源换成 `py`
+            if *complex_on {
+                for x in rec_y.iter_mut() {
+                    *x = 0.0;
+                }
+                for j in 0..fan {
+                    let wj = &wrec_t[j * n..j * n + n];
+                    let pj = &pre_t[j * n..j * n + n];
+                    for bb in 0..b {
+                        let base = bb * n;
+                        for i in 0..n {
+                            rec_y[base + i] += wj[i] * py[base + pj[i] as usize];
+                        }
                     }
                 }
             }
@@ -654,7 +711,16 @@ impl Session {
                     if conv_on {
                         c = c + conv_gain * (zf[idx] - conv_sm[idx]);
                     }
-                    let nv_raw = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                    // **复值步进**（v10）：与 `run_spont` 的 complex 分支逐项同序
+                    let (nv_raw, nw) = if *complex_on {
+                        let nwv = leak[i] * (swx[i] * v[idx] + cwx[i] * w[idx]) + rec_y[idx]
+                            - py[idx] * reset;
+                        let nvv = leak[i] * (cwx[i] * v[idx] - swx[i] * w[idx]) + c + rec[idx]
+                            - px[idx] * reset;
+                        (nvv, nwv)
+                    } else {
+                        (leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset, 0.0)
+                    };
                     // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
                     let nv = if use_noise {
                         nv_raw + noise_sigma * noise[t * bn + idx]
@@ -677,6 +743,13 @@ impl Session {
                         thr[idx] = decay * thr[idx] + tgain * nz;
                     }
                     refc[idx] = (refc[idx] + rr * nz - rho).clamp(0.0, rr);
+                    if *complex_on {
+                        // `pxs = nv/|v+iw|·nz`、`pys = nw/|v+iw|·nz`（未发放时归零）
+                        let mag = (nv * nv + nw * nw).sqrt().max(1e-9);
+                        px[idx] = if nz != 0.0 { nv / mag } else { 0.0 };
+                        py[idx] = if nz != 0.0 { nw / mag } else { 0.0 };
+                        w[idx] = nw;
+                    }
                     v[idx] = nv;
                     z[idx] = if nz != 0.0 { 1 } else { 0 };
                     idx += 1;
@@ -730,7 +803,11 @@ fn hist_offset(a: &[u8]) -> usize {
     let k2 = 2 * r + 1;
     // 布局：148 + k2²×4（卷积核结束）→ 多井 2×f32 → ca_len(u32) → cur_add
     let ca_len = rd_u32(a, 156 + k2 * k2 * 4) as usize;
-    160 + k2 * k2 * 4 + ca_len * 4 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
+    // v10：复值引擎 —— complex_on(4) + cwx(n) + swx(n) + w(bn) + px(bn) + py(bn)
+    let cx_off = 160 + k2 * k2 * 4 + ca_len * 4;
+    let cx_on = rd_u32(a, cx_off) != 0;
+    let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
+    cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
 }
 
 /// 一次进、一次出（含状态），并**把跑完的会话交回去**（常驻模式要接着用它）。

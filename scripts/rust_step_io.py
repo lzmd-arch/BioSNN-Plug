@@ -163,6 +163,7 @@ def pack_p337(
     conv: tuple[float, int, np.ndarray] | None = None,
     basin: tuple[float, float] | None = None,
     cur_add=None,
+    complex_cfg=None,
 ) -> bytes:
     """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。
 
@@ -251,6 +252,14 @@ def pack_p337(
     )
     blob += struct.pack("<I", int(_ca.size))
     blob += _ca.tobytes()
+    # **v10：复值引擎**（cos/sin 由 torch 预计算，逐位）
+    blob += struct.pack("<I", 1 if complex_cfg is not None else 0)
+    if complex_cfg is not None:
+        _cwx, _swx = complex_cfg
+        blob += np.ascontiguousarray(_cwx, np.float32).tobytes()
+        blob += np.ascontiguousarray(_swx, np.float32).tobytes()
+        for key in ("w", "px", "py"):
+            blob += np.ascontiguousarray(state[key], np.float32).tobytes()
     for key, dt in (
         ("leak", np.float32),
         ("v", np.float32),

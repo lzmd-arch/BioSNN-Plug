@@ -685,6 +685,7 @@ def _hybrid_epoch(
     near_radius: int = 32,
     near_aniso: float = 0.0,
     cur_add=None,
+    omega=None,
     v_start,
     record_len,
     return_state,
@@ -759,6 +760,9 @@ def _hybrid_epoch(
     # **上一纪元的膜电位要接回来**（2026-11-28 修）：以前 `v_start` 被静默丢掉，
     # 于是每个纪元都从零开始——读数逐纪元完全相同，长跑里根本看不出来。
     cfg["v_start"] = None if v_start is None else v_start.detach().to("cpu").numpy()
+    # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
+    if omega is not None:
+        cfg["omega"] = np.asarray(omega.detach().to("cpu", torch.float32).numpy(), np.float32)
     # **v9 外置驱动**（sleeve）：常数电流，逐纪元重算
     if cur_add is not None:
         cfg["cur_add"] = cur_add.detach().to("cpu", torch.float32).numpy()
@@ -5782,6 +5786,7 @@ def main() -> int:
                     near_radius=int(radius_eff),
                     near_aniso=float(_aniso),
                     cur_add=sleeve_drive,
+                    omega=_omega,
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5789,7 +5794,8 @@ def main() -> int:
                         "stdp": float(stdp_eff) != 0.0,
                         "law": bool(law),
                         "law_expr": law_expr_fn is not None,
-                        "omega": _omega is not None,
+                        # **omega 已进内核**（v10）：cos/sin 预计算后随帧传入
+                        "omega": False,
                         "inverse_phase": int(getattr(args, "inverse_phase", 0)) != 0,
                         # **conv 已进内核**（v6，2026-11-28）：环面高斯平滑，核由 torch 算好传入
                         "counter": int(args.counter_field) != 0 or bool(args.counter_auto),
