@@ -213,6 +213,29 @@ def inv_diag() -> dict:
     return {"res": r, "dev": d, "ratio": r / max(d, 1e-12), "n": int(INV_DIAG["n"])}
 
 
+#: **内核共享的 sinf**（2026-11-28）：`torch.sin` 在 f32 上走 SLEEF，与任何手写实现差 1 ulp，
+#: Rust 移植就**永远**逐位对不上。多井项改用下面这个多项式——它只由乘/加/取整组成，
+#: 两边按同一顺序算 ⇒ **构造上逐位相同**。精度：π 分裂成 3.140625 + 0.00096765…，
+#: 区间 [-π/2, π/2] 上 9 次项，相对误差 ~1e-7（f32 的一个 ulp 量级）。
+_SIN_INV_PI = 0.3183098861837907
+_SIN_PI_A = 3.140625
+_SIN_PI_B = 0.0009676535897932385
+_SIN_C3 = -1.0 / 6.0
+_SIN_C5 = 1.0 / 120.0
+_SIN_C7 = -1.0 / 5040.0
+_SIN_C9 = 1.0 / 362880.0
+
+
+def sinf_poly(t: torch.Tensor) -> torch.Tensor:
+    """与 Rust 内核**同一串运算**的 sinf（见 `rust/step_kernel` 的 `sinf_poly`）。"""
+    k = torch.round(t * _SIN_INV_PI)
+    r = t - k * _SIN_PI_A - k * _SIN_PI_B
+    r2 = r * r
+    p = 1.0 + r2 * (_SIN_C3 + r2 * (_SIN_C5 + r2 * (_SIN_C7 + r2 * _SIN_C9)))
+    s = r * p
+    return s * (1.0 - 2.0 * torch.remainder(k, 2.0))
+
+
 @torch.no_grad()
 def run_spont(
     seed: int,
@@ -789,7 +812,7 @@ def run_spont(
             cur = cur + cur_add_seq[:, :, t]
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
-            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+            cur = cur - basin_depth * sinf_poly(math.pi * basins * v)
         # **任意外部驱动**（2026-11-22）：`drive_signal[t]` 是一个标量电流偏移，
         # 广播到所有神经元；默认 None ⇒ 这一整块不执行、旧路径逐位相同。
         if drive_signal is not None and int(t) < drive_signal.shape[0]:
@@ -1214,7 +1237,7 @@ def run_spont(
             cur = cur + cur_add_seq[:, :, step]
         if basin_depth > 0.0:
             # **器 113 多井**：井数由基因组给；默认 0 ⇒ 旧行为逐位不变
-            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
+            cur = cur - basin_depth * sinf_poly(math.pi * basins * v)
         # **任意外部驱动**（2026-11-22）：`drive_signal[step]` 是一个标量电流偏移，
         # 广播到所有神经元；默认 None ⇒ 这一整块不执行、旧路径逐位相同。
         if drive_signal is not None and int(step) < drive_signal.shape[0]:

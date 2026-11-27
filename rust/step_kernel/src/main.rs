@@ -11,6 +11,25 @@
 //   4. 状态跨段传递（`fat`、`f_run`、`gain` 都是状态）。
 const MAGIC: u32 = 0x5153_3338; // "Q338"
 
+//: **与 `m6_pools.sinf_poly` 同一串运算**（2026-11-28）：只由乘/加/取整组成，
+//: 顺序两边照抄 ⇒ 构造上逐位相同。`torch.sin` 走 SLEEF，与任何手写实现差 1 ulp。
+const SIN_INV_PI: f32 = 0.3183098861837907;
+const SIN_PI_A: f32 = 3.140625;
+const SIN_PI_B: f32 = 0.0009676535897932385;
+const SIN_C3: f32 = -1.0 / 6.0;
+const SIN_C5: f32 = 1.0 / 120.0;
+const SIN_C7: f32 = -1.0 / 5040.0;
+const SIN_C9: f32 = 1.0 / 362880.0;
+
+fn sinf_poly(t: f32) -> f32 {
+    let k = (t * SIN_INV_PI).round_ties_even();
+    let r = t - k * SIN_PI_A - k * SIN_PI_B;
+    let r2 = r * r;
+    let p = 1.0f32 + r2 * (SIN_C3 + r2 * (SIN_C5 + r2 * (SIN_C7 + r2 * SIN_C9)));
+    let s = r * p;
+    s * (1.0f32 - 2.0f32 * k.rem_euclid(2.0))
+}
+
 fn rd_u32(a: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(a[o..o + 4].try_into().unwrap())
 }
@@ -706,7 +725,7 @@ impl Session {
                     if *basin_depth > 0.0 {
                         // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
                         // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
-                        c = c - *basin_depth * (((*basin_pi * v[idx]) as f64).sin() as f32);
+                        c = c - *basin_depth * sinf_poly(*basin_pi * v[idx]);
                     }
                     if conv_on {
                         c = c + conv_gain * (zf[idx] - conv_sm[idx]);

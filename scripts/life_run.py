@@ -817,6 +817,10 @@ def _hybrid_epoch(
                 # **v5 起的必需项**（2026-11-28）：少了它每个纪元都抛 KeyError('g_slow')，
                 # 被上层 `except` 吞掉、沿用上一纪元的窗口 ⇒ 读数逐纪元完全相同。
                 "g_slow": np.zeros(bn, np.float32),
+                # **v10**：复值引擎的三个状态（缺了同样会 KeyError，被 except 吞掉）
+                "w": np.zeros(bn, np.float32),
+                "px": np.zeros(bn, np.float32),
+                "py": np.zeros(bn, np.float32),
             }
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
     sp = out["snaps_sp"]  # (b*n, t_spont) uint8，批次主序
@@ -5805,7 +5809,9 @@ def main() -> int:
                         or float(args.drive_freq) != 0.0,
                         # **cur_add 已进内核**（v9）：sleeve 的常数驱动逐纪元传进去
                         "cur_add": False,
-                        "basin": float(basin_depth) != 0.0,
+                        # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式
+                        # `sinf_poly`（SLEEF 与 libm 差 1 ulp，逐位永远对不上）
+                        "basin": False,
                         # **噪声已进内核**（v5，2026-11-28）：由 Python 生成、内核只做乘加。
                         # glia_mode=2 仍未实现（torch 那边会把 leak 广播成 (B,N) 再永久改写）。
                         "glia_mode2": int(getattr(args, "glia_mode", 1)) == 2

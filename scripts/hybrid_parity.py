@@ -136,6 +136,11 @@ def reference(
             cur = cur - pcross * (fat.sum(1, keepdim=True) - fat)[:, pid]
         if pown > 0.0:
             cur = cur - pown * phk[:, pid]
+        if cur_add is not None:
+            cur = cur + cur_add
+        if basin_depth > 0.0:
+            cur = cur - basin_depth * M.sinf_poly(math.pi * basins * v)
+        # **顺序照抄 `run_spont`**：池项 → cur_add → 多井 → 卷积（浮点加法不满足结合律）
         if conv_gain != 0.0 and conv_radius > 0:
             # 与 run_spont 同一段：环面高斯平滑 ⇒ `cur += g·(z − smooth)`
             import torch.nn.functional as _F
@@ -151,10 +156,6 @@ def reference(
                     _F.pad(z.view(b, 1, _side, _side), (_r, _r, _r, _r), mode="circular"), _kb
                 ).view(b, n)
                 cur = cur + conv_gain * (z - _sm)
-        if cur_add is not None:
-            cur = cur + cur_add
-        if basin_depth > 0.0:
-            cur = cur - basin_depth * torch.sin(math.pi * basins * v)
         if cwx is not None:
             rec_y = torch.zeros(b, n)
             for j in range(pre.shape[1]):
@@ -496,7 +497,8 @@ CASES = [
 #: **已知过不去的用例**（不是回归，是**不可能**逐位）：内核用 libm 的 `sinf`，
 #: torch 用 SLEEF 的向量化 sin，两者在 ~5% 的输入上差 1 ulp（2026-11-28 实测）。
 #: 它们单独报，不混进"通过率"，否则真正的回归会被这两条淹掉。
-KNOWN_FAIL = {"B1 多井 depth=0.15", "B2 多井 + 卷积 + 池项"}
+#: 目前**没有**已知不过的用例——多井改用共享多项式之后，SLEEF 那条边界消失了。
+KNOWN_FAIL: set[str] = set()
 
 
 def main() -> int:
