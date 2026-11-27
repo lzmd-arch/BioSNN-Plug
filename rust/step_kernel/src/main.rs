@@ -742,21 +742,21 @@ impl Session {
                     } else {
                         1.0f32
                     };
+                    // **慢层偏置的位置分阶段**（2026-11-28）：输入期在 `cur` 成形之后、
+                    // 全局抑制之前；自发期在 `cur * gain` **之前**（`run_spont` 1209 vs 1213）。
+                    let _sb = if *n_slow > 0 && i < *n_slow { *slow_bias } else { 0.0f32 };
                     let mut c = if is_in {
-                        wrow[i] * gain[i] * g1 - s_field * fld - s_local * loc
+                        wrow[i] * gain[i] * g1 - s_field * fld - s_local * loc + _sb
                     } else {
                         // mode 1 的胶质因子也乘自发期的常数电流（`_syn = pace * _gf`）
-                        let base = pace[i] * g1 - (*gf as f32) * fld - s_local * loc;
+                        let base = pace[i] * g1 - (*gf as f32) * fld - s_local * loc + _sb;
                         if gain_spont {
                             base * gain[i]
                         } else {
                             base
                         }
                     };
-                    // **顺序照抄 `run_spont`**：慢层偏置(790) → 全局抑制(793) → 池项(795)
-                    if *n_slow > 0 && i < *n_slow && *slow_bias != 0.0 {
-                        c = c + *slow_bias;
-                    }
+                    // **全局抑制**（v13）：在慢层偏置之后
                     if *g_inh != 0.0 {
                         c = c + *g_inh * (phk[bb * nk + k] - pmean[bb]);
                     }

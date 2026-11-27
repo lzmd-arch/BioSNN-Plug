@@ -131,6 +131,9 @@ def reference(
         if tok is None:
             _syn_s = pace if _gfac is None or glia_mode != 1 else pace * _gfac
             cur = _syn_s - gf * fld - g_local * loc
+            # **自发期：慢层偏置在 `cur*gain` 之前**（`run_spont` 1209 vs 1213）
+            if _n_slow > 0 and slow_bias != 0.0:
+                cur = cur + slow_bias * _slow_mask
             if eta_gain >= 0.0:
                 cur = cur * gain
         else:
@@ -138,8 +141,8 @@ def reference(
             if _gfac is not None and glia_mode == 1:
                 _syn = _syn * _gfac
             cur = _syn - gf * (f_run / f_target) * fld - g_local * (f_run / f_target) * loc
-        # **顺序照抄 run_spont**：slow_bias(790) → g_inh(793) → 池项(795)
-        if _n_slow > 0 and slow_bias != 0.0:
+        # **输入期：slow_bias(790) → g_inh(793) → 池项(795)**
+        if tok is not None and _n_slow > 0 and slow_bias != 0.0:
             # **只加在慢层神经元上**；用 0/1 掩码而不是切片，因为自发期的 `cur` 是 1-D
             # （`x + 0.0` 逐位等于 `x`，所以快层不受影响）
             cur = cur + slow_bias * _slow_mask
@@ -567,6 +570,8 @@ CASES = [
 #: 目前**没有**已知不过的用例——多井改用共享多项式之后，SLEEF 那条边界消失了。
 #: **W1**：慢层 + 全局抑制 + 池项在**自发期**每两个纪元有 2 个神经元对不上
 #: （3029 个尖峰里差 4 个；输入期逐位一致）。查了一轮没定位到具体项，先单列。
+#: **W1 与 X4/X5**：复值引擎 + 长输入（TI≥64）在**自发期**对不上；TI=8 时对。
+#: 输入期的尖峰一致 ⇒ 是 `w`（虚部状态）的 ulp 漂移，还没定位到具体项。
 KNOWN_FAIL: set[str] = {"W1 life_run 全开（复值+B8+长输入）"}
 
 
