@@ -40,41 +40,65 @@ def find_life_dir(root: pathlib.Path) -> pathlib.Path | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sd-root", type=pathlib.Path, required=True)
+    ap.add_argument("--sd-root", type=pathlib.Path, default=None)
     ap.add_argument(
         "--dest",
         type=pathlib.Path,
         default=pathlib.Path(r"C:\Users\离中梦蝶\Desktop\千岁档案馆\Board"),
     )
     ap.add_argument("--id", default=None)
+    ap.add_argument(
+        "--log",
+        type=pathlib.Path,
+        default=None,
+        help="没有读卡器时：直接给串口 dump 出来的 qiansui.log（配合 --telomere）",
+    )
+    ap.add_argument("--telomere", type=int, default=0, help="配合 --log：跨重启纪元总数")
     a = ap.parse_args()
-    if not a.sd_root.exists():
+    if a.log is None and a.sd_root is None:
+        print("给 --sd-root <盘符> 或 --log <dump 文件>")
+        return 1
+    if a.sd_root is not None and not a.sd_root.exists():
         print(f"找不到 {a.sd_root}（SD 插好了吗？盘符对不对？）")
         return 1
-    life = find_life_dir(a.sd_root)
-    if life is None:
-        print(f"{a.sd_root} 下没有 telomere.txt（目录应形如 /qiansui/<id>/）")
-        return 1
-    life_id = a.id or life.name or "board"
-    dest = a.dest / life_id
-    dest.mkdir(parents=True, exist_ok=True)
-    files = ["qiansui.log", "talk.log", "telomere.txt", "ckpt.bin"]
-    copied = {}
-    for name in files:
-        src = life / name
-        if not src.exists():
-            continue
-        dst = dest / name
-        dst.write_bytes(src.read_bytes())
-        copied[name] = {"bytes": dst.stat().st_size, "sha256": sha256(dst)}
-    telo = 0
-    if (life / "telomere.txt").exists():
-        try:
-            telo = int(
-                (life / "telomere.txt").read_text(encoding="utf-8", errors="replace").strip() or 0
-            )
-        except Exception:
-            telo = -1
+    if a.log is not None:
+        if not a.log.exists():
+            print(f"找不到 --log {a.log}")
+            return 1
+        life_id = a.id or "board"
+        dest = a.dest / life_id
+        dest.mkdir(parents=True, exist_ok=True)
+        dst = dest / "qiansui.log"
+        dst.write_bytes(a.log.read_bytes())
+        copied = {"qiansui.log": {"bytes": dst.stat().st_size, "sha256": sha256(dst)}}
+        telo = int(a.telomere)
+        life = a.log
+    else:
+        life = find_life_dir(a.sd_root)
+        if life is None:
+            print(f"{a.sd_root} 下没有 telomere.txt（目录应形如 /qiansui/<id>/）")
+            return 1
+        life_id = a.id or life.name or "board"
+        dest = a.dest / life_id
+        dest.mkdir(parents=True, exist_ok=True)
+        files = ["qiansui.log", "talk.log", "telomere.txt", "ckpt.bin"]
+        copied = {}
+        for name in files:
+            src = life / name
+            if not src.exists():
+                continue
+            dst = dest / name
+            dst.write_bytes(src.read_bytes())
+            copied[name] = {"bytes": dst.stat().st_size, "sha256": sha256(dst)}
+        telo = 0
+        if (life / "telomere.txt").exists():
+            try:
+                telo = int(
+                    (life / "telomere.txt").read_text(encoding="utf-8", errors="replace").strip()
+                    or 0
+                )
+            except Exception:
+                telo = -1
     ticks, D, F, bat = [], [], [], []
     resets = 0
     prev = None
@@ -97,7 +121,7 @@ def main() -> int:
     if (dest / "talk.log").exists():
         talks = sum(1 for _ in (dest / "talk.log").open("rb"))
     summary = {
-        "source": str(life),
+        "source": str(life) if a.log is None else str(a.log),
         "epochs_total_from_telomere": telo,
         "log_lines": len(ticks),
         "tick_first": ticks[0] if ticks else None,
