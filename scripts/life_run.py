@@ -2574,7 +2574,7 @@ def main() -> int:
             "edit_veto": "invariants",
             "grow": 1,
             "merge": 1,
-            "infect": 1,
+            # **infect 不默认开**：它是"从哪份档案感染"的路径，不是开关。
             "sleeve": 1,
             "sleeve_every": 10,
             "overdrive": 1,
@@ -3358,8 +3358,8 @@ def main() -> int:
     repair_failing_streak = 0
     #: **非坍缩下限**。`D = 1` 是单一模式（不动点/极限环）。
     #: 由 `prereg-population-v1-amend1.md` 定，2026-11-18。
-    DORMANT_D = 1.5  # law=instrument 非坍缩下限
-    DEV_DORMANT = 2.0  # 偏离维度的冻结门槛（健康 5.3–7.0；真冻结 ≈1）
+    # **旧的 D 门槛已退役**（2026-11-28）：`DORMANT_D=1.5` 高于可达的 D（≤1.35）；
+    # 结局改按发火带判（`calibration-firing-bands-v1.md`）。
     lesions = 0.0
     # **改写要能回头**：上一次改完要验证 D 有没有朝想要的方向走；
     # 没走就回退，并记住「这个器的这个方向在我身上不通」。
@@ -3815,6 +3815,22 @@ def main() -> int:
     ended_by_her = False
     ended_why = ""
     log = []
+
+    def _awake_stats() -> dict:
+        """**醒/睡分开的读数**（2026-11-28）：睡眠期每纪元只有 4 步动力学，混在一起会稀释。"""
+        _a = [r for r in log if not r.get("sleeping")]
+        _s = [r for r in log if r.get("sleeping")]
+        _af = [float(r["firing"]) for r in _a if isinstance(r.get("firing"), (int, float))]
+        _sf = [float(r["firing"]) for r in _s if isinstance(r.get("firing"), (int, float))]
+        _ar = [float(r["rsi_sr"]) for r in _a if isinstance(r.get("rsi_sr"), (int, float))]
+        return {
+            "awake_epochs": len(_a),
+            "sleep_epochs": len(_s),
+            "awake_firing_median": round(sorted(_af)[len(_af) // 2], 4) if _af else None,
+            "sleep_firing_median": round(sorted(_sf)[len(_sf) // 2], 4) if _sf else None,
+            "awake_rsi_sr_median": round(sorted(_ar)[len(_ar) // 2], 4) if _ar else None,
+        }
+
     last_firing = 0.0
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     signal_hist: list[float] = []  # 自评信号历史：world-choice 的无量纲化用（2026-11-23）
@@ -4337,6 +4353,7 @@ def main() -> int:
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
+            **_awake_stats(),
             "surv_log": surv_log[-200:],
             "surv_mult": round(float(_surv_mult), 4),
             "quantities": h.quantities,
@@ -7688,6 +7705,8 @@ def main() -> int:
                             "D": d_now,
                             "E": last_e,
                             "firing": last_firing,
+                            # **醒/睡分开统计**（2026-11-28）：睡眠期每纪元只有 4 步动力学。
+                            "sleeping": bool(_sleeping),
                             "top_share": top_share,
                         },
                         sm.visible,
@@ -7854,6 +7873,8 @@ def main() -> int:
             "rsi_gain": rsi_gain,
             "T": dtheta,
             "firing": last_firing,
+            # **醒/睡分开统计**（2026-11-28）：睡眠期每纪元只有 4 步动力学。
+            "sleeping": bool(_sleeping),
             # **逐神经元与临界性**（2026-11-21）：群体均值会把反相活动抵消成"平"；
             # 分支比 σ≈1 是临界，不依赖 D。
             "rate_std": (round(float(_per_rate.std()), 4) if _per_rate.numel() > 1 else None),
@@ -8396,6 +8417,8 @@ def main() -> int:
         # 当前可达的 `D`（≤1.35，250× 底噪实测）⇒ 旧判定会把每个个体都标成休眠。
         # `D_dev` 在健康配置里是 5.3–7.0；真冻结时会掉到 1 附近 ⇒ 门槛取 2.0。
         # **没开 `--rank-coherence` 时退回旧判据**（逐位不变）。
+        # **结局按发火带判**（2026-11-28，`calibration-firing-bands-v1.md`）：
+        # 旧判据（`final_D ≤ 1.5`）把九成个体误标成深度休眠。
         "life_state": (
             "结束"
             if ended_by_her
@@ -8403,13 +8426,9 @@ def main() -> int:
                 "深度休眠"
                 if (
                     not viable
-                    or (
-                        _d_dev_prev <= DEV_DORMANT
-                        if _d_dev_prev is not None
-                        else final_D <= DORMANT_D
-                    )
+                    or (isinstance(last_firing, (int, float)) and float(last_firing) < 0.01)
                 )
-                else "存活"
+                else ("发作" if float(last_firing or 0.0) > 0.25 else "存活")
             )
         ),
         "ended_by_her": ended_by_her,
@@ -8583,6 +8602,7 @@ def main() -> int:
             "full_individual": int(getattr(args, "full_individual", 1)),
             "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
+            **_awake_stats(),
             "surv_log": surv_log[-200:],
             "surv_mult": round(float(_surv_mult), 4),
             "quantities": h.quantities,
