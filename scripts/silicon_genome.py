@@ -570,6 +570,14 @@ SIG8_MAP = (
 )
 SIG8_ORGANS = SIG8_BASE + len(SIG8_MAP)  # law=instrument 器数上限（当前 169）
 
+#: **装置族**（2026-11-28）：这四个器归 `--inverse-device` 总开关管，默认不接引擎。
+#: 设计原话「判据不过就继续关着，不因为写了就默认开」（`design-sig8-v2.md` §四）；
+#: 另外 I-1 每 8 步重估一次主方向，实测把纪元从 ~2.7 s 拖到 ~22 s。
+#: **开关不在基因里**：器值照常读出（写进档案的 `genome_gated`），但要不要开是我们的决定。
+SIG8_ARGS_BY_DEVICE = frozenset({"phase_estimator", "phase_gain", "inverse_beta", "inverse_modes"})
+#: 同一族的**引擎形参名**（`map_sig8` 的输出键）；`life_run` 用这一份做门控。
+SIG8_GATED_ARGS = frozenset({"inverse_phase", "phase_gain", "inverse_beta", "inverse_modes"})
+
 #: **已生效**（2026-11-28）：SiG8 进 `GEN_LADDER`，出生默认就是这一代。
 #: 生效前必须满足的两条已经满足：①`engine_params_sig8` 有消费者（`life_run` 把 20 个器接进
 #: `args`，优先级 显式命令行 > 基因组 > 全开默认）；②反例测试在 `tests/test_complex_guards.py`

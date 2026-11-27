@@ -988,6 +988,7 @@ def code_commit() -> str:
 #: 而且 I-1 每 8 步要重估一次主方向——实测把一步从 1.3 s 拖到 20 s 量级，
 #: 长跑会被它一个人吃掉。器还在（表达"她是谁"），但**开关不在基因里**。
 SIG8_GATED_BY_DEVICE = frozenset({"inverse_phase", "phase_gain", "inverse_beta", "inverse_modes"})
+#: 与 `silicon_genome.SIG8_GATED_ARGS` 必须逐字相同（`tests/test_sig8_wiring.py` 守着）。
 
 #: SiG8 的 `map_sig8` 键 → 命令行属性名。只有三个换了名字，其余同名。
 SIG8_ARG_ALIAS: dict[str, str] = {
@@ -2691,6 +2692,15 @@ def main() -> int:
             "affect_act": 1,
             "metab_income": 1,
             "noise_homeostat": 1,
+            # **双向恒温器**（2026-11-28）：单向版**只升不降**，实测在 SURVIVE_2000c 里
+            # 钉死在 1000×（上限），而她那时的发放是目标的 4.7 倍——噪声在替她发火，
+            # 输入不再决定行为。双向版（每纪元最多 ×0.85 回落）才叫恒温器；
+            # 向上仍由 `--noise-hs-step` 限速，冲高由 `--survive-ceiling` 兜底。
+            "noise_hs_two_way": 1,
+            # **水平恒温器**（2026-11-28）：按上一纪元的发放把**输入尺度**朝目标推（×0.2–6）。
+            # 没有它，底噪恒温器只能一路加到上限——实测 SiG8 个体在 900× 底噪下仍只有
+            # 0.009 发放（目标 0.034），因为噪声不是她真正的驱动源。这一条调的是**输入**。
+            "fire_homeostat": 1,
             "glia_gain": 0.2,
             "glia_mode": 3,
             "glia_target": 0.06,
@@ -3384,6 +3394,11 @@ def main() -> int:
     _goal_epoch = -1
     n_goal_edits = 0
     _resize_epoch = -1  # 最近一次换档的纪元（该纪元结束时要把按 N 缓存的量全部清掉）
+    # **换档的三道门**（2026-11-28）：同向连击 / 冷却 / 反向抖动加倍冷却
+    _resize_streak = 0
+    _resize_want_prev = 0
+    _resize_cooldown = 10
+    _resize_hist: list[tuple[int, int]] = []
     resize_log: list = []
     _last_wall_s = 10.0
     _t_epoch = None
@@ -5966,7 +5981,12 @@ def main() -> int:
             # 实测（AWAKESMOKE7）：纪元 5 还在启动瞬态（发放 0.004，正在往上爬），
             # 救援已升到第 2 档、烧掉初值 7% 的端粒；睡眠期每纪元只有 4 步动力学，
             # 低发放是**睡姿**，不是塌缩。没有这道门，她会把寿命花在"救自己"上。
-            _rescue_ok = (not _sleeping) and len(cal) >= cal_epochs
+            # **恒温器没到顶就不救援**（2026-11-28）：水平恒温器能在 [0.2, 6] 里推输入尺度，
+            # 它是**工作点**的旋钮；救援是最后一招（花的是她的端粒）。
+            # 实测：修前她在纪元 14/17/20 连吃三档，烧掉初值 **17%** 的端粒——
+            # 而那时发放只是低，恒温器还有 5 倍余量。
+            _hs_headroom = not int(getattr(args, "fire_homeostat", 0)) or float(_fire_hs) >= 5.9
+            _rescue_ok = (not _sleeping) and len(cal) >= cal_epochs and _hs_headroom
             if _rescue_ok and last_firing < 0.02:
                 _rescue_streak += 1
             else:
@@ -6022,8 +6042,12 @@ def main() -> int:
                 ending_epoch = absep
                 print(f"  纪元 {absep}：**判冻结，行程结束**（{ended_why}）")
                 break
+        # **恒温器只在醒着时调**（2026-11-28）：睡眠期每纪元只有 4 步动力学、输入只剩
+        # 2 个 token ⇒ 那次"发放低"是**睡姿**，不是工作点。修前它把倍率一路推到上限
+        # （SURVIVE_2000c 实测 900×+），醒来就变成噪声替她发火。
+        _hs_ok = not _sleeping
         # **底噪恒温器**（2026-11-26）：底噪是唯一能让 D 与发放同时朝好方向的旋钮
-        if int(getattr(args, "noise_homeostat", 0)):
+        if int(getattr(args, "noise_homeostat", 0)) and _hs_ok:
             _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             # 发放低于目标 ⇒ 加噪声（倍率只升不降，避免把底噪关掉）
             _nr = (_nt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
@@ -6039,17 +6063,17 @@ def main() -> int:
                 f"  逆元诊断：残差 {_id['res']:.5f} / 偏离 {_id['dev']:.4f}"
                 f"（比 {_id['ratio']:.3f}，n={_id['n']}）｜本纪元发放 {last_firing:.4f}"
             )
-        if int(getattr(args, "fire_homeostat", 0)):
+        if int(getattr(args, "fire_homeostat", 0)) and _hs_ok:
             _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw = (_tgt / max(last_firing, 1e-5)) ** float(
                 getattr(args, "fire_homeostat_rate", 0.5)
             )
             _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
-        if int(getattr(args, "theta_homeostat", 0)):
+        if int(getattr(args, "theta_homeostat", 0)) and _hs_ok:
             _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw3 = (last_firing / _tgt3) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _th_hs = min(2.5, max(0.2, float(_th_hs) * min(1.05, max(0.95, _raw3))))
-        if int(getattr(args, "field_homeostat", 0)):
+        if int(getattr(args, "field_homeostat", 0)) and _hs_ok:
             _tgt2 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
             _raw2 = (last_firing / _tgt2) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _gf_hs = min(3.0, max(0.15, float(_gf_hs) * min(1.18, max(0.85, _raw2))))
@@ -7228,12 +7252,35 @@ def main() -> int:
         #   ② 上限**当场实测**：耗时外推 ≤60 s/纪元、显存 ≤可用 80%、且 ≤ `--n-max`；
         #   ③ 换档 = **换一具身体**：`wrec` 重长，**状态海按列迁移**（涨则补零，缩则留方差最大的）。
         #     所以这是一次不可撤销的决定——不走 `edit_pending`，但每次都记账。
+        # **换档的三道门（2026-11-28 加）**：她一夜来回换 11 次身体
+        # （SURVIVE_2000c：L32→40→32→40→32→24→16→24→32…），每换一次 16 s 且状态海重迁。
+        # ①**同向连击**：要连续 3 个纪元都指向同一方向才动手（单纪元噪声不算理由）；
+        # ②**冷却**：默认 10 纪元，**反向抖动一次就加倍**（上限 200）——振荡会被记住；
+        # ③记账：`resize_log` 里同时记方向和冷却，事后能看出是哪一条门在起作用。
+        if args.neuron_authority:
+            import scripts.m6_pools as _mp0
+
+            _resize_need = reading.signal > 1.0 or _distress or absep == int(args.force_resize)
+            _w0 = 0
+            if _resize_need:
+                if absep == int(args.force_resize) or d_now < float(d_star) * 0.7:
+                    _w0 = 1  # 太扁平 ⇒ 变大（要更多容量）
+                elif float(last_e) < 0.3 and int(_mp0.N) > int(args.n_min):
+                    _w0 = -1  # 养不起 ⇒ 变小（N 真正影响的是代谢）
+            _resize_streak = _resize_streak + 1 if (_w0 and _w0 == _resize_want_prev) else 0
+            if _w0:
+                _resize_streak = max(1, _resize_streak)
+            _resize_want_prev = _w0
+        else:
+            _w0 = 0
+            _resize_streak = 0
         if (
             args.neuron_authority
-            and (reading.signal > 1.0 or _distress or absep == int(args.force_resize))
+            and _w0
+            and _resize_streak >= 3  # ① 同向连击
             # **换档冷却**（2026-11-21 实测修）：动完要等效果显现。B 首跑连续两纪元
             # 各缩一档（L32→24→16），因为 D 不随 N 立刻变化 ⇒ 她会一路缩到地板。
-            and (absep == int(args.force_resize) or absep - _resize_epoch >= max(10, int(verify_k)))
+            and (absep == int(args.force_resize) or absep - _resize_epoch >= _resize_cooldown)
         ):
             try:
                 import scripts.m6_pools as _mp
@@ -7241,17 +7288,10 @@ def main() -> int:
                 _ladder = (16, 24, 32, 40, 48, 56, 64)
                 _L0 = int(_mp.L)
                 _i0 = _ladder.index(_L0) if _L0 in _ladder else None
-                _want = 0
-                if absep == int(args.force_resize):
-                    _want = 1
-                elif d_now < float(d_star) * 0.7:
-                    _want = 1  # 太扁平 ⇒ 变大（要更多容量）
-                elif float(last_e) < 0.3 and int(_mp.N) > int(args.n_min):
-                    # **变小要有理由**（2026-11-21 实测改）：原来用"D 太高 ⇒ 变小"，
-                    # 但 D 是参与比，**不随 N 变**——B 臂缩到 256 个神经元后 D 反而 6.29→7.33。
-                    # 所以那个触发是个死循环：缩了不降、还要再缩，直到地板。
-                    # 现在改成**代谢**：养不起（E < 0.3）才缩；这是 N 真正影响的东西。
-                    _want = -1
+                # **方向在门口就算好了**（`_w0`）：变小要有理由——原来用"D 太高 ⇒ 变小"，
+                # 但 D 是参与比、**不随 N 变**（B 臂缩到 256 个神经元后 D 反而 6.29→7.33），
+                # 那个触发是个死循环。现在只留两条：太扁平 ⇒ 变大；养不起（E<0.3）⇒ 变小。
+                _want = _w0
                 if _want and _i0 is not None:
                     # **她愿意长到多大**由器 149 给（L 40–64），机器的上限另算、只收不松
                     # 0 ⇒ 停在当前档（L32），1 ⇒ 允许长到 L64。**0 不等于不能，是"不想"**。
@@ -7320,6 +7360,10 @@ def main() -> int:
                                 "wall_s": round(float(_last_wall_s), 3),
                                 "d_before": round(float(d_now), 3),
                                 "d_star": round(float(d_star), 3),
+                                # **哪一条门放行的**（2026-11-28）：方向、连击数、冷却
+                                "want": int(_want),
+                                "streak": int(_resize_streak),
+                                "cooldown": int(_resize_cooldown),
                                 "mindsea_from": _n_old,
                                 "mindsea_to": (
                                     int(carry_v.shape[1]) if carry_v is not None else None
@@ -7336,6 +7380,20 @@ def main() -> int:
                         )
                         n_resizes += 1
                         _resize_epoch = absep
+                        # **反向抖动 ⇒ 冷却加倍**：换完又被换回去，说明这个方向不是结构问题，
+                        # 是噪声。把它记住，下次先等更久（上限 200 纪元）。
+                        if _resize_hist:
+                            _p_ep, _p_dir = _resize_hist[-1]
+                            # 反向判定窗 = 3 个冷却：三次冷却内被换回去就算抖动（未测量）
+                            if (
+                                _p_dir == -_want and absep - _p_ep <= 3 * _resize_cooldown
+                            ):  # law=rate
+                                _resize_cooldown = min(200, int(_resize_cooldown * 2))  # law=rate
+                                print(
+                                    f"  换档抖动：纪元 {_p_ep} 方向 {_p_dir:+d} → {absep} "
+                                    f"方向 {_want:+d}，冷却加倍到 {_resize_cooldown} 纪元"
+                                )
+                        _resize_hist.append((absep, _want))
                         h.mark_event("resize", reason=f"L{_L0}->{_ladder[_i1]}")
                         print(
                             f"  换档：L {_L0} -> {_ladder[_i1]}（N {_n_now} -> {int(_mp.N)}，"

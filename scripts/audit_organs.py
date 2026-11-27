@@ -96,6 +96,9 @@ def full_organ_table() -> list[tuple[int, str, str]]:
         rows[sg.SIG6_BASE + i] = ("SIG6", name)
     for i, (name, _lo, _hi) in enumerate(sg.SIG7_MAP):
         rows[sg.SIG7_BASE + i] = ("SIG7", name)
+    # **SiG8（2026-11-28 起生效）**：169 器的段，这一层是相位/振荡/慢层族。
+    for i, (name, _lo, _hi) in enumerate(sg.SIG8_MAP):
+        rows[sg.SIG8_BASE + i] = ("SIG8", name)
     return [(i, lab, name) for i, (lab, name) in sorted(rows.items())]
 
 
@@ -115,9 +118,18 @@ def main() -> int:
             note = ""
         elif mname == "SIG7":
             # 经读数函数接线（组级判定）：`overdrive_of` 等真的被运行时调用才算。
+            # **`_p7("器名", …)` 也是接线**（2026-11-28 修）：L2/L4/L5 的节奏由她自己的器给，
+            # 那五个器（struct/law/host/neuron/goal）以前被这条审计误判成死旋钮。
             fn = next((v for k, v in SIG7_ACCESSOR.items() if name.startswith(k)), None)
-            wired = bool(fn and fn in src)
-            note = f"（经 `{fn}`）" if wired else "（无读数函数）"
+            by_fn = bool(fn and fn in src)
+            by_p7 = f'"{name}"' in src
+            wired = by_fn or by_p7
+            note = f"（经 `{fn}`）" if by_fn else ("（经 `_p7`）" if by_p7 else "（无读数函数）")
+        elif mname == "SIG8":
+            # 组级判定：`_apply_sig8` 是这一层唯一的消费者；四个装置器另受总开关管。
+            wired = "_apply_sig8" in src
+            gated = name in sg.SIG8_ARGS_BY_DEVICE
+            note = "（经 `_apply_sig8`" + ("，受 `--inverse-device` 管）" if gated else "）")
         else:
             wired = True if idx <= 52 else (name in src)
             note = ""
@@ -125,9 +137,10 @@ def main() -> int:
     inert = [r for r in rows if not r[3]]
     OUT.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# 器审计：**全部 143 个器**的接线（SiG6 123 + SiG7 20）",
+        "# 器审计：**全部 %d 个器**的接线（SiG6 + SiG7 + SiG8）" % len(rows),
         "",
-        f"共 {len(rows)} 个器（53 主器 + 53 调控器 + 17 SiG6 + 20 SiG7）；**死旋钮 {len(inert)} 个**。",
+        f"共 {len(rows)} 个器（53 主器 + 53 调控器 + SiG6 + SiG7 + SiG8 20）；"
+        f"**死旋钮 {len(inert)} 个**。",
         "",
     ]
     lines += ["| 器 | 层 | 名字 | 状态 |", "| ---: | :--- | :--- | :--- |"]

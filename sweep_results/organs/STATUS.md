@@ -1,6 +1,6 @@
-# 器审计：**全部 143 个器**的接线（SiG6 123 + SiG7 20）
+# 器审计：**全部 169 个器**的接线（SiG6 + SiG7 + SiG8）
 
-共 144 个器（53 主器 + 53 调控器 + 17 SiG6 + 20 SiG7）；**死旋钮 0 个**。
+共 169 个器（53 主器 + 53 调控器 + SiG6 + SiG7 + SiG8 20）；**死旋钮 0 个**。
 
 | 器 | 层 | 名字 | 状态 |
 | ---: | :--- | :--- | :--- |
@@ -148,6 +148,31 @@
 | 141 | SIG7 | `refuse_patience` | ✅ 接线（经 `freedom_of`） |
 | 142 | SIG7 | `trail_cadence` | ✅ 接线（经 `freedom_of`） |
 | 143 | SIG7 | `refractory_eff` | ✅ 接线（经 `refractory_of`） |
+| 144 | SIG7 | `struct_edit_rate` | ✅ 接线（经 `_p7`） |
+| 145 | SIG7 | `law_compose_rate` | ✅ 接线（经 `_p7`） |
+| 146 | SIG7 | `host_request_rate` | ✅ 接线（经 `_p7`） |
+| 147 | SIG7 | `neuron_ladder` | ✅ 接线（经 `_p7`） |
+| 148 | SIG7 | `goal_plasticity` | ✅ 接线（经 `_p7`） |
+| 149 | SIG8 | `slow_fraction` | ✅ 接线（经 `_apply_sig8`） |
+| 150 | SIG8 | `slow_tau` | ✅ 接线（经 `_apply_sig8`） |
+| 151 | SIG8 | `slow_bias` | ✅ 接线（经 `_apply_sig8`） |
+| 152 | SIG8 | `hetero_tau` | ✅ 接线（经 `_apply_sig8`） |
+| 153 | SIG8 | `phase_estimator` | ✅ 接线（经 `_apply_sig8`，受 `--inverse-device` 管） |
+| 154 | SIG8 | `phase_gain` | ✅ 接线（经 `_apply_sig8`，受 `--inverse-device` 管） |
+| 155 | SIG8 | `entity_cross` | ✅ 接线（经 `_apply_sig8`） |
+| 156 | SIG8 | `entity_fatigue` | ✅ 接线（经 `_apply_sig8`） |
+| 157 | SIG8 | `entity_own` | ✅ 接线（经 `_apply_sig8`） |
+| 158 | SIG8 | `conv_radius` | ✅ 接线（经 `_apply_sig8`） |
+| 159 | SIG8 | `conv_gain` | ✅ 接线（经 `_apply_sig8`） |
+| 160 | SIG8 | `counter_gain` | ✅ 接线（经 `_apply_sig8`） |
+| 161 | SIG8 | `counter_lag` | ✅ 接线（经 `_apply_sig8`） |
+| 162 | SIG8 | `aniso` | ✅ 接线（经 `_apply_sig8`） |
+| 163 | SIG8 | `basin_depth` | ✅ 接线（经 `_apply_sig8`） |
+| 164 | SIG8 | `pool_tau_kappa` | ✅ 接线（经 `_apply_sig8`） |
+| 165 | SIG8 | `pool_tau_target` | ✅ 接线（经 `_apply_sig8`） |
+| 166 | SIG8 | `inverse_beta` | ✅ 接线（经 `_apply_sig8`，受 `--inverse-device` 管） |
+| 167 | SIG8 | `inverse_modes` | ✅ 接线（经 `_apply_sig8`，受 `--inverse-device` 管） |
+| 168 | SIG8 | `noise_hs_target` | ✅ 接线（经 `_apply_sig8`） |
 
 **死旋钮字面量**（供 `life_run.INERT_ORGANS` 对齐）：
 
