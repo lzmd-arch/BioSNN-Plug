@@ -371,7 +371,9 @@ jobs:
               test -f "paper/$d/$f.pdf" || { echo "缺 paper/$d/$f.pdf"; exit 1; }
             done
           done
-          if-no-files-found: error
+          # **这行原本是 `upload-artifact` 的输入**，被误粘进 shell 脚本以后
+          # bash 把它当命令执行 ⇒ `command not found` ⇒ 整步 127
+          # （2026-11-28 查实：新论文编译腿一直红在这里，不是 LaTeX 的问题）。
 
   # ── 论文数字对账：正文里的数必须与结果文件一致 ──────────────────────────────
   # 论文表格与静态扫描段的数字是**手抄**进 LaTeX 的。"一个数字只有一个家"这条纪律
