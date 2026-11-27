@@ -675,6 +675,11 @@ def _hybrid_epoch(
     hetero_tau,
     eta_gain,
     field_scope,
+    noise_sigma: float = 0.0,
+    glia_gain: float = 0.0,
+    glia_target: float = 0.0,
+    glia_tau: float = 100.0,
+    glia_mode: int = 1,
     v_start,
     record_len,
     return_state,
@@ -721,6 +726,12 @@ def _hybrid_epoch(
         "hetero_tau": float(hetero_tau),
         "eta_gain": float(eta_gain),
         "field_scope": str(field_scope),
+        # **v5**：噪声（Python 生成）与胶质（内核里算）
+        "noise_sigma": float(noise_sigma),
+        "glia_gain": float(glia_gain),
+        "glia_target": float(glia_target),
+        "glia_tau": float(glia_tau),
+        "glia_mode": int(glia_mode),
     }
     globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
@@ -5716,6 +5727,24 @@ def main() -> int:
                     ),
                     eta_gain=float(_eta_run),
                     field_scope=str(getattr(args, "field_scope", "all")),
+                    # **v5**：噪声与胶质进内核（2026-11-28）
+                    noise_sigma=(
+                        float(_noise)
+                        * float(dyn["s_noise"])
+                        * float(_rescue_noise_mult)
+                        * float(getattr(args, "noise_scale", 1.0))
+                        * float(_nz_hs)
+                    ),
+                    glia_gain=(
+                        float(getattr(args, "glia_gain", 0.0))
+                        * (0.5 if int(getattr(args, "glia_pause_edits", 0)) == 2 else 0.0)
+                        if int(getattr(args, "glia_pause_edits", 0)) and edit_pending is not None
+                        else float(getattr(args, "glia_gain", 0.0))
+                    )
+                    * float(_surv_mult),
+                    glia_target=float(getattr(args, "glia_target", 0.0)),
+                    glia_tau=float(getattr(args, "glia_tau", 100.0)),
+                    glia_mode=int(getattr(args, "glia_mode", 1)),
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5733,7 +5762,10 @@ def main() -> int:
                         or float(args.drive_freq) != 0.0,
                         "cur_add": sleeve_drive is not None,
                         "basin": float(basin_depth) != 0.0,
-                        "noise": float(_noise) * float(dyn["s_noise"]) > 0.0,
+                        # **噪声已进内核**（v5，2026-11-28）：由 Python 生成、内核只做乘加。
+                        # glia_mode=2 仍未实现（torch 那边会把 leak 广播成 (B,N) 再永久改写）。
+                        "glia_mode2": int(getattr(args, "glia_mode", 1)) == 2
+                        and float(getattr(args, "glia_gain", 0.0)) > 0.0,
                         "gate": float(args.gate_w) != 0.0
                         or float(args.amp_gate) != 0.0
                         or int(args.stoch_hold) != 0,

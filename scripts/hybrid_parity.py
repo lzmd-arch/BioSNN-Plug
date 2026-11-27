@@ -46,6 +46,12 @@ def reference(
     near_idx=None,
     scale=0.5,
     K=4,
+    noise_sigma=0.0,
+    glia_gain=0.0,
+    glia_target=0.0,
+    glia_tau=100.0,
+    glia_mode=3,
+    nv_log=None,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -72,12 +78,26 @@ def reference(
     fat = torch.zeros(b, K)
     out_in = np.zeros((b * n, ti), np.uint8)
     out_sp = np.zeros((b * n, t_spont), np.uint8)
+    # **v5**：噪声用与内核完全相同的序列（同一个种子、每步一次 (b,n) 抽样）
+    ng = torch.Generator().manual_seed(seed + 977) if noise_sigma != 0.0 else None
+    g_slow = torch.zeros(b, n) if glia_gain > 0.0 else None
 
     def step(t, tok):
-        nonlocal v, z, rf, thr, gain, f_i, f_run, fat
+        nonlocal v, z, rf, thr, gain, f_i, f_run, fat, g_slow
         rec = torch.zeros(b, n)
         for j in range(pre.shape[1]):
             rec = rec + z[:, pre[:, j]] * wrec[:, j]
+        # **胶质**（v5）：慢 EMA 用的是**本步开始时的 z**（上一步的发放）
+        _gfac = None
+        if g_slow is not None:
+            g_slow = g_slow + (z - g_slow) / max(float(glia_tau), 1.0)
+            if glia_target > 0.0:
+                _ratio = (g_slow / float(glia_target)).clamp(0.0, 20.0)
+                _gfac = (1.0 - glia_gain * (_ratio - 1.0)).clamp(min=0.05, max=2.0)
+            else:
+                _gfac = (1.0 - glia_gain * g_slow.clamp(0.0, 1.0)).clamp(min=0.05)
+            if glia_mode == 3:
+                rec = rec * _gfac
         phk = z @ onehot
         if pfat > 0.0 or pcross > 0.0:
             fat = fat_rho * fat + (1.0 - fat_rho) * phk
@@ -85,15 +105,15 @@ def reference(
         loc = phi_g if near_idx is None else z[:, near_idx].mean(2)
         fld = phk[:, pid] if (field_scope == "pool" and K > 1) else phi_g
         if tok is None:
-            cur = pace - gf * fld - g_local * loc
+            _syn_s = pace if _gfac is None or glia_mode != 1 else pace * _gfac
+            cur = _syn_s - gf * fld - g_local * loc
             if eta_gain >= 0.0:
                 cur = cur * gain
         else:
-            cur = (
-                w_in[tok] * gain
-                - gf * (f_run / f_target) * fld
-                - g_local * (f_run / f_target) * loc
-            )
+            _syn = w_in[tok] * gain
+            if _gfac is not None and glia_mode == 1:
+                _syn = _syn * _gfac
+            cur = _syn - gf * (f_run / f_target) * fld - g_local * (f_run / f_target) * loc
         if pfat > 0.0:
             cur = cur - pfat * fat[:, pid]
         if pcross > 0.0:
@@ -101,6 +121,11 @@ def reference(
         if pown > 0.0:
             cur = cur - pown * phk[:, pid]
         nv = leak * v + cur + rec - z * reset
+        if noise_sigma != 0.0:
+            nv = nv + noise_sigma * torch.randn(nv.shape, generator=ng)
+        if nv_log is not None:
+            # 整行都记（对拍用）：kernel 侧按位打印，这里给 f32 位模式
+            nv_log.append(nv.reshape(-1).numpy().astype(np.float32).view(np.uint32).copy())
         fresh = (
             (nv > (theta + thr)).float() if ref_mode == 1 else ((nv - theta) / theta > 0).float()
         )
@@ -155,6 +180,11 @@ def case(
     near_idx=None,
     B=1,
     scale=0.5,
+    noise_sigma=0.0,
+    glia_gain=0.0,
+    glia_target=0.0,
+    glia_tau=100.0,
+    glia_mode=3,
 ):
     net = M.build_pools(seed, "cpu", K)
     hist = torch.randint(0, M.V, (B, TI), generator=torch.Generator().manual_seed(7))
@@ -171,7 +201,16 @@ def case(
         pool_fat=pfat,
         pool_cross=pcross,
         g_local=g_local,
+        # **v5**：run_spont 也要拿到同一组噪声/胶质参数（否则对拍的是两套动力学）
+        noise_sigma=noise_sigma,
     )
+    if glia_gain > 0.0:
+        kw.update(
+            glia_gain=glia_gain,
+            glia_target=glia_target,
+            glia_tau=glia_tau,
+            glia_mode=glia_mode,
+        )
     _r, s_sp, _ = M.run_spont(
         seed,
         0.5,
@@ -226,6 +265,11 @@ def case(
         near_idx=near_idx,
         scale=scale,
         K=K,
+        noise_sigma=noise_sigma,
+        glia_gain=glia_gain,
+        glia_target=glia_target,
+        glia_tau=glia_tau,
+        glia_mode=glia_mode,
     )
     cfg = dict(
         scale=scale,
@@ -250,6 +294,12 @@ def case(
         hetero_tau=hetero_tau,
         field_scope=scope,
         eta_gain=eta_gain,
+        # **v5**
+        noise_sigma=noise_sigma,
+        glia_gain=glia_gain,
+        glia_target=glia_target,
+        glia_tau=glia_tau,
+        glia_mode=glia_mode,
     )
     out = run_epoch(net, hist, cfg)
     st = out["state"]
@@ -272,6 +322,24 @@ def case(
 
 CASES = [
     ("C1 基线", {}),
+    # **v5：噪声与胶质**（2026-11-28）——噪声由 Python 生成，内核只做乘加
+    ("N1 底噪", dict(noise_sigma=0.30, eta_gain=2.0)),
+    ("N2 底噪 + 池项 + B=4", dict(noise_sigma=0.20, B=4, eta_gain=2.0, pown=0.4, pfat=0.3)),
+    ("G1 胶质 mode3（她默认）", dict(glia_gain=0.2, glia_target=0.06, glia_tau=100.0, glia_mode=3)),
+    ("G2 胶质 mode1", dict(glia_gain=0.2, glia_target=0.06, glia_mode=1)),
+    ("G3 胶质 mode3 无目标", dict(glia_gain=0.2, glia_target=0.0, glia_mode=3)),
+    (
+        "GN 胶质 + 底噪 + 池项",
+        dict(
+            glia_gain=0.2,
+            glia_target=0.06,
+            glia_mode=3,
+            noise_sigma=0.10,
+            pown=0.4,
+            pfat=0.3,
+            eta_gain=2.0,
+        ),
+    ),
     ("C2 池项", dict(pown=0.4, pfat=0.3, pcross=0.25)),
     ("C3 异质 τ/θ", dict(hetero_tau=0.3, theta=0.7)),
     ("C4 裂脑", dict(scope="pool", pown=0.4)),

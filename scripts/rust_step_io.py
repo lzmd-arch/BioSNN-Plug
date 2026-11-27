@@ -150,8 +150,28 @@ def unpack_p335_out(blob: bytes, n: int, steps: int):
 MAGIC_P337 = 0x5153_3338
 
 
-def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
-    """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。"""
+def pack_p337(
+    net,
+    hist,
+    state,
+    scal,
+    *,
+    scope_pool: bool = False,
+    glia: tuple[float, float, float, int] | None = None,
+    noise_sigma: float = 0.0,
+    noise=None,
+) -> bytes:
+    """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。
+
+    **v5 扩展（2026-11-28）**：`glia` 与 `noise` 进内核。
+
+    - `glia=(gain, target, tau, mode)`：内核里逐神经元维护慢发放 EMA (`g_slow`)，
+      按 `mode` 把因子乘到 `rec`（3）/ 输入（1）/ `leak`（2）上；
+    - `noise_sigma` + `noise`：**噪声由 Python 生成**（`torch.Generator(seed+977)`，
+      与 `run_spont` 同序同形），内核只做 `nv += sigma * noise[t]` ⇒ 逐位可保
+      （内核里没有 RNG，也不需要）。
+    - `g_slow` 在 `state` 里跨段结转；输出里带回。
+    """
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
     hist = np.ascontiguousarray(hist, np.uint32)
@@ -189,6 +209,22 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
         1 if scal.get("gain_spont", 0) else 0,
         nidx_k,
     )
+    # **v5**：胶质参数（内核头部固定位置）+ 噪声强度
+    _g_gain, _g_target, _g_tau, _g_mode = (
+        (0.0, 0.0, 100.0, 1)
+        if glia is None
+        else (float(glia[0]), float(glia[1]), float(glia[2]), int(glia[3]))
+    )
+    # 顺序：glia_gain / glia_target / glia_tau / noise_sigma（四个 f32）+ glia_mode（u32）
+    # 每个都先降到 f32 再打包 —— 内核里是 f32 算术，提前降型才可能与 torch 逐位相同。
+    blob += struct.pack(
+        "<ffffI",
+        float(np.float32(_g_gain)),
+        float(np.float32(_g_target)),
+        float(np.float32(_g_tau)),
+        float(np.float32(noise_sigma)),
+        int(_g_mode),
+    )
     for key, dt in (
         ("leak", np.float32),
         ("v", np.float32),
@@ -196,6 +232,8 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
         ("z", np.uint8),
         ("thr", np.float32),
         ("gain", np.float32),
+        # **胶质慢状态**：跨段结转（内核里按 bn 存）
+        ("g_slow", np.float32),
     ):
         blob += np.ascontiguousarray(state[key], dt).tobytes()
     blob += np.ascontiguousarray(w_in, np.float32).tobytes()
@@ -209,6 +247,9 @@ def pack_p337(net, hist, state, scal, *, scope_pool: bool = False) -> bytes:
     blob += struct.pack("<I", nk)
     blob += fat.tobytes()
     blob += nidx.reshape(-1).tobytes()
+    # **噪声块**：本段的每一步 bn 个 f32（没有噪声时空）
+    if noise is not None and float(noise_sigma) != 0.0:
+        blob += np.ascontiguousarray(noise, np.float32).tobytes()
     return blob
 
 
@@ -229,4 +270,14 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
     nk = struct.unpack("<I", blob[o : o + 4])[0]
     o += 4
     fat = np.frombuffer(blob[o : o + nk * 4], np.float32).copy()
-    return {"snaps": snaps, "v": v, "ref": ref, "thr": thr, "f_run": f_run, "fat": fat}
+    o += nk * 4
+    g_slow = np.frombuffer(blob[o : o + bn * 4], np.float32).copy()
+    return {
+        "snaps": snaps,
+        "v": v,
+        "ref": ref,
+        "thr": thr,
+        "f_run": f_run,
+        "fat": fat,
+        "g_slow": g_slow,
+    }

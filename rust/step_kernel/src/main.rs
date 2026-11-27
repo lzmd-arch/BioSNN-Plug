@@ -66,7 +66,15 @@ struct Session {
     z: Vec<u8>,
     thr: Vec<f32>,
     fat: Vec<f32>,
+    // **v5：胶质与噪声**（2026-11-28）
+    noise_sigma: f32,
+    glia_gain: f32,
+    glia_target: f32,
+    glia_tau: f32,
+    glia_mode: u32,
+    g_slow: Vec<f32>,
     // 复用缓冲：避免每步分配
+    gfac: Vec<f32>,
     rec: Vec<f32>,
     psum: Vec<f32>,
     phk: Vec<f32>,
@@ -74,7 +82,8 @@ struct Session {
 }
 
 impl Session {
-    fn from_blob(a: &[u8]) -> Session {
+    /// 解析一段。返回 `(会话, 噪声块起始偏移)`——噪声块在**末尾**（v5）。
+    fn from_blob(a: &[u8]) -> (Session, usize) {
         assert_eq!(rd_u32(a, 0), MAGIC, "magic 不符：跑错内核");
         let n = rd_u32(a, 4) as usize;
         let b = rd_u32(a, 8) as usize;
@@ -122,6 +131,17 @@ impl Session {
         o += 4;
         let nidx_k = rd_u32(a, o) as usize;
         o += 4;
+        // **v5**：胶质四参 + 噪声强度（顺序与 `pack_p337` 完全一致）
+        let glia_gain = rd_f32(a, o);
+        o += 4;
+        let glia_target = rd_f32(a, o);
+        o += 4;
+        let glia_tau = rd_f32(a, o);
+        o += 4;
+        let noise_sigma = rd_f32(a, o);
+        o += 4;
+        let glia_mode = rd_u32(a, o);
+        o += 4;
 
         let leak = rv_f32(a, o, n);
         o += n * 4;
@@ -135,6 +155,8 @@ impl Session {
         o += bn * 4;
         let gain = rv_f32(a, o, n);
         o += n * 4;
+        let g_slow = rv_f32(a, o, bn);
+        o += bn * 4;
         let w_in = rv_f32(a, o, vocab * n);
         o += vocab * n * 4;
         // hist（批次主序）这段的偏移由调用方按同一公式算
@@ -154,7 +176,20 @@ impl Session {
         o += b * nk * 4;
         let nidx = rv_u32(a, o, n * nidx_k);
         o += n * nidx_k * 4;
-        assert_eq!(o, a.len(), "LAYOUT：头部解析到 {o}，文件 {}", a.len());
+        // **v5 噪声块**：长度 (steps_in+steps_sp)*bn；sigma=0 时它不存在
+        let steps_in = rd_u32(a, 12) as usize;
+        let steps_sp = rd_u32(a, 16) as usize;
+        let noise_len = if noise_sigma != 0.0 {
+            (steps_in + steps_sp) * bn
+        } else {
+            0
+        };
+        assert_eq!(
+            o + noise_len * 4,
+            a.len(),
+            "LAYOUT：头部解析到 {o}（噪声 {noise_len} 个 f32），文件 {}",
+            a.len()
+        );
         assert_eq!(
             pid.iter().max().map(|m| *m as usize + 1).unwrap_or(1),
             nk,
@@ -177,7 +212,7 @@ impl Session {
                 wrec_t[j * n + i] = wrec[i * fan + j];
             }
         }
-        Session {
+        let sess = Session {
             n,
             b,
             bn,
@@ -216,15 +251,30 @@ impl Session {
             z,
             thr,
             fat,
+            noise_sigma,
+            glia_gain,
+            glia_target,
+            glia_tau,
+            glia_mode,
+            g_slow,
+            gfac: vec![0.0; bn],
             rec: vec![0.0; bn],
             psum: vec![0.0; b * nk],
             phk: vec![0.0; b * nk],
             fsum: vec![0.0; b],
-        }
+        };
+        (sess, o)
     }
 
     /// 跑 `steps_in + steps_sp` 步，把 `snaps`（B*N 每步）追加到 `out`。
-    fn run(&mut self, steps_in: usize, steps_sp: usize, hist: &[u32], out: &mut Vec<u8>) {
+    fn run(
+        &mut self,
+        steps_in: usize,
+        steps_sp: usize,
+        hist: &[u32],
+        noise: &[f32],
+        out: &mut Vec<u8>,
+    ) {
         // **热循环**：把标量、标志、切片都提到循环外，z 先转成 f32 缓冲。
         // 这一步不改任何算式（逐位规则 2 仍然成立），只改访问方式。
         let Self {
@@ -265,6 +315,13 @@ impl Session {
             z,
             thr,
             fat,
+            noise_sigma,
+            glia_gain,
+            glia_target,
+            glia_tau,
+            glia_mode,
+            g_slow,
+            gfac,
             rec,
             psum,
             phk,
@@ -276,6 +333,18 @@ impl Session {
         let (fat_rho, om_fat, pown, pfat, pcross) = (*fat_rho, *om_fat, *pown, *pfat, *pcross);
         let (scope_pool, gain_spont, nidx_k, nk) = (*scope_pool, *gain_spont, *nidx_k, *nk);
         let ref_mode = *ref_mode;
+        // **v5**：胶质与噪声 —— 任一项开着就走**通用路径**（快路径逐字未改，逐位对拍仍成立）
+        let (noise_sigma, glia_gain, glia_target, glia_tau) =
+            (*noise_sigma, *glia_gain, *glia_target, *glia_tau);
+        let glia_mode = *glia_mode;
+        let use_glia = glia_gain > 0.0;
+        let use_noise = noise_sigma != 0.0;
+        let use_bio = use_glia || use_noise;
+        if use_glia && glia_mode == 2 {
+            // mode 2 在 torch 里会把 (N,) 的 leak 广播成 (B,N) 再永久改写——
+            // 那是 torch 侧的既有语义，这里不复制它（宁可拒绝，不悄悄换一套动力学）。
+            panic!("glia_mode=2 未进内核（Python 侧应在拒绝表里拦住）");
+        }
         let steps = steps_in + steps_sp;
         let inv_bk = 1.0f32 / ((b * nk) as f32);
         let mut zf = vec![0.0f32; bn];
@@ -291,7 +360,14 @@ impl Session {
             } else {
                 *glocal as f32
             };
-            let s_field = (*gf * (f_run / *f_target)) as f32;
+            // **`f_run/f_target` 只在输入期**（2026-11-28 修）：`run_spont` 的自发期
+            // 场项是 `g_field * w_g`，**没有**这个比值。以前一直没暴露，是因为
+            // 自发期 f_run≈f_target（比值≈1）；噪声一开，f_run 会动，1 ulp 的差就显形了。
+            let s_field = if is_in {
+                (*gf * (f_run / *f_target)) as f32
+            } else {
+                *gf as f32
+            };
             for j in 0..bn {
                 zf[j] = z[j] as f32;
             }
@@ -338,7 +414,33 @@ impl Session {
                 fsum[bb] = s;
             }
 
-            let simple = pown == 0.0 && pfat == 0.0 && pcross == 0.0 && nidx_k == 0 && !scope_pool;
+            // **胶质**（v5）：慢 EMA + 乘性因子。与 torch 同式同序：
+            // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
+            if use_glia {
+                let tau = if glia_tau > 1.0 { glia_tau } else { 1.0 };
+                for j in 0..bn {
+                    g_slow[j] += (zf[j] - g_slow[j]) / tau;
+                    let gi = g_slow[j];
+                    gfac[j] = if glia_target > 0.0 {
+                        let ratio = (gi / glia_target).clamp(0.0, 20.0);
+                        (1.0 - glia_gain * (ratio - 1.0)).clamp(0.05, 2.0)
+                    } else {
+                        (1.0 - glia_gain * gi.clamp(0.0, 1.0)).clamp(0.05, 2.0)
+                    };
+                }
+                if glia_mode == 3 {
+                    for j in 0..bn {
+                        rec[j] *= gfac[j];
+                    }
+                }
+            }
+
+            let simple = pown == 0.0
+                && pfat == 0.0
+                && pcross == 0.0
+                && nidx_k == 0
+                && !scope_pool
+                && !use_bio;  // v5：胶质/噪声走通用路径
             // **最快路径**（2026-11-25 第三层）：`simple` 且 `ref_mode=0`（life_run 默认）时，
             // 状态数组的索引全部在 `0..n` 内（由 `n` 与切片长度保证），用裸指针去掉边界检查。
             // 算术与安全路径**逐字同形**；逐位对拍（14/16 + 3/3）是这条 unsafe 的守卫。
@@ -347,7 +449,8 @@ impl Session {
                 && pcross == 0.0
                 && nidx_k == 0
                 && !scope_pool
-                && ref_mode == 0;
+                && ref_mode == 0
+                && !use_bio;  // v5
             if simplest {
                 for bb in 0..b {
                     let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
@@ -444,10 +547,16 @@ impl Session {
                     } else {
                         phi_g
                     };
-                    let mut c = if is_in {
-                        wrow[i] * gain[i] - s_field * fld - s_local * loc
+                    let g1 = if use_glia && glia_mode == 1 {
+                        gfac[idx]
                     } else {
-                        let base = pace[i] - (*gf as f32) * fld - s_local * loc;
+                        1.0f32
+                    };
+                    let mut c = if is_in {
+                        wrow[i] * gain[i] * g1 - s_field * fld - s_local * loc
+                    } else {
+                        // mode 1 的胶质因子也乘自发期的常数电流（`_syn = pace * _gf`）
+                        let base = pace[i] * g1 - (*gf as f32) * fld - s_local * loc;
                         if gain_spont {
                             base * gain[i]
                         } else {
@@ -463,7 +572,13 @@ impl Session {
                     if pown > 0.0 {
                         c = c - pown * phk[bb * nk + k];
                     }
-                    let nv = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                    let nv_raw = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                    // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
+                    let nv = if use_noise {
+                        nv_raw + noise_sigma * noise[t * bn + idx]
+                    } else {
+                        nv_raw
+                    };
                     let fresh = if ref_mode == 1 {
                         if nv > (theta + thr[idx]) {
                             1.0f32
@@ -514,6 +629,10 @@ impl Session {
         for x in &self.fat {
             out.extend_from_slice(&x.to_le_bytes());
         }
+        // **v5**：胶质慢状态也随状态带出（Python 侧要它做结转/对拍）
+        for x in &self.g_slow {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
     }
 }
 
@@ -523,9 +642,9 @@ fn hist_offset(a: &[u8]) -> usize {
     let b = rd_u32(a, 8) as usize;
     let vocab = rd_u32(a, 20) as usize;
     let bn = b * n;
-    // leak(n) + v/ref/thr(3×bn) + z(bn) + gain(n) + w_in(vocab×n)
-    // 头：7×u32(28) + 3×f64(24) + 11×f32(44) + f64(8) + 4×u32(16) = 120
-    120 + n * 4 + bn * 4 * 3 + bn + n * 4 + vocab * n * 4
+    // leak(n) + v/ref/thr(3×bn) + z(bn) + gain(n) + **g_slow(bn, v5)** + w_in(vocab×n)
+    // 头：120 + v5 的 4×f32+u32(20) = **140**
+    140 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
 }
 
 /// 一次进、一次出（含状态），并**把跑完的会话交回去**（常驻模式要接着用它）。
@@ -535,11 +654,17 @@ fn run_blob(a: &[u8]) -> (Vec<u8>, Session) {
     let steps_in = rd_u32(a, 12) as usize;
     let steps_sp = rd_u32(a, 16) as usize;
     let hist = rv_u32(a, hist_offset(a), b * steps_in);
-    let mut s = Session::from_blob(a);
+    // `from_blob` 顺带告诉调用方**噪声块从哪开始**（v5；没有噪声时它等于文件长度）
+    let (mut s, o_noise) = Session::from_blob(a);
+    let noise = if s.noise_sigma != 0.0 {
+        rv_f32(a, o_noise, (steps_in + steps_sp) * s.bn)
+    } else {
+        Vec::new()
+    };
     let mut out = Vec::with_capacity((steps_in + steps_sp) * b * n + 16);
     let sn = ((steps_in + steps_sp) * b * n) as u32;
     out.extend_from_slice(&sn.to_le_bytes());
-    s.run(steps_in, steps_sp, &hist, &mut out);
+    s.run(steps_in, steps_sp, &hist, &noise, &mut out);
     s.push_state(&mut out);
     (out, s)
 }
@@ -584,10 +709,19 @@ fn main() {
                 s.f_run = rd_f64(&frame, 9);
                 s.gain = rv_f32(&frame, 17, s.n);
                 let hist = rv_u32(&frame, 17 + s.n * 4, s.b * steps_in);
+                let noise = if s.noise_sigma != 0.0 {
+                    rv_f32(
+                        &frame,
+                        17 + s.n * 4 + s.b * steps_in * 4,
+                        (steps_in + steps_sp) * s.bn,
+                    )
+                } else {
+                    Vec::new()
+                };
                 let snaps_len = ((steps_in + steps_sp) * s.bn) as u32;
                 let mut out = Vec::with_capacity(snaps_len as usize + 12);
                 out.extend_from_slice(&snaps_len.to_le_bytes());
-                s.run(steps_in, steps_sp, &hist, &mut out);
+                s.run(steps_in, steps_sp, &hist, &noise, &mut out);
                 out.extend_from_slice(&s.f_run.to_le_bytes());
                 out.extend_from_slice(&(s.fat.len() as u32).to_le_bytes());
                 for x in &s.fat {

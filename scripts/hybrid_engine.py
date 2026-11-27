@@ -70,14 +70,17 @@ class KernelProcess:
         self.bn = self.n * self.b
         return self._call(b"" + blob)
 
-    def tick(self, steps_in: int, steps_sp: int, f_run, gain, hist_u32) -> dict:
-        """cmd 2：只传增益与 token；回 snaps + f_run + fat。"""
+    def tick(self, steps_in: int, steps_sp: int, f_run, gain, hist_u32, noise=None) -> dict:
+        """cmd 2：只传增益与 token（v5 起还有本段噪声）；回 snaps + f_run + fat。"""
         import struct
 
         gain = np.ascontiguousarray(gain, np.float32)
         hist = np.ascontiguousarray(hist_u32, np.uint32).reshape(-1)
         body = struct.pack("<IId", int(steps_in), int(steps_sp), float(f_run))
         body += gain.tobytes() + hist.tobytes()
+        # **噪声整段跟在 hist 后**（只在 setup 时声明过 sigma≠0 才需要）
+        if noise is not None:
+            body += np.ascontiguousarray(noise, np.float32).tobytes()
         raw = self._call(b"" + body)
         ln = struct.unpack("<I", raw[:4])[0]
         snaps = np.frombuffer(raw[4 : 4 + ln], np.uint8).copy()
@@ -107,7 +110,22 @@ class KernelProcess:
         nk = struct.unpack("<I", raw[o : o + 4])[0]
         o += 4
         fat = np.frombuffer(raw[o : o + nk * 4], np.float32).copy()
-        return {"v": v, "ref": ref, "thr": thr, "f_run": fr, "fat": fat, "n": n, "bn": bn}
+        o += nk * 4
+        g_slow = (
+            np.frombuffer(raw[o : o + bn * 4], np.float32).copy()
+            if len(raw) >= o + bn * 4
+            else None
+        )
+        return {
+            "v": v,
+            "ref": ref,
+            "thr": thr,
+            "f_run": fr,
+            "fat": fat,
+            "g_slow": g_slow,
+            "n": n,
+            "bn": bn,
+        }
 
     def _call(self, payload: bytes) -> bytes:
         self.proc.stdin.write(len(payload).to_bytes(4, "little"))
@@ -251,6 +269,9 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
             "f_run": np.float64(cfg["f_target"]),
             "fat": np.zeros(b * k_pools, np.float32),
+            # **胶质慢状态**（v5）：逐神经元发放 EMA，跨段结转；每个纪元从 0 开始
+            # （`run_spont` 里 `_g_slow` 也是每次调用重建）
+            "g_slow": np.zeros(bn, np.float32),
         }
     if cfg.get("near_idx") is not None:
         state["nidx"] = np.ascontiguousarray(cfg["near_idx"], np.uint32)
@@ -261,8 +282,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     f_i = torch.full((n,), float(f_target), dtype=torch.float32)
     net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
     hp = {
-        "gf": np.float32(cfg["gf"]),
-        "f_target": f_target,
+        "gf": float(cfg["gf"]),
+        "f_target": float(cfg["f_target"]),
         "theta": np.float32(cfg["theta"]),
         "reset": np.float32(cfg["reset"]),
         "r": np.float32(cfg["r"]),
@@ -274,12 +295,36 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "pown": np.float32(cfg["pown"]),
         "pfat": np.float32(cfg["pfat"]),
         "pcross": np.float32(cfg["pcross"]),
-        "glocal": np.float32(cfg.get("g_local", 0.0)),
+        "glocal": float(cfg.get("g_local", 0.0)),
         "ref_mode": int(cfg["ref_mode"]),
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
+    # **噪声由 Python 生成**（v5）：内核里没有 RNG，也不需要。
+    # 与 `run_spont` 同序同形——同一个种子 (`seed + 977`)、**每步一次 `(b, n)` 抽样**；
+    # 一次抽 `(steps, b, n)` 会走 torch 另一条向量化路径，值不一样。
+    _sigma = float(cfg.get("noise_sigma", 0.0))
+    _noise_all = None
+    if _sigma != 0.0:
+        _steps_all = int(hist_np.shape[-1]) + int(cfg["t_spont"])
+        _g = torch.Generator().manual_seed(int(cfg["seed"]) + 977)
+        _noise_all = (
+            torch.stack([torch.randn((b, n), generator=_g) for _ in range(_steps_all)])
+            .numpy()
+            .astype(np.float32)
+            .reshape(_steps_all, bn)
+        )
+    glia_cfg = (
+        (
+            float(cfg.get("glia_gain", 0.0)),
+            float(cfg.get("glia_target", 0.0)),
+            float(cfg.get("glia_tau", 100.0)),
+            int(cfg.get("glia_mode", 1)),
+        )
+        if float(cfg.get("glia_gain", 0.0)) > 0.0
+        else None
+    )
     proc = kernel_process(kernel)
     snaps_in: list[np.ndarray] = []
     snaps_sp: list[np.ndarray] = []
@@ -300,8 +345,21 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                 if phase == "in"
                 else np.zeros(0, np.uint32)
             )
+            _n0 = int(hist_np.shape[-1]) if phase == "sp" else 0
+            noise_seg = (
+                None if _noise_all is None else _noise_all[_n0 + t_local : _n0 + t_local + seg]
+            )
             if first:
-                blob = pack_p337(net_s, hseg, state, scal, scope_pool=scope_pool)
+                blob = pack_p337(
+                    net_s,
+                    hseg,
+                    state,
+                    scal,
+                    scope_pool=scope_pool,
+                    glia=glia_cfg,
+                    noise_sigma=_sigma,
+                    noise=noise_seg,
+                )
                 out = proc.setup(blob)
                 snaps = (
                     np.frombuffer(out[4:], np.uint8, count=steps_in * bn).reshape(steps_in, bn)
@@ -315,10 +373,18 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     thr=tail["thr"],
                     f_run=tail["f_run"],
                     fat=tail["fat"],
+                    g_slow=tail["g_slow"],
                 )
                 first = False
             else:
-                r = proc.tick(steps_in, int(scal["steps_sp"]), state["f_run"], state["gain"], hseg)
+                r = proc.tick(
+                    steps_in,
+                    int(scal["steps_sp"]),
+                    state["f_run"],
+                    state["gain"],
+                    hseg,
+                    noise_seg,
+                )
                 snaps = r["snaps"].reshape(steps_in + int(scal["steps_sp"]), bn)
                 state["f_run"] = r["f_run"]
                 state["fat"] = r["fat"]
@@ -340,6 +406,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     # 收尾：末态以内核为准
     q = proc.query()
     state.update(v=q["v"], ref=q["ref"], thr=q["thr"], f_run=q["f_run"], fat=q["fat"])
+    if "g_slow" in q:
+        state["g_slow"] = q["g_slow"]
     snaps_in_a = np.stack(snaps_in, 1) if snaps_in else np.zeros((bn, 0), np.uint8)
     snaps_sp_a = np.stack(snaps_sp, 1) if snaps_sp else np.zeros((bn, 0), np.uint8)
     return {"snaps_in": snaps_in_a, "snaps_sp": snaps_sp_a, "state": state, "f_i": f_i}
