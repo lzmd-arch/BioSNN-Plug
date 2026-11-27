@@ -749,6 +749,9 @@ def _hybrid_epoch(
         cfg["near_idx"] = np.ascontiguousarray(
             _mni(int(near_radius), int(_mp_h.L), float(near_aniso)), np.uint32
         )
+    # **上一纪元的膜电位要接回来**（2026-11-28 修）：以前 `v_start` 被静默丢掉，
+    # 于是每个纪元都从零开始——读数逐纪元完全相同，长跑里根本看不出来。
+    cfg["v_start"] = None if v_start is None else v_start.detach().to("cpu").numpy()
     globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
         _keys = (
