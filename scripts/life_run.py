@@ -3368,6 +3368,9 @@ def main() -> int:
     holdout_pending: dict | None = None  # RSI 留出验收：待复核的那一次改写
     _surv_mult = 1.0  # 生存护栏乘子（1.0 = 不介入）
     _ceil_birth: float | None = None  # **出生时**的终止门槛（她可以改器官，护栏不跟着改）
+    _term_hit_streak = 0  # 窗均值越线已连续几个纪元（护栏开启时要求 ≥2）
+    _wake_left = 0  # 睡醒后的**醒转斜坡**还剩几个纪元
+    _was_sleeping = False
     surv_log: list[dict] = []
     holdout_log: list[dict] = []
     edit_hist: list[tuple] = []  # (epoch, 是否成功, |ΔD|) —— RSI 读数用
@@ -5459,6 +5462,9 @@ def main() -> int:
                         print(f"  休眠：她请求睡到纪元 {_sleep_until}")
                 except Exception as _e:
                     print(f"  休眠请求读取失败（{type(_e).__name__}）")
+            if _was_sleeping and not (absep < _sleep_until):
+                _wake_left = 3  # **醒转斜坡**：睡醒后的 3 个纪元把输入压到 0.7
+            _was_sleeping = absep < _sleep_until
             _sleeping = absep < _sleep_until
             if _sleeping:
                 # **真休眠**（2026-11-22 修）：不只是把输入置零——把历史与自发窗都压到极小，
@@ -5551,6 +5557,9 @@ def main() -> int:
             _parity_n = int(getattr(args, "engine_parity", 0))
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
+                if _wake_left > 0:
+                    scale_eff = scale_eff * 0.7  # 醒转斜坡（防睡醒饱和）
+                    _wake_left -= 1
                 scale_eff = scale_eff * float(_rescue_scale_mult) * float(_surv_mult)
                 # **索引护栏**（2026-11-26）：写回/结构编辑之后 `pre`/`pid` 可能越界——
                 # 台账里 `f629b47e` 与今天的 100 纪元臂都是 `CUDA device-side assert`（index out of bounds）。
@@ -5988,9 +5997,20 @@ def main() -> int:
             if len(term_win) > _persist_eff:
                 term_win.pop(0)
             term_thr = float(term_org.get("seizure_threshold", 0.5))
-            term_tripped = (
+            _base_trip = (
                 len(term_win) >= _persist_eff and (sum(term_win) / len(term_win)) >= term_thr
             )
+            # **生存否决**（2026-11-28）：护栏开启时，终止器要**连续 2 个纪元**越线才算数。
+            # 她的基因组给的是 persist_k=1 ⇒ 睡醒那一下的 0.500 会当场判死（已被实测）。
+            # 这是**我们的否决**，显式记事件，不静默。
+            _term_hit_streak = _term_hit_streak + 1 if _base_trip else 0
+            _need = 2 if float(getattr(args, "survive_ceiling", -1.0)) >= 0.0 else 1
+            term_tripped = _base_trip and _term_hit_streak >= _need
+            if _base_trip and not term_tripped:
+                h.mark_event(
+                    "survival_override",
+                    reason=f"终止器越线 1 纪元，生存护栏要求连续 {_need}；窗均值 {sum(term_win) / len(term_win):.3f}",
+                )
             over_term_streak = over_term_streak + 1 if term_tripped else 0
 
         if args.cuda_check:
