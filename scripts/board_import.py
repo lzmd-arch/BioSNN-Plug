@@ -145,7 +145,7 @@ def main() -> int:
         f"- 源目录：`{life}`",
         f"- 跨重启纪元总数（telomere）：**{telo:,}**",
         f"- 日志行数：**{len(ticks):,}**（每 40 纪元一行）",
-        f"- tick 范围：{ticks[0] if ticks else '—'} → {ticks[-1] if ticks else '—'}；重启 {resets} 次",
+        f"- tick：**每次重启归零**；共 **{resets + 1}** 段、覆盖约 **{len(ticks) * 40:,}** 纪元（每 40 纪元一行）",
         f"- D：中位 **{st.median(D):.3f}**（{min(D):.3f}–{max(D):.3f}）" if D else "- D：—",
         f"- 发放：中位 **{st.median(F):.4f}**（{min(F):.4f}–{max(F):.4f}）" if F else "- 发放：—",
         f"- 电量范围：{min(bat)}%–{max(bat)}%" if bat else "- 电量：—",
