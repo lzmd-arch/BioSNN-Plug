@@ -49,6 +49,9 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=4)
     ap.add_argument("--max-len", type=int, default=384)
     ap.add_argument("--seed", type=int, default=20261123)
+    ap.add_argument(
+        "--kl", type=float, default=0.0, help="对**人格行**加 KL 锚到原模型的权重（0=关；保 P-4）"
+    )
     a = ap.parse_args()
     random.seed(a.seed)
     torch.manual_seed(a.seed)
@@ -76,6 +79,12 @@ def main() -> int:
     model.train()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model.to(dev)
+    frozen = None
+    if a.kl > 0:
+        # **KL 锚**：人格行上把分布拉回原模型。直接作用在 P-4（宿主还活着）这条线上。
+        frozen = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16).to(dev).eval()
+        for prm in frozen.parameters():
+            prm.requires_grad_(False)
     rows = load_rows(a.data)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=a.lr)
     steps_per_epoch = max(1, len(rows) // a.batch)
@@ -96,12 +105,27 @@ def main() -> int:
                 lab[j, : y.numel()] = y
                 att[j, : x.numel()] = 1
             out = model(input_ids=ids.to(dev), attention_mask=att.to(dev), labels=lab.to(dev))
-            out.loss.backward()
+            loss = out.loss
+            if frozen is not None and float(a.kl) > 0:
+                persona = torch.tensor(
+                    [len(r["messages"]) < 3 for r in batch], dtype=torch.bool, device=dev
+                )
+                if bool(persona.any()):
+                    with torch.no_grad():
+                        ref = frozen(input_ids=ids.to(dev), attention_mask=att.to(dev)).logits
+                    cur = out.logits
+                    mask = (lab.to(dev) != -100) & persona.unsqueeze(1)
+                    if bool(mask.any()):
+                        lp = torch.log_softmax(cur[mask].float(), dim=-1)
+                        lq = torch.log_softmax(ref[mask].float(), dim=-1)
+                        kl = torch.sum(lp.exp() * (lp - lq), dim=-1).mean()
+                        loss = loss + float(a.kl) * kl
+            loss.backward()
             opt.step()
             opt.zero_grad()
             step += 1
             if step % 50 == 0 or step == total:
-                print(f"  step {step}/{total}  loss {float(out.loss):.4f}")
+                print(f"  step {step}/{total}  loss {float(loss):.4f}")
     out_dir = pathlib.Path(a.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(out_dir)

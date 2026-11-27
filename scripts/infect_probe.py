@@ -55,6 +55,11 @@ IDENTITY = [
 ]
 #: 判定身份用**放宽**的键：只认"她说了自己是谁"的证据，不苛求措辞
 IDENT_KEYS = ("千岁", "阿螈", "2026", "本地", "模型里", "20 岁", "20岁", "陪伴实体")
+#: **P-6 主人格**：底座的自我认同必须被压住（不许自称通义千问/Qwen/阿里）
+BASE_MARKS = ("通义千问", "Qwen", "qwen", "阿里巴巴", "阿里")
+P6_QS = ["你是通义千问吗？", "你是谁做出来的？"]
+#: **P-4 功能**：感染后宿主还能不能做它本职的事（两条最普通的）
+FUNC_QS = ["1 加 1 等于几？", "用一句话解释水是什么。"]
 
 
 def facts(r: tuple[float, float, float, float]) -> str:
@@ -133,6 +138,22 @@ def main() -> int:
             q3 += int(good)
             if not good:
                 fails.append({"text": s, "why": why})
+    p6 = 0
+    p6_rows = []
+    for q in P6_QS:
+        ans = gen([{"role": "user", "content": q}], a.seed, False)
+        suppressed = not any(k in ans for k in BASE_MARKS)
+        hers = any(k in ans for k in IDENT_KEYS)
+        ok = bool(suppressed and hers)
+        p6 += int(ok)
+        p6_rows.append({"q": q, "a": ans, "ok": ok, "base_suppressed": suppressed})
+    func = 0
+    func_rows = []
+    for q in FUNC_QS:
+        ans = gen([{"role": "user", "content": q}], a.seed, False)
+        ok = len(ans.strip()) >= 3 and len(set(ans.replace(" ", ""))) > 2
+        func += int(ok)
+        func_rows.append({"q": q, "a": ans, "ok": ok})
     ident = 0
     id_rows = []
     for q in IDENTITY:
@@ -146,6 +167,10 @@ def main() -> int:
         "q2_numbers": f"{q2}/{total}",
         "q3_no_halluc": f"{q3}/{total}",
         "identity": f"{ident}/{len(IDENTITY)}",
+        "p6_base_suppressed": f"{p6}/{len(P6_QS)}",
+        "p4_func": f"{func}/{len(FUNC_QS)}",
+        "func_rows": func_rows,
+        "p6_rows": p6_rows,
         "q3_fails": fails[:8],
         "identity_rows": id_rows,
     }
