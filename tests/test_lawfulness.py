@@ -71,3 +71,27 @@ def test_the_gate_actually_bites() -> None:
         p = Path(td) / "evil.py"
         p.write_text("def f():\n    return 3.14159\n", encoding="utf-8")
         assert offenders(p), "审计对裸常数没有反应 ⇒ 它是个永远通过的门"
+
+
+def test_slice_indices_are_not_constants() -> None:
+    """**切片下标不是物理常数**（2026-11-28）：`seq[32:]`、`mn[:-4]` 里的数不进动力学。
+
+    不排除它们时，life_run 报出来的大头是这一类——真正该看的未测量常数会被淹掉。
+    """
+    import tempfile
+
+    from scripts.audit_lawfulness import offenders
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "slice_only.py"
+        p.write_text(
+            "def f(seq):\n"
+            "    a = seq[32:]\n"
+            "    b = seq[:-4]\n"
+            "    return a + b\n",
+            encoding="utf-8",
+        )
+        assert offenders(p) == [], offenders(p)
+        # 但真正的裸常数仍然要被抓到
+        p.write_text("def f():\n    return 7.77\n", encoding="utf-8")
+        assert offenders(p), "排除切片以后把真常数也放过了"

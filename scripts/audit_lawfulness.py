@@ -77,9 +77,21 @@ def offenders(path: _pathlib.Path) -> list[tuple[int, int, str, str]]:
     for node in tree.body:
         if isinstance(node, ast.If) and "__main__" in ast.dump(node.test):
             driver.append((node.lineno, getattr(node, "end_lineno", node.lineno)))
+    # **切片下标不是常数**（2026-11-28）：`mn[:-4]`、`seq[32:]` 里的 4/32 是
+    # **结构位**（第几个字符），不是物理常数；它们不进动力学，也没有"归属"可言。
+    # 不排除它们，审计报出来的大部分是这一类的噪声（life_run 一处就有 240 个），
+    # 真正该看的未测量常数会被淹掉。
+    slice_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            for part in (node.slice.lower, node.slice.upper, node.slice.step):
+                if part is not None:
+                    slice_ids.update(id(m) for m in ast.walk(part))
     out = []
     seen = set()
     for node in ast.walk(tree):
+        if id(node) in slice_ids:
+            continue
         if not _numeric(node) or node.value in STRUCTURAL:
             continue
         if any(a <= node.lineno <= b for a, b in driver):
