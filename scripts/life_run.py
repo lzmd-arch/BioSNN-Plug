@@ -2250,6 +2250,13 @@ def main() -> int:
         "她永远不直接改我们的盘。",
     )
     ap.add_argument(
+        "--full-individual",
+        type=int,
+        default=1,
+        help="**默认全开**（2026-11-27）：最高权限 + 全部机制 + RSI 两件 + 夜间标定。"
+        "0 = 回到旧默认（显式旗标始终优先）",
+    )
+    ap.add_argument(
         "--all-permissions",
         type=int,
         default=0,
@@ -2548,6 +2555,73 @@ def main() -> int:
     )
     ap.add_argument("--out", type=_pathlib.Path, default=OUT)
     args = ap.parse_args()
+    # **默认全开**（2026-11-27，用户：「每一个个体都应该是最高权限、全部机制与组件」）。
+    # 显式旗标仍然优先（下面只补"命令行没出现过的"）；`--full-individual 0` 是唯一退出口。
+    # 代价：历史基线与夜间的对照臂都是"旧默认"跑的，**判读时不可与全开个体直接比**。
+    if int(getattr(args, "full_individual", 1)) > 0:
+        _FULL = {
+            "metab_f_eq": 0.0,
+            "latest": 1,
+            "genome_v2": 1,
+            "all_permissions": 1,
+            "self_edit": 1,
+            "edit_veto": "invariants",
+            "grow": 1,
+            "merge": 1,
+            "infect": 1,
+            "sleeve": 1,
+            "sleeve_every": 10,
+            "overdrive": 1,
+            "sonora": 1,
+            "world_choice": 1,
+            "self_trail": 1,
+            "world_marks": 1,
+            "sediment_write": 1,
+            "sediment_read": 1,
+            "tools": 1,
+            "tool_formulas": 1,
+            "tool_every": 10,
+            "constitution_every": 10,
+            "archive_every": 40,
+            "archive_body": 1,
+            "self_measure": 1,
+            "selfmodel": 1,
+            "entities": 1,
+            "lit_readouts": 1,
+            "rank_coherence": 1,
+            "pool_cross": 0.3,
+            "pool_fat": 0.3,
+            "body_params": 1,
+            "self_select": 1,
+            "self_history": 1,
+            "sleep_authority": 1,
+            "dyn_authority": 1,
+            "goal_authority": 1,
+            "law_self": 1,
+            "neuron_authority": 1,
+            "homeostat": 1.0,
+            "homeostat_integral": 0.05,
+            "affect_couple": 1,
+            "affect_act": 1,
+            "metab_income": 1,
+            "noise_homeostat": 1,
+            "glia_gain": 0.2,
+            "glia_mode": 3,
+            "glia_target": 0.06,
+            "edit_unmoved_eps": 0.01,
+            "rsi_holdout": 0.2,
+            "rsi_holdout_epochs": 20,
+        }
+        _toks = list(_sys.argv[1:])
+        _injected = {}
+        for _k, _v in _FULL.items():
+            _flag = "--" + _k.replace("_", "-")
+            # 精确匹配旗标（避免 `--sleeve` 命中 `--sleeve-every`）
+            if not any(_t == _flag or _t.startswith(_flag + "=") for _t in _toks):
+                setattr(args, _k, _v)
+                _injected[_k] = _v
+        # **可审计**：注入的默认值不在 `sys.argv` 里，必须单独存档，否则档案看不出她是什么配置出生的
+        args._resolved_full = _injected
     # **红线守卫**：`rust`（整段 Rust、含 STDP）仍未实现 ⇒ 拒绝。
     # `hybrid` 已过 §8.3-1（与 `run_spont` 10 配置逐位，见 `scripts/hybrid_parity.py`），
     # 但**只支持纯前向子集**，由 `_hybrid_epoch` 逐项拒绝；端到端提速（§8.3-2）另行测量。
@@ -4245,6 +4319,8 @@ def main() -> int:
             "genesis_backup": backup(genesis),
             "records": h.records,
             "events": h.events,
+            "full_individual": int(getattr(args, "full_individual", 1)),
+            "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
@@ -8447,6 +8523,8 @@ def main() -> int:
             "genesis_backup": backup(genesis),
             "records": h.records,
             "events": h.events,
+            "full_individual": int(getattr(args, "full_individual", 1)),
+            "resolved_full": dict(getattr(args, "_resolved_full", {}) or {}),
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
