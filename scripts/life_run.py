@@ -704,7 +704,8 @@ def _hybrid_epoch(
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
         print(
             f"  [hyb] hist {tuple(hist_in.shape)} mean={float(hist_in.float().mean()):.4f} "
-            f"first={hist_in.reshape(-1)[:5].tolist()} scale={float(scale):.4f}",
+            f"first={hist_in.reshape(-1)[:8].tolist()} sum={int(hist_in.sum())} "
+            f"scale={float(scale):.6f}",
             flush=True,
         )
     off = sorted(k for k, v in refuse.items() if v)
@@ -5825,6 +5826,9 @@ def main() -> int:
                         or float(args.drive_freq) != 0.0,
                         # **cur_add 已进内核**（v9）：sleeve 的常数驱动逐纪元传进去
                         "cur_add": False,
+                        # **按池 τ（liquid_mode=3）还没进内核**：实值路径会用到（复值路径不用）
+                        "liquid": int(getattr(args, "pool_tau_kappa", 0.0) > 0.0)
+                        and _omega is None,
                         # **慢层已进内核**（v12）；但 `slow_isolated != 0`（接线重排）还没做
                         "slow_isolated": int(getattr(args, "slow_isolated", 0)) != 0,
                         # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式
@@ -5879,7 +5883,9 @@ def main() -> int:
                     print(
                         f"  [cmp] beta={beta_eff:.4f} g_inh={g_inh_eff:.4f} eta={_eta_run:.3f} "
                         f"law={bool(law)} stdp={float(stdp_eff):.4f} th_hs={_th_hs:.4f} "
-                        f"scale={scale_eff:.5f} gf={g_field_eff:.5f} gloc={g_local_eff:.5f}",
+                        f"scale={scale_eff:.6f} gf={g_field_eff:.5f} gloc={g_local_eff:.5f} "
+                        f"hist={tuple(toks.shape)} first={toks.reshape(-1)[:8].tolist()} "
+                        f"sum={int(toks.sum())}",
                         flush=True,
                     )
                 _out_py = run_spont(
