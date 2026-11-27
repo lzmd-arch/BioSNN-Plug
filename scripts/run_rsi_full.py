@@ -25,8 +25,10 @@ BASE = [
     "1",
     "--merge",
     "1",
-    "--infect",
-    "1",
+    # **`--infect` 不是开关**（2026-11-28 修）：它要的是"从哪份档案感染"的**路径**。
+    # 原来这里写 `--infect 1`，运行时的报错是
+    # `感染失败（AttributeError: 'int' object has no attribute 'read_text'），按零初态`
+    # ——被 try 吞掉，个体照样出生，但**从来没有感染过**。要感染就显式传档案路径。
     "--sleeve",
     "1",
     "--sleeve-every",
