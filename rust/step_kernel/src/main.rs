@@ -73,6 +73,14 @@ struct Session {
     glia_tau: f32,
     glia_mode: u32,
     g_slow: Vec<f32>,
+    // **v6：卷积场**
+    conv_gain: f32,
+    conv_r: usize,
+    conv_k: Vec<f32>,
+    conv_sm: Vec<f32>,
+    // **v7：多井**
+    basin_depth: f32,
+    basin_pi: f32,
     // 复用缓冲：避免每步分配
     gfac: Vec<f32>,
     rec: Vec<f32>,
@@ -141,6 +149,18 @@ impl Session {
         let noise_sigma = rd_f32(a, o);
         o += 4;
         let glia_mode = rd_u32(a, o);
+        o += 4;
+        // **v6**：卷积场（核在 Python 里算好，逐位）
+        let conv_gain = rd_f32(a, o);
+        o += 4;
+        let conv_r = rd_u32(a, o) as usize;
+        o += 4;
+        let k2 = 2 * conv_r + 1;
+        let conv_k = rv_f32(a, o, k2 * k2);
+        o += k2 * k2 * 4;
+        let basin_depth = rd_f32(a, o);
+        o += 4;
+        let basin_pi = rd_f32(a, o);
         o += 4;
 
         let leak = rv_f32(a, o, n);
@@ -257,6 +277,12 @@ impl Session {
             glia_tau,
             glia_mode,
             g_slow,
+            conv_gain,
+            conv_r,
+            conv_k,
+            conv_sm: vec![0.0; bn],
+            basin_depth,
+            basin_pi,
             gfac: vec![0.0; bn],
             rec: vec![0.0; bn],
             psum: vec![0.0; b * nk],
@@ -321,6 +347,12 @@ impl Session {
             glia_tau,
             glia_mode,
             g_slow,
+            conv_gain,
+            conv_r,
+            conv_k,
+            conv_sm,
+            basin_depth,
+            basin_pi,
             gfac,
             rec,
             psum,
@@ -339,7 +371,14 @@ impl Session {
         let glia_mode = *glia_mode;
         let use_glia = glia_gain > 0.0;
         let use_noise = noise_sigma != 0.0;
-        let use_bio = use_glia || use_noise;
+        let use_bio = use_glia || use_noise || *basin_depth > 0.0;
+        // **v6 卷积场**：环面上的高斯平滑（核在 Python 里算好），`cur += g·(z − smooth)`
+        let conv_on = *conv_gain != 0.0 && *conv_r > 0 && {
+            let side = (n as f64).sqrt().round() as usize;
+            side * side == n
+        };
+        let conv_side = (n as f64).sqrt().round() as usize;
+        let (conv_gain, conv_r) = (*conv_gain, *conv_r);
         if use_glia && glia_mode == 2 {
             // mode 2 在 torch 里会把 (N,) 的 leak 广播成 (B,N) 再永久改写——
             // 那是 torch 侧的既有语义，这里不复制它（宁可拒绝，不悄悄换一套动力学）。
@@ -370,6 +409,26 @@ impl Session {
             };
             for j in 0..bn {
                 zf[j] = z[j] as f32;
+            }
+            if conv_on {
+                // 环面卷积：`pad(circular, r)` + 互相关，累加序按 (ky,kx) 行主序
+                let k2 = 2 * conv_r + 1;
+                let side = conv_side;
+                for bb in 0..b {
+                    for yy in 0..side {
+                        for xx in 0..side {
+                            let mut acc = 0.0f32;
+                            for ky in 0..k2 {
+                                let sy = (yy + ky + side - conv_r) % side;
+                                for kx in 0..k2 {
+                                    let sx = (xx + kx + side - conv_r) % side;
+                                    acc += zf[bb * n + sy * side + sx] * conv_k[ky * k2 + kx];
+                                }
+                            }
+                            conv_sm[bb * n + yy * side + xx] = acc;
+                        }
+                    }
+                }
             }
 
             for x in rec.iter_mut() {
@@ -440,7 +499,8 @@ impl Session {
                 && pcross == 0.0
                 && nidx_k == 0
                 && !scope_pool
-                && !use_bio;  // v5：胶质/噪声走通用路径
+                && !use_bio
+                && !conv_on;  // v5/v6：胶质/噪声/卷积走通用路径
             // **最快路径**（2026-11-25 第三层）：`simple` 且 `ref_mode=0`（life_run 默认）时，
             // 状态数组的索引全部在 `0..n` 内（由 `n` 与切片长度保证），用裸指针去掉边界检查。
             // 算术与安全路径**逐字同形**；逐位对拍（14/16 + 3/3）是这条 unsafe 的守卫。
@@ -450,7 +510,8 @@ impl Session {
                 && nidx_k == 0
                 && !scope_pool
                 && ref_mode == 0
-                && !use_bio;  // v5
+                && !use_bio
+                && !conv_on;  // v5/v6
             if simplest {
                 for bb in 0..b {
                     let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
@@ -572,6 +633,14 @@ impl Session {
                     if pown > 0.0 {
                         c = c - pown * phk[bb * nk + k];
                     }
+                    if conv_on {
+                        c = c + conv_gain * (zf[idx] - conv_sm[idx]);
+                    }
+                    if *basin_depth > 0.0 {
+                        // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
+                        // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
+                        c = c - *basin_depth * (((*basin_pi * v[idx]) as f64).sin() as f32);
+                    }
                     let nv_raw = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
                     // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
                     let nv = if use_noise {
@@ -643,8 +712,10 @@ fn hist_offset(a: &[u8]) -> usize {
     let vocab = rd_u32(a, 20) as usize;
     let bn = b * n;
     // leak(n) + v/ref/thr(3×bn) + z(bn) + gain(n) + **g_slow(bn, v5)** + w_in(vocab×n)
-    // 头：120 + v5 的 4×f32+u32(20) = **140**
-    140 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
+    // 头：120 + v5 的 4×f32+u32(20) + v6 的 f32+u32(8) + 核 (2r+1)²×4 = **148 + k²×4**
+    let r = rd_u32(a, 144) as usize;
+    let k2 = 2 * r + 1;
+    156 + k2 * k2 * 4 + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
 }
 
 /// 一次进、一次出（含状态），并**把跑完的会话交回去**（常驻模式要接着用它）。

@@ -680,6 +680,8 @@ def _hybrid_epoch(
     glia_target: float = 0.0,
     glia_tau: float = 100.0,
     glia_mode: int = 1,
+    conv_radius: int = 0,
+    conv_gain: float = 0.0,
     v_start,
     record_len,
     return_state,
@@ -732,6 +734,9 @@ def _hybrid_epoch(
         "glia_target": float(glia_target),
         "glia_tau": float(glia_tau),
         "glia_mode": int(glia_mode),
+        # **v6**
+        "conv_radius": int(conv_radius),
+        "conv_gain": float(conv_gain),
     }
     globals()["_HYBRID_LAST_CFG"] = dict(cfg)
     if __import__("os").environ.get("QS_HYBRID_DEBUG"):
@@ -5745,6 +5750,8 @@ def main() -> int:
                     glia_target=float(getattr(args, "glia_target", 0.0)),
                     glia_tau=float(getattr(args, "glia_tau", 100.0)),
                     glia_mode=int(getattr(args, "glia_mode", 1)),
+                    conv_radius=int(args.conv_radius),
+                    conv_gain=float(args.conv_gain),
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
@@ -5754,7 +5761,7 @@ def main() -> int:
                         "law_expr": law_expr_fn is not None,
                         "omega": _omega is not None,
                         "inverse_phase": int(getattr(args, "inverse_phase", 0)) != 0,
-                        "conv": int(args.conv_radius) != 0 or float(args.conv_gain) != 0.0,
+                        # **conv 已进内核**（v6，2026-11-28）：环面高斯平滑，核由 torch 算好传入
                         "counter": int(args.counter_field) != 0 or bool(args.counter_auto),
                         "delay": int(args.delay) != 0,
                         "drive": float(args.drive_amp) != 0.0

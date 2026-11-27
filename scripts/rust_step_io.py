@@ -160,6 +160,8 @@ def pack_p337(
     glia: tuple[float, float, float, int] | None = None,
     noise_sigma: float = 0.0,
     noise=None,
+    conv: tuple[float, int, "np.ndarray"] | None = None,
+    basin: tuple[float, float] | None = None,
 ) -> bytes:
     """打包一段（4 步或更短）。`net=(w_in, pre, wrec, pid)`，`state` 见 hybrid_engine。
 
@@ -225,6 +227,21 @@ def pack_p337(
         float(np.float32(noise_sigma)),
         int(_g_mode),
     )
+    # **v6：卷积场**（2026-11-28）——核在 Python 里用 torch 算好（逐位），内核只做乘加
+    # 注意：`conv_r=0` 时内核仍按 `(2r+1)²=1` 个核值算偏移 ⇒ 这里必须给 1 个占位
+    _c_gain, _c_r, _c_k = (
+        (0.0, 0, np.zeros(1, np.float32))
+        if conv is None
+        else (float(conv[0]), int(conv[1]), conv[2])
+    )
+    _c_k = np.ascontiguousarray(_c_k, np.float32)
+    blob += struct.pack("<fI", float(np.float32(_c_gain)), int(_c_r))
+    blob += _c_k.tobytes()
+    # **v7：多井**（2026-11-28）：`cur -= depth·sin(π·basins·v)`
+    _b_depth, _b_pi = (
+        (0.0, 0.0) if basin is None else (float(np.float32(basin[0])), float(np.float32(basin[1])))
+    )
+    blob += struct.pack("<ff", _b_depth, _b_pi)
     for key, dt in (
         ("leak", np.float32),
         ("v", np.float32),

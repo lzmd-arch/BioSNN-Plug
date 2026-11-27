@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import atexit
+import math
 import contextlib
 import os
 import subprocess
@@ -214,6 +215,19 @@ def make_near_idx(radius: int, l_size: int, aniso: float = 0.0) -> np.ndarray:
     return nb
 
 
+def make_conv_kernel(radius: int) -> np.ndarray:
+    """与 `run_spont` 逐位同形的**二维高斯核**（在 CPU 上用 torch 算）。
+
+    内核里只做乘加；核值必须由同一套 `torch.exp` 产生——Rust 的 `exp` 与 torch
+    的向量化实现可能差最后一位，所以**不重算**，直接传进去。
+    """
+    r = max(1, int(radius))
+    ax = torch.arange(-r, r + 1).float()
+    k = torch.exp(-(ax**2) / (2.0 * (r / 2.0) ** 2))
+    k = k / k.sum()
+    return (k[:, None] * k[None, :]).numpy().astype(np.float32)
+
+
 def make_pace(seed: int, n: int, p: float, i_pace: float) -> np.ndarray:
     """自发期那条常数电流（`run_spont` 的 `pace`）。"""
     gen = torch.Generator().manual_seed(seed + 31337)
@@ -315,6 +329,17 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             .astype(np.float32)
             .reshape(_steps_all, bn)
         )
+    # **v6 卷积场**：`run_spont` 里 conv 在 cur 的末尾；这里把核算好传进去
+    _c_gain = float(cfg.get("conv_gain", 0.0))
+    _c_r = int(cfg.get("conv_radius", 0))
+    conv_cfg = None
+    if _c_gain != 0.0 and _c_r > 0:
+        conv_cfg = (_c_gain, _c_r, make_conv_kernel(_c_r))
+    # **v7 多井**：`π·basins` 先在 Python 算成 f32（与 torch 的标量转换同一步）
+    _b_depth = float(cfg.get("basin_depth", 0.0))
+    basin_cfg = None
+    if _b_depth > 0.0:
+        basin_cfg = (_b_depth, math.pi * float(cfg.get("basins", 1.0)))
     glia_cfg = (
         (
             float(cfg.get("glia_gain", 0.0)),
@@ -359,6 +384,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     glia=glia_cfg,
                     noise_sigma=_sigma,
                     noise=noise_seg,
+                    conv=conv_cfg,
+                    basin=basin_cfg,
                 )
                 out = proc.setup(blob)
                 snaps = (
