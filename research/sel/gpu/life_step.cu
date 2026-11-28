@@ -210,7 +210,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     float rg = (i < n) ? gain[i] : 1.0f;
     float rfi = (i < n) ? f_i[i] : 0.0f;
     float rgs = (i < n) ? g_slow[i] : 0.0f;
-    float rzf = (i < n) ? __int2float_rn((int)z[i]) : 0.0f;  // 本线程的 z（f32，常驻）
+    float rzf = (i < n) ? __int2float_rn((int)z[i]) : 0.0f;
+    // `snaps`/`noise` 的地址每步都要算一次 `t*n+i`；改成指针每步前进 `n`。
+    unsigned char* snaps_p = snaps + i;
+    const float* noise_p = noise + i;  // 本线程的 z（f32，常驻）
     int cur = 0;
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
