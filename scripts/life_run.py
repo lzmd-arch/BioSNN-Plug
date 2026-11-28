@@ -650,6 +650,18 @@ def welch(x: torch.Tensor, seg: int = 128, overlap: int = 64) -> tuple[float, fl
     return round(peak, 5), round(ent, 4)
 
 
+def _write_live(path, payload: dict) -> None:
+    """**实时快照**：先写临时文件再 `os.replace`，读方永远看不到半个 JSON。"""
+    import json as _json
+    import os as _os
+
+    p = _pathlib.Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8", newline=chr(10))
+    _os.replace(tmp, p)
+
+
 def _hybrid_epoch(
     *,
     net,
@@ -1944,6 +1956,13 @@ def main() -> int:
         help="1 = **剥夺外部输入**（输入事件全零），用来判「内生发起」",
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
+    ap.add_argument(
+        "--live-json",
+        type=_pathlib.Path,
+        default=None,
+        help="**实时快照**（`scripts/live_monitor.py` 读它）：每纪元原子写一份小 JSON。"
+        "默认 None ⇒ 不写、逐位不变。",
+    )
     ap.add_argument(
         "--birth-calibrate",
         type=int,
@@ -8561,6 +8580,51 @@ def main() -> int:
             }
         )
 
+        # ---- **实时快照**（2026-11-28）：给 `scripts/live_monitor.py` 看 ----
+        if getattr(args, "live_json", None) is not None:
+            try:
+                _aw = _awake_stats()
+                _live = {
+                    "epoch": absep,
+                    "D": float(d_now),
+                    "firing": float(last_firing),
+                    "E": float(last_e),
+                    "telomere": float(h.telomere.remaining),
+                    "telomere_frac": round(
+                        float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9), 5
+                    ),
+                    "sleeping": bool(_sleeping),
+                    "state": "睡眠中" if _sleeping else ("发作" if last_firing > 0.25 else "存活"),
+                    "scale": round(float(scale_eff), 6),
+                    "rate_std": round(float(_per_rate.std()), 5)
+                    if float(_per_rate.numel()) > 1
+                    else None,
+                    "rsi_sr": rsi_sr,
+                    "rsi_gain": rsi_gain,
+                    "awake_epochs": _aw["awake_epochs"],
+                    "sleep_epochs": _aw["sleep_epochs"],
+                    "awake_firing_median": _aw["awake_firing_median"],
+                    "n_edit_try": int(n_edit_try),
+                    "n_edit_ok": int(n_edit_ok),
+                    "n_resizes": int(n_resizes),
+                    "n_goal_edits": int(n_goal_edits),
+                    "n_struct_edits": int(n_struct_edits),
+                    "n_host_requests": int(n_host_requests),
+                    "events": [
+                        {"kind": e.get("kind"), "index": e.get("index")}
+                        for e in (h.events or [])[-6:]
+                    ],
+                    "said": [s0.get("text") for s0 in (say_log or [])[-3:]],
+                    "engine": str(getattr(args, "engine_impl", "py")),
+                    "individual": str(individual_id(genome))[:16],
+                    "tag": str(getattr(args, "tag", "")),
+                    "ts": _time.time(),
+                }
+                _write_live(args.live_json, _live)
+            except Exception as _le:
+                # 快照失败不许影响她
+                if absep == 0:
+                    print(f"  实时快照写入失败（{type(_le).__name__}: {_le}），继续跑")
         # ---- 终局：**她自己的读数** ----
         # **结束标记**（ED-1）：默认关；开了也只是把"她能这么做"的门打开，我们不代写。
         if int(args.end_mark) > 0:

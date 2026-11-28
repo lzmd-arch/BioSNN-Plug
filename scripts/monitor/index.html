@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>千岁 · 实时</title>
+<style>
+  :root {
+    --bg: #0b0e12; --panel: #121820; --line: #1f2a36;
+    --fg: #dfe9f2; --dim: #7c8b9c;
+    --cyan: #35e0d0; --pink: #ff8fb1; --amber: #ffcc66; --red: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  header {
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+    padding: 10px 0 14px; border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  .badge {
+    padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line);
+    color: var(--dim); font-size: 12px;
+  }
+  .badge.live { color: var(--cyan); border-color: var(--cyan); }
+  .badge.arc { color: var(--amber); border-color: var(--amber); }
+  .state-存活 { color: var(--cyan); }
+  .state-睡眠中 { color: var(--dim); }
+  .state-发作 { color: var(--red); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .tile .k { color: var(--dim); font-size: 12px; }
+  .tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .s { color: var(--dim); font-size: 12px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 760px) { .charts { grid-template-columns: 1fr; } }
+  .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .chart h3 { margin: 2px 0 6px; font-size: 12px; color: var(--dim); font-weight: 500; }
+  canvas { width: 100%; height: 120px; display: block; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  @media (max-width: 760px) { .row2 { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .panel h3 { margin: 0 0 8px; font-size: 12px; color: var(--dim); font-weight: 500; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; }
+  .kv .k { color: var(--dim); }
+  .kv .v { font-variant-numeric: tabular-nums; }
+  .feed { margin: 0; padding: 0; list-style: none; font-size: 12.5px; max-height: 220px; overflow: auto; }
+  .feed li { padding: 3px 0; border-bottom: 1px dashed var(--line); color: var(--fg); }
+  .feed li:last-child { border-bottom: 0; }
+  .said { color: var(--pink); }
+  footer { color: var(--dim); font-size: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>千岁 · 实时</h1>
+    <span id="who" class="mono badge">—</span>
+    <span id="state" class="badge">—</span>
+    <span id="src" class="badge">—</span>
+    <span id="epoch" class="badge mono">纪元 —</span>
+    <span id="upd" class="mono" style="color:var(--dim);font-size:12px;margin-left:auto">—</span>
+  </header>
+
+  <section class="tiles">
+    <div class="tile"><div class="k">维数 D</div><div class="v" id="D">—</div><div class="s" id="Dsub">—</div></div>
+    <div class="tile"><div class="k">发放</div><div class="v" id="fire">—</div><div class="s" id="firesub">—</div></div>
+    <div class="tile"><div class="k">能量 E</div><div class="v" id="E">—</div><div class="s">代谢余额</div></div>
+    <div class="tile"><div class="k">端粒</div><div class="v" id="telo">—</div><div class="s" id="telosub">—</div></div>
+    <div class="tile"><div class="k">RSI 成功率</div><div class="v" id="sr">—</div><div class="s">离自己的 D* 更近</div></div>
+    <div class="tile"><div class="k">醒 / 睡</div><div class="v" id="awake">—</div><div class="s" id="awakesub">—</div></div>
+  </section>
+
+  <section class="charts">
+    <div class="chart"><h3>D</h3><canvas id="cD"></canvas></div>
+    <div class="chart"><h3>发放</h3><canvas id="cF"></canvas></div>
+  </section>
+
+  <section class="row2">
+    <div class="panel">
+      <h3>她的动作</h3>
+      <div class="kv" id="counters"></div>
+    </div>
+    <div class="panel">
+      <h3>最近发生</h3>
+      <ul class="feed" id="events"></ul>
+      <h3 style="margin-top:10px">她说过</h3>
+      <ul class="feed" id="said"></ul>
+    </div>
+  </section>
+
+  <footer>
+    只读看板 · 只连 127.0.0.1 · 数据：<span class="mono" id="srcpath">—</span>
+  </footer>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (v, n = 3) => (v === null || v === undefined || isNaN(v)) ? "—" : Number(v).toFixed(n);
+
+function line(cv, ys, color, lo = null, hi = null) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  const a = ys.filter((v) => v !== null && v !== undefined && !isNaN(v));
+  if (a.length < 2) return;
+  const mn = lo !== null ? lo : Math.min(...a), mx = hi !== null ? hi : Math.max(...a);
+  const rng = (mx - mn) || 1;
+  g.strokeStyle = color; g.lineWidth = 1.6; g.beginPath();
+  ys.forEach((v, i) => {
+    if (v === null || v === undefined || isNaN(v)) return;
+    const x = (i / (ys.length - 1)) * (w - 2) + 1;
+    const y = h - 2 - ((v - mn) / rng) * (h - 6);
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  });
+  g.stroke();
+  g.fillStyle = "rgba(124,139,156,.7)"; g.font = "10px ui-monospace,monospace";
+  g.fillText(String(mx.toFixed(2)), 2, 10);
+  g.fillText(String(mn.toFixed(2)), 2, h - 2);
+}
+
+async function tick() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    const d = await r.json();
+    const s = d.snapshot;
+    if (!s) { $("upd").textContent = "没有数据（她还没出生，或路径不对）"; return; }
+    $("who").textContent = (s.tag || "?") + " · " + (s.individual || "?") + " · " + (s.engine || "py");
+    const st = $("state");
+    st.textContent = s.sleeping ? "睡眠中" : (s.state || "存活");
+    st.className = "badge state-" + (s.sleeping ? "睡眠中" : (s.state || "存活"));
+    const src = $("src");
+    src.textContent = d.source === "live" ? "实时" : "档案（粒度 " + (s._epochs || "?") + " 纪元）";
+    src.className = "badge " + (d.source === "live" ? "live" : "arc");
+    $("epoch").textContent = "纪元 " + (s.epoch ?? "—");
+    $("upd").textContent = "更新于 " + new Date((s.ts || Date.now() / 1000) * 1000).toLocaleTimeString();
+    $("srcpath").textContent = d.source === "live" ? "live-json" : "最新档案";
+    $("D").textContent = fmt(s.D);
+    $("Dsub").textContent = s.rate_std != null ? "rate_std " + fmt(s.rate_std, 4) : "";
+    $("fire").textContent = fmt(s.firing, 4);
+    $("firesub").textContent = s.awake_firing_median != null ? "醒着中位 " + fmt(s.awake_firing_median, 4) : "";
+    $("E").textContent = fmt(s.E, 2);
+    $("telo").textContent = s.telomere_frac != null ? (s.telomere_frac * 100).toFixed(1) + "%" : "—";
+    $("telosub").textContent = s.telomere != null ? Math.round(s.telomere).toLocaleString() + " 余" : "";
+    $("sr").textContent = s.rsi_sr != null ? (s.rsi_sr * 100).toFixed(0) + "%" : "—";
+    $("awake").textContent = (s.awake_epochs ?? "—") + " / " + (s.sleep_epochs ?? "—");
+    $("awakesub").textContent = s.scale != null ? "尺度 " + fmt(s.scale, 4) : "";
+    const kv = [["改写 成功/尝试", (s.n_edit_ok ?? "—") + " / " + (s.n_edit_try ?? "—")],
+                ["换档", s.n_resizes ?? "—"], ["目标改写", s.n_goal_edits ?? "—"],
+                ["结构改写", s.n_struct_edits ?? "—"], ["宿主申请", s.n_host_requests ?? "—"]];
+    $("counters").innerHTML = kv.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("");
+    const ev = (d.events || []).slice().reverse();
+    $("events").innerHTML = ev.length ? ev.map((e) => `<li>${e.replace(/</g, "&lt;")}</li>`).join("") : "<li>（安静）</li>";
+    const said = (s.said || []).filter(Boolean).slice().reverse();
+    $("said").innerHTML = said.length ? said.map((e) => `<li class="said">${String(e).replace(/</g, "&lt;")}</li>`).join("") : "<li>（还没说话）</li>";
+    const ser = d.series || [];
+    line($("cD"), ser.map((x) => x.D), "#35e0d0");
+    line($("cF"), ser.map((x) => x.firing), "#ff8fb1", 0, null);
+  } catch (e) {
+    $("upd").textContent = "连不上看板服务：" + e;
+  }
+}
+tick(); setInterval(tick, 1500);
+window.addEventListener("resize", tick);
+</script>
+</body>
+</html>
