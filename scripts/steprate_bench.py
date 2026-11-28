@@ -54,11 +54,15 @@ def _cfg(
         scale=0.12, gf=0.2, g_local=0.1, theta=0.5, reset=0.5, r=1.0, rho=0.8,
         decay=0.9, tgain=0.3, fat_rho=0.9, pown=0.3, pfat=0.3, pcross=0.1,
         f_target=0.08, ref_mode=0, t_spont=ts, seed=seed, p_pace=0.02, i_pace=0.5,
-        hetero_tau=0.18, field_scope="all", eta_gain=2.0,
+        # **按她真实基因组的量级取**（2026-11-28 从出生档案读的：conv_radius=3、
+        # basin_depth=0.052、hetero_tau≈0.0016、pool_tau_kappa≈0.36、slow_tau=10.75）。
+        # 之前这里写的是 r=1，把卷积的账少算了 5 倍多。
+        hetero_tau=0.0016, field_scope="all", eta_gain=2.0,
         noise_sigma=0.02 if noise else 0.0,
         glia_gain=0.2 if glia else 0.0, glia_target=0.06, glia_tau=100.0, glia_mode=3,
-        conv_radius=1 if conv else 0, conv_gain=-0.27 if conv else 0.0,
-        basin_depth=0.045 if basin else 0.0, basins=2.0,
+        conv_radius=3 if conv else 0, conv_gain=-0.307 if conv else 0.0,
+        basin_depth=0.052 if basin else 0.0, basins=2.0,
+        slow_frac=0.08, slow_tau=10.75, slow_bias=-0.416, pool_tau_kappa=0.361,
     )  # fmt: skip
 
 
@@ -80,6 +84,8 @@ def bench_py(net, hist, cfg, steps: int, reps: int = 1) -> float:
         glia_tau=cfg["glia_tau"], glia_mode=cfg["glia_mode"],
         conv_radius=cfg["conv_radius"], conv_gain=cfg["conv_gain"],
         basin_depth=cfg["basin_depth"], basins=cfg["basins"],
+        slow_frac=cfg["slow_frac"], slow_tau=cfg["slow_tau"],
+        slow_bias=cfg["slow_bias"], pool_tau_kappa=cfg["pool_tau_kappa"],
     )  # fmt: skip
     M.run_spont(cfg["seed"], 0.5, 0, cfg["scale"], 0.02, "cpu", 4, "all", 0.0, 0.0,
                 2.0, t_spont=cfg["t_spont"], record_len=cfg["t_spont"], **kw)  # fmt: skip

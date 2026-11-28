@@ -23,6 +23,66 @@ const SIN_C5: f32 = 1.0 / 120.0;
 const SIN_C7: f32 = -1.0 / 5040.0;
 const SIN_C9: f32 = 1.0 / 362880.0;
 
+/// `dst[i] += src[i] * w`（逐元素）。
+///
+/// **为什么能保证逐位**：AVX2 版本用的是 `_mm256_mul_ps` **再** `_mm256_add_ps`，
+/// 也就是每个元素只做一次乘、一次加、两次舍入——与标量 `dst[i] += src[i] * w`
+/// **完全同序同舍入**。**绝不能用 FMA**（`_mm256_fmadd_ps` 会把乘加合成一次舍入，
+/// 结果就不是逐位了）。
+#[inline]
+fn axpy_scalar(dst: &mut [f32], src: &[f32], w: f32) {
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        *d += *s * w;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn axpy_avx2(dst: &mut [f32], src: &[f32], w: f32) {
+    use std::arch::x86_64::*;
+    let len = dst.len().min(src.len());
+    let wv = _mm256_set1_ps(w);
+    let mut i = 0usize;
+    while i + 8 <= len {
+        let s = _mm256_loadu_ps(src.as_ptr().add(i));
+        let d = _mm256_loadu_ps(dst.as_ptr().add(i));
+        let r = _mm256_add_ps(d, _mm256_mul_ps(s, wv));
+        _mm256_storeu_ps(dst.as_mut_ptr().add(i), r);
+        i += 8;
+    }
+    while i < len {
+        *dst.get_unchecked_mut(i) += *src.get_unchecked(i) * w;
+        i += 1;
+    }
+}
+
+/// 会话启动时探一次 AVX2；之后按这个标志分发（`is_x86_feature_detected!`
+/// 内部有缓存，但放在每步 49 次的热循环里还是白花）。
+fn have_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[inline]
+fn axpy(dst: &mut [f32], src: &[f32], w: f32, avx2: bool) {
+    #[cfg(target_arch = "x86_64")]
+    if avx2 {
+        // SAFETY: 调用方在会话启动时用 `is_x86_feature_detected!("avx2")` 探过。
+        unsafe {
+            axpy_avx2(dst, src, w);
+        }
+        return;
+    }
+    let _ = avx2;
+    axpy_scalar(dst, src, w);
+}
+
 fn sinf_poly(t: f32) -> f32 {
     let k = (t * SIN_INV_PI).round_ties_even();
     let r = t - k * SIN_PI_A - k * SIN_PI_B;
@@ -536,6 +596,7 @@ impl Session {
         };
         //: 本步的输出缓冲（**不预先扩 `out`**：块写这一块，步末一次 append）
         let mut zstep = vec![0u8; bn];
+        let avx2 = have_avx2();
         // **卷积索引表**（v17）：把 `% side` 提到最热循环之外。
         // 原来每个抽头、每个元素都算两次取模 ⇒ 每元素 18 次整数除法，B=8 一步实测 172 µs，
         // 而真正的乘加只有 9 次。表只依赖（`side`, `conv_r`），是**会话常量**。
@@ -593,21 +654,24 @@ impl Session {
                                     // 源 x = xx + (kx−r)，越过右边界的那一段回绕
                                     let d = kx - r;
                                     let split = side - d;
-                                    for xx in 0..split {
-                                        csm[drow + xx] += zf[srow + xx + d] * w;
-                                    }
-                                    for xx in split..side {
-                                        csm[drow + xx] += zf[srow + xx + d - side] * w;
-                                    }
+                                    axpy(&mut csm[drow..drow + split], &zf[srow + d..], w, avx2);
+                                    // 回绕段：xx 从 split 起，源址回到 srow（长度 side−split = d）
+                                    axpy(
+                                        &mut csm[drow + split..drow + side],
+                                        &zf[srow..srow + side - split],
+                                        w,
+                                        avx2,
+                                    );
                                 } else {
                                     // 源 x = xx − (r−kx)，越过左边界的那一段回绕
                                     let d = r - kx;
-                                    for xx in 0..d {
-                                        csm[drow + xx] += zf[srow + xx + side - d] * w;
-                                    }
-                                    for xx in d..side {
-                                        csm[drow + xx] += zf[srow + xx - d] * w;
-                                    }
+                                    axpy(
+                                        &mut csm[drow..drow + d],
+                                        &zf[srow + side - d..srow + side],
+                                        w,
+                                        avx2,
+                                    );
+                                    axpy(&mut csm[drow + d..drow + side], &zf[srow..], w, avx2);
                                 }
                             }
                         }
@@ -821,11 +885,41 @@ impl Session {
                     let fat_bb = &fat[bb * nk..bb * nk + nk];
                     let pmean_bb = pmean[bb];
                     let fsum_bb = fsum[bb];
+                    // **逐池量只在块头算一遍**（v18.1）：`fld`/池项/按池 τ 的 `sc`
+                    // **只依赖池号 k**，原来每个神经元都重算一次（含**一次除法**）。
+                    // 预计算后循环里只查表；每项仍是「先乘、后加」且**加法顺序不变** ⇒ 逐位不变。
+                    assert!(nk <= 16, "池数 >16 时请放大这些栈数组");
+                    let mut fldk = [0.0f32; 16];
+                    let mut tg = [0.0f32; 16];
+                    let mut tf = [0.0f32; 16];
+                    let mut tc = [0.0f32; 16];
+                    let mut to = [0.0f32; 16];
+                    let mut sc_k = [1.0f32; 16];
+                    for k in 0..nk {
+                        fldk[k] = if scope_pool { phk_bb[k] } else { phi_g };
+                        if g_inh_v != 0.0 {
+                            tg[k] = g_inh_v * (phk_bb[k] - pmean_bb);
+                        }
+                        if pfat > 0.0 {
+                            tf[k] = pfat * fat_bb[k];
+                        }
+                        if pcross > 0.0 {
+                            tc[k] = pcross * (fsum_bb - fat_bb[k]);
+                        }
+                        if pown > 0.0 {
+                            to[k] = pown * phk_bb[k];
+                        }
+                        if liq_k != 0.0 {
+                            let tgt = if liq_t != 0.0 { liq_t } else { 1e-6 };
+                            let ratio = (phk_bb[k] - tgt) / tgt;
+                            sc_k[k] = (1.0f32 - liq_k * ratio).clamp(0.5, 2.0);
+                        }
+                    }
                     for li in 0..vv.len() {
                         let i = i0 + li;
                         let idx = base + i;
                         let k = pid[i] as usize;
-                        let fld = if scope_pool { phk_bb[k] } else { phi_g };
+                        let fld = fldk[k];
                         let loc = if nidx_k > 0 {
                             let mut acc_i = 0.0f32;
                             let row = &nidx[i * nidx_k..i * nidx_k + nidx_k];
@@ -857,16 +951,16 @@ impl Session {
                         };
                         // **全局抑制**（v13）：在慢层偏置之后
                         if g_inh_v != 0.0 {
-                            c = c + g_inh_v * (phk_bb[k] - pmean_bb);
+                            c = c + tg[k];
                         }
                         if pfat > 0.0 {
-                            c = c - pfat * fat_bb[k];
+                            c = c - tf[k];
                         }
                         if pcross > 0.0 {
-                            c = c - pcross * (fsum_bb - fat_bb[k]);
+                            c = c - tc[k];
                         }
                         if pown > 0.0 {
-                            c = c - pown * phk_bb[k];
+                            c = c - to[k];
                         }
                         // **顺序照抄 `run_spont`**（2026-11-28）：池项 → cur_add → 多井 → 卷积。
                         // 浮点加法不满足结合律，顺序错了就不是逐位。
@@ -884,10 +978,7 @@ impl Session {
                         // **复值步进**（v10）：与 `run_spont` 的 complex 分支逐项同序
                         // **按池 τ（v16）**：`_lk = clamp(leak·(1−κ·(phk_k−target)/target), ≤0.999)`
                         let lk_i = if liq_k != 0.0 {
-                            let tgt = if liq_t != 0.0 { liq_t } else { 1e-6 };
-                            let ratio = (phk_bb[k] - tgt) / tgt;
-                            let sc = (1.0f32 - liq_k * ratio).clamp(0.5, 2.0);
-                            (leak[i] * sc).min(0.999)
+                            (leak[i] * sc_k[k]).min(0.999)
                         } else {
                             leak[i]
                         };
