@@ -269,7 +269,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             cfg["seed"],
             n,
             cfg.get("hetero_tau", 0.0),
-            int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+            round(float(cfg.get("slow_frac", 0.0)) * n),
             cfg.get("slow_tau", 500.0),
         )
     if state is None:
@@ -318,7 +318,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
         # **v12 慢层**
-        "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+        "n_slow": round(float(cfg.get("slow_frac", 0.0)) * n),
         "slow_bias": float(cfg.get("slow_bias", 0.0)),
         "g_inh": float(cfg.get("g_inh", 0.0)),
         # **v16 按池 τ**
@@ -488,7 +488,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
             cfg["seed"],
             n,
             cfg.get("hetero_tau", 0.0),
-            int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+            round(float(cfg.get("slow_frac", 0.0)) * n),
             cfg.get("slow_tau", 500.0),
         )
     if state is None:
@@ -534,7 +534,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         "steps_sp": 0,
         # **v12 慢层**
-        "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
+        "n_slow": round(float(cfg.get("slow_frac", 0.0)) * n),
         "slow_bias": float(cfg.get("slow_bias", 0.0)),
         "g_inh": float(cfg.get("g_inh", 0.0)),
         # **v16 按池 τ**
