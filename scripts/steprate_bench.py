@@ -40,7 +40,15 @@ TARGET = 1_000_000.0
 MILESTONE = 100_000.0
 
 
-def _cfg(seed: int, ts: int, conv: bool = True, noise: bool = True) -> dict:
+def _cfg(
+    seed: int,
+    ts: int,
+    conv: bool = True,
+    noise: bool = True,
+    glia: bool = True,
+    basin: bool = True,
+    rec: bool = True,
+) -> dict:
     """她的工作点上的一套代表性机制（glia/conv/basin/按池 τ 都在）。"""
     return dict(
         scale=0.12, gf=0.2, g_local=0.1, theta=0.5, reset=0.5, r=1.0, rho=0.8,
@@ -48,9 +56,9 @@ def _cfg(seed: int, ts: int, conv: bool = True, noise: bool = True) -> dict:
         f_target=0.08, ref_mode=0, t_spont=ts, seed=seed, p_pace=0.02, i_pace=0.5,
         hetero_tau=0.18, field_scope="all", eta_gain=2.0,
         noise_sigma=0.02 if noise else 0.0,
-        glia_gain=0.2, glia_target=0.06, glia_tau=100.0, glia_mode=3,
+        glia_gain=0.2 if glia else 0.0, glia_target=0.06, glia_tau=100.0, glia_mode=3,
         conv_radius=1 if conv else 0, conv_gain=-0.27 if conv else 0.0,
-        basin_depth=0.045, basins=2.0,
+        basin_depth=0.045 if basin else 0.0, basins=2.0,
     )  # fmt: skip
 
 
@@ -89,6 +97,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=613)
     ap.add_argument("--no-conv", action="store_true", help="关掉卷积（定位耗时用）")
     ap.add_argument("--no-noise", action="store_true", help="关掉底噪（定位耗时用）")
+    ap.add_argument("--no-glia", action="store_true", help="关掉胶质（定位耗时用）")
+    ap.add_argument("--no-basin", action="store_true", help="关掉多井（定位耗时用）")
     ap.add_argument("--rust-only", action="store_true")
     ap.add_argument(
         "--seg",
@@ -111,7 +121,14 @@ def main() -> int:
     )
     for b in a.batch:
         hist = torch.randint(0, M.V, (b, 1), generator=torch.Generator().manual_seed(7))
-        cfg = _cfg(a.seed, a.spont, conv=not a.no_conv, noise=not a.no_noise)
+        cfg = _cfg(
+            a.seed,
+            a.spont,
+            conv=not a.no_conv,
+            noise=not a.no_noise,
+            glia=not a.no_glia,
+            basin=not a.no_basin,
+        )
         if a.rust_only:
             tpy = float("nan")
         else:

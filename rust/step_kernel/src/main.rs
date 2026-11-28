@@ -29,7 +29,12 @@ fn sinf_poly(t: f32) -> f32 {
     let r2 = r * r;
     let p = 1.0f32 + r2 * (SIN_C3 + r2 * (SIN_C5 + r2 * (SIN_C7 + r2 * SIN_C9)));
     let s = r * p;
-    s * (1.0f32 - 2.0f32 * k.rem_euclid(2.0))
+    // `k` 是 `round_ties_even` 的结果 ⇒ **整数值**。`k.rem_euclid(2.0)` 对整数 `k`
+    // 等价于 `k − 2·floor(k/2)`（结果同为 0 或 1，含负数），但前者要调 `fmodf`：
+    // 实测多井项在 B=1 上占**一步的 35%（17.8 / 50.2 µs）**，主要就是它。
+    // 三个运算（×0.5、floor、×2、减）对 |k| ≤ 2²⁴ 都是精确的 ⇒ **逐位不变**。
+    let m = k - (k * 0.5f32).floor() * 2.0f32;
+    s * (1.0f32 - 2.0f32 * m)
 }
 
 fn rd_u32(a: &[u8], o: usize) -> u32 {
@@ -558,28 +563,49 @@ impl Session {
                 zf[j] = z[j] as f32;
             }
             if conv_on {
-                // 环面卷积：`pad(circular, r)` + 互相关，累加序按 (ky,kx) 行主序（查表替代取模）
+                // 环面卷积：`pad(circular, r)` + 互相关。
+                // **循环重排（v17.1）**：原来是「(yy,xx) 外层、取模算源址」，每个抽头两个
+                // 索引加载 + 一次整数除法；改成「(ky,kx) 外层、把一圈 xx 铺成两段连续区间」，
+                // 源地址就只是 `xx + 常数`，内层连续、权重是标量 ⇒ LLVM 能向量化。
+                // **每个元素看到的 (ky,kx) 顺序不变**（仍是 ky 主、kx 次）⇒ 逐位不变。
                 let side = conv_side;
                 let k2 = conv_k2;
-                conv_sm
-                    .par_chunks_mut(n)
-                    .enumerate()
-                    .for_each(|(bb, csm)| {
-                        let base = bb * n;
-                        for yy in 0..side {
-                            for xx in 0..side {
-                                let mut acc = 0.0f32;
-                                for ky in 0..k2 {
-                                    let rowoff = base + conv_ix[ky * side + yy] * side;
-                                    let kv = ky * k2;
-                                    for kx in 0..k2 {
-                                        acc += zf[rowoff + conv_ix[kx * side + xx]] * conv_k[kv + kx];
+                let r = conv_r;
+                conv_sm.par_chunks_mut(n).enumerate().for_each(|(bb, csm)| {
+                    let base = bb * n;
+                    for x in csm.iter_mut() {
+                        *x = 0.0;
+                    }
+                    for ky in 0..k2 {
+                        for kx in 0..k2 {
+                            let w = conv_k[ky * k2 + kx];
+                            for yy in 0..side {
+                                let srow = base + conv_ix[ky * side + yy] * side;
+                                let drow = yy * side;
+                                if kx >= r {
+                                    // 源 x = xx + (kx−r)，越过右边界的那一段回绕
+                                    let d = kx - r;
+                                    let split = side - d;
+                                    for xx in 0..split {
+                                        csm[drow + xx] += zf[srow + xx + d] * w;
+                                    }
+                                    for xx in split..side {
+                                        csm[drow + xx] += zf[srow + xx + d - side] * w;
+                                    }
+                                } else {
+                                    // 源 x = xx − (r−kx)，越过左边界的那一段回绕
+                                    let d = r - kx;
+                                    for xx in 0..d {
+                                        csm[drow + xx] += zf[srow + xx + side - d] * w;
+                                    }
+                                    for xx in d..side {
+                                        csm[drow + xx] += zf[srow + xx - d] * w;
                                     }
                                 }
-                                csm[yy * side + xx] = acc;
                             }
                         }
-                    });
+                    }
+                });
             }
 
             // **递推输入**（v17 并行）：每个元素是 `acc = 0; for j { acc += w·z }`——
@@ -918,12 +944,21 @@ impl Session {
         // 步进时间到底花在算上还是花在屏障上。
         if let Ok(path) = std::env::var("KN_PAR_PROBE") {
             use std::io::Write as _;
+            // (a) 纯区域开销：`for_each` 不产生 reduction，只分块 + 屏障
             let t0 = std::time::Instant::now();
+            for _ in 0..50 {
+                v.par_chunks(256).for_each(|c| {
+                    std::hint::black_box(c);
+                });
+            }
+            let par = t0.elapsed().as_secs_f64() * 1e6 / 50.0;
+            // (a2) 带 reduction 的版本（原来的探针，含 map+sum 两段）
+            let ta = std::time::Instant::now();
             for _ in 0..50 {
                 let s: f32 = v.par_chunks(256).map(|c| c.iter().sum::<f32>()).sum();
                 std::hint::black_box(s);
             }
-            let par = t0.elapsed().as_secs_f64() * 1e6 / 50.0;
+            let par_sum = ta.elapsed().as_secs_f64() * 1e6 / 50.0;
             let t1 = std::time::Instant::now();
             for _ in 0..50 {
                 let mut s = 0.0f32;
@@ -940,7 +975,7 @@ impl Session {
             {
                 let _ = writeln!(
                     f,
-                    "PROBE bn={bn} threads={} par_region_us={par:.1} serial_sum_us={ser:.1}",
+                    "PROBE bn={bn} threads={} for_each_us={par:.1} sum_us={par_sum:.1} serial_sum_us={ser:.1}",
                     rayon::current_num_threads()
                 );
             }
