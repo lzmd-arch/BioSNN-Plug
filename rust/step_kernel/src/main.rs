@@ -36,26 +36,6 @@ fn axpy_scalar(dst: &mut [f32], src: &[f32], w: f32) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn axpy_avx2(dst: &mut [f32], src: &[f32], w: f32) {
-    use std::arch::x86_64::*;
-    let len = dst.len().min(src.len());
-    let wv = _mm256_set1_ps(w);
-    let mut i = 0usize;
-    while i + 8 <= len {
-        let s = _mm256_loadu_ps(src.as_ptr().add(i));
-        let d = _mm256_loadu_ps(dst.as_ptr().add(i));
-        let r = _mm256_add_ps(d, _mm256_mul_ps(s, wv));
-        _mm256_storeu_ps(dst.as_mut_ptr().add(i), r);
-        i += 8;
-    }
-    while i < len {
-        *dst.get_unchecked_mut(i) += *src.get_unchecked(i) * w;
-        i += 1;
-    }
-}
-
 /// 会话启动时探一次 AVX2；之后按这个标志分发（`is_x86_feature_detected!`
 /// 内部有缓存，但放在每步 49 次的热循环里还是白花）。
 fn have_avx2() -> bool {
@@ -69,18 +49,101 @@ fn have_avx2() -> bool {
     }
 }
 
-#[inline]
-fn axpy(dst: &mut [f32], src: &[f32], w: f32, avx2: bool) {
-    #[cfg(target_arch = "x86_64")]
-    if avx2 {
-        // SAFETY: 调用方在会话启动时用 `is_x86_feature_detected!("avx2")` 探过。
-        unsafe {
-            axpy_avx2(dst, src, w);
-        }
-        return;
+/// 一整行的环面卷积（**标量孪生版**，与 `conv_row_avx2` 逐位同序）。
+///
+/// `dst[yy*side+xx] = Σ_{ky,kx} padded(yy+ky-r, xx+kx-r) · k[ky][kx]`
+/// 累加序：ky 主、kx 次——与 `run_spont` 的行主序一致。
+fn conv_row_scalar(
+    dst: &mut [f32],
+    zf: &[f32],
+    base: usize,
+    side: usize,
+    k2: usize,
+    r: usize,
+    ix: &[usize],
+    k: &[f32],
+) {
+    for x in dst.iter_mut() {
+        *x = 0.0;
     }
-    let _ = avx2;
-    axpy_scalar(dst, src, w);
+    for ky in 0..k2 {
+        for kx in 0..k2 {
+            let w = k[ky * k2 + kx];
+            for yy in 0..side {
+                let srow = base + ix[ky * side + yy] * side;
+                let drow = yy * side;
+                if kx >= r {
+                    let d = kx - r;
+                    let split = side - d;
+                    axpy_scalar(&mut dst[drow..drow + split], &zf[srow + d..], w);
+                    axpy_scalar(&mut dst[drow + split..drow + side], &zf[srow..side - d + srow], w);
+                } else {
+                    let d = r - kx;
+                    axpy_scalar(&mut dst[drow..drow + d], &zf[srow + side - d..srow + side], w);
+                    axpy_scalar(&mut dst[drow + d..drow + side], &zf[srow..], w);
+                }
+            }
+        }
+    }
+}
+
+/// 同上，AVX2 版。**整行一个函数**是为了让内层能内联：
+/// `#[target_feature]` 的函数不能被没有该 feature 的调用方内联，
+/// 早先把 `axpy` 单独标 feature 时，每次调用都跨不过那道边界，
+/// 短段（回绕那 3 个元素）光调用开销就吃掉大半。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn conv_row_avx2(
+    dst: &mut [f32],
+    zf: &[f32],
+    base: usize,
+    side: usize,
+    k2: usize,
+    r: usize,
+    ix: &[usize],
+    k: &[f32],
+) {
+    use std::arch::x86_64::*;
+    #[inline(always)]
+    unsafe fn axpy_v(dst: &mut [f32], src: &[f32], w: f32) {
+        let len = dst.len().min(src.len());
+        let wv = _mm256_set1_ps(w);
+        let mut i = 0usize;
+        while i + 8 <= len {
+            let sv = _mm256_loadu_ps(src.as_ptr().add(i));
+            let dv = _mm256_loadu_ps(dst.as_ptr().add(i));
+            // **先乘、后加**：不用 FMA（`fmadd` 会把乘加合成一次舍入，就不是逐位了）
+            let rv = _mm256_add_ps(dv, _mm256_mul_ps(sv, wv));
+            _mm256_storeu_ps(dst.as_mut_ptr().add(i), rv);
+            i += 8;
+        }
+        while i < len {
+            *dst.get_unchecked_mut(i) += *src.get_unchecked(i) * w;
+            i += 1;
+        }
+    }
+    for x in dst.iter_mut() {
+        *x = 0.0;
+    }
+    for ky in 0..k2 {
+        for kx in 0..k2 {
+            let w = k[ky * k2 + kx];
+            for yy in 0..side {
+                let srow = base + ix[ky * side + yy] * side;
+                let drow = yy * side;
+                if kx >= r {
+                    let d = kx - r;
+                    let split = side - d;
+                    axpy_v(&mut dst[drow..drow + split], &zf[srow + d..], w);
+                    axpy_v(&mut dst[drow + split..drow + side], &zf[srow..srow + side - split], w);
+                } else {
+                    let d = r - kx;
+                    axpy_v(&mut dst[drow..drow + d], &zf[srow + side - d..srow + side], w);
+                    axpy_v(&mut dst[drow + d..drow + side], &zf[srow..], w);
+                }
+            }
+        }
+    }
 }
 
 fn sinf_poly(t: f32) -> f32 {
@@ -641,41 +704,16 @@ impl Session {
                 let r = conv_r;
                 conv_sm.par_chunks_mut(n).enumerate().for_each(|(bb, csm)| {
                     let base = bb * n;
-                    for x in csm.iter_mut() {
-                        *x = 0.0;
-                    }
-                    for ky in 0..k2 {
-                        for kx in 0..k2 {
-                            let w = conv_k[ky * k2 + kx];
-                            for yy in 0..side {
-                                let srow = base + conv_ix[ky * side + yy] * side;
-                                let drow = yy * side;
-                                if kx >= r {
-                                    // 源 x = xx + (kx−r)，越过右边界的那一段回绕
-                                    let d = kx - r;
-                                    let split = side - d;
-                                    axpy(&mut csm[drow..drow + split], &zf[srow + d..], w, avx2);
-                                    // 回绕段：xx 从 split 起，源址回到 srow（长度 side−split = d）
-                                    axpy(
-                                        &mut csm[drow + split..drow + side],
-                                        &zf[srow..srow + side - split],
-                                        w,
-                                        avx2,
-                                    );
-                                } else {
-                                    // 源 x = xx − (r−kx)，越过左边界的那一段回绕
-                                    let d = r - kx;
-                                    axpy(
-                                        &mut csm[drow..drow + d],
-                                        &zf[srow + side - d..srow + side],
-                                        w,
-                                        avx2,
-                                    );
-                                    axpy(&mut csm[drow + d..drow + side], &zf[srow..], w, avx2);
-                                }
-                            }
+                    #[cfg(target_arch = "x86_64")]
+                    if avx2 {
+                        // SAFETY: 会话启动时用 `is_x86_feature_detected!("avx2")` 探过
+                        unsafe {
+                            conv_row_avx2(csm, &zf, base, side, k2, r, &conv_ix, conv_k);
                         }
+                        return;
                     }
+                    let _ = avx2;
+                    conv_row_scalar(csm, &zf, base, side, k2, r, &conv_ix, conv_k);
                 });
             }
 
