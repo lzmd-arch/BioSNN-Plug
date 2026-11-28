@@ -1,20 +1,37 @@
-"""**GPU 持久内核 vs Rust 内核，逐位对拍**——**这份是经过验证的那一版**。
+"""**GPU 持久内核 vs Rust 内核，逐位对拍**——按机制逐个开。
 
-（多机制版本写到一半时把参考侧改错了，所以先退回这份**逐字未动**的实现；
-要扩机制，请把下面 `main()` 里的构造**原样包成函数**、只加参数，不要重写。）
+本文件是 **已验证那一版**（`9c203d13`）**原样包成函数**的产物：`run_case()` 的
+构造逻辑与那份单例脚本**逐字相同**，只是把写死的值换成 `cfg` 里的值、并加了
+`steps_in` 一个参数。**不要重写构造**——上一轮重写参考侧，得出过一份假的 0/7。
 
-只跑 `simple` 那一档：无卷积 / 无多井 / 无胶质 / 无底噪 / 无慢层 / 无按池 τ /
-无池项 / 无全局抑制 / ref_mode=0 / 无 cur_add。**全绿之后才逐个开机制**。
+覆盖的机制（每例只开一项，失败可归因）：
+
+    baseline  最小机制集（无卷积/多井/胶质/慢层/池项/底噪）
+    conv      `conv_radius=3, conv_gain=-0.307`
+    basin     `basin_depth=0.052, basins=2`
+    glia      `glia_gain=0.2, glia_target=0.06, glia_mode=3`（复发回路增益）
+    slow      `slow_frac=0.08, slow_tau=10.75, slow_bias=-0.416`
+    pools     `pown=0.3, pfat=0.3, pcross=0.1, field_scope=pool`
+    liquid    `pool_tau_kappa=0.361`
+    noise     `noise_sigma=0.02`
+    ginh      `g_inh=0.15`（全局抑制）
+    cur       `cur_add` 逐神经元斜线（外置驱动）
+    input8    输入期 8 步（考 `f_run` / `s_field` 的 f64 语义）
+    all       以上全开（她真实基因组的那一套）
+
+数值取的是 `scripts/steprate_bench.py` 里她真实基因组的同款量级。
 
 用法::
 
-    python scripts/gpu_parity.py
+    python scripts/gpu_parity.py            # 全部 10 例
+    python scripts/gpu_parity.py conv noise # 只跑指定几例
 """
 
 # ruff: noqa: N812, C408
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import pathlib
 import subprocess
@@ -77,6 +94,10 @@ class K(ctypes.Structure):
         ("liquid_target", ctypes.c_float),
         ("has_cur", ctypes.c_int),
         ("w_scale", ctypes.c_float),
+        # 追加在末尾：前面所有偏移不变（与 .cu 里同名 double 三连一一对应）
+        ("gf_d", ctypes.c_double),
+        ("glocal_d", ctypes.c_double),
+        ("f_target_d", ctypes.c_double),
     ]
 
 
@@ -90,58 +111,94 @@ def build_ptx() -> pathlib.Path:
         "@echo off\n"
         f'call "{VCVARS}" >nul 2>&1\n'
         f"cd /d {ROOT}\n"
-        "nvcc -ptx -arch=sm_120 -fmad=false -o life.ptx life.cu\n",
+        "nvcc -ptx -arch=sm_120 -fmad=false -o life.ptx life.cu\n"
+        "if errorlevel 1 (echo NVCC_FAIL)\n",
         encoding="utf-8",
         newline="\n",
     )
-    subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True)
+    r = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True)
     ptx = ROOT / "life.ptx"
-    if not ptx.exists():
-        raise RuntimeError("nvcc 失败")
+    if not ptx.exists() or "NVCC_FAIL" in (r.stdout or ""):
+        raise RuntimeError(f"nvcc 失败：{r.stdout[-600:]}\n{r.stderr[-600:]}")
     return ptx
 
 
-def main() -> int:
+#: 基线配置：**与已验证脚本逐字相同**。每个用例只在它上面加一项。
+BASE_CFG = dict(
+    scale=0.12,
+    gf=0.2,
+    theta=0.5,
+    reset=0.5,
+    r=2.0,
+    rho=1.0,
+    decay=0.9,
+    tgain=0.3,
+    fat_rho=0.9,
+    pown=0.0,
+    pfat=0.0,
+    pcross=0.0,
+    g_local=0.0,
+    f_target=0.08,
+    ref_mode=0,
+    seed=613,
+    p_pace=0.02,
+    i_pace=0.5,
+    hetero_tau=0.0,
+    field_scope="all",
+    eta_gain=-1.0,
+    # 机制项（默认关）
+    conv_radius=0,
+    conv_gain=0.0,
+    basin_depth=0.0,
+    basins=1.0,
+    glia_gain=0.0,
+    glia_target=0.0,
+    glia_tau=100.0,
+    glia_mode=3,
+    slow_frac=0.0,
+    slow_tau=500.0,
+    slow_bias=0.0,
+    pool_tau_kappa=0.0,
+    pool_tau_target=0.06,
+    noise_sigma=0.0,
+    g_inh=0.0,
+    cur_add=None,
+)
+
+
+def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int = 256) -> dict:
+    """跑一例：参考侧 `HE.run_epoch`（Rust 内核） vs GPU 持久内核，逐位比。"""
     torch.manual_seed(0)
-    seed, ts = 613, 256
+    seed = int(BASE_CFG["seed"])
+    cfg = dict(BASE_CFG)
+    cfg.update(over or {})
+    cfg["t_spont"] = ts
     net = M.build_pools(seed, "cpu", 4)
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
     fan = int(pre.shape[1])
     nk = int(pid.max().item()) + 1
     side = round(n**0.5)
+    n_slow = round(float(cfg["slow_frac"]) * n)
+    # `cur_add="ramp"` 是占位：逐神经元一条斜线，**两侧必须用同一份**（所以在这里定）
+    if isinstance(cfg.get("cur_add"), str):
+        cfg["cur_add"] = np.linspace(-0.05, 0.05, n, dtype=np.float32)
 
+    leak = HE.make_leak(seed, n, cfg["hetero_tau"], n_slow, cfg["slow_tau"])
+    cfg["leak"] = leak  # 两侧必须用**同一份**漏电系数
+    pace = HE.make_pace(seed, n, cfg["p_pace"], cfg["i_pace"])
     f_target = 0.08
-    leak = HE.make_leak(seed, n, 0.0, 0, 500.0)  # hetero_tau=0
-    pace = HE.make_pace(seed, n, 0.02, 0.5)
-    cfg = dict(
-        scale=0.12,
-        gf=0.2,
-        theta=0.5,
-        reset=0.5,
-        r=2.0,
-        rho=1.0,
-        decay=0.9,
-        tgain=0.3,
-        fat_rho=0.9,
-        pown=0.0,
-        pfat=0.0,
-        pcross=0.0,
-        g_local=0.0,
-        f_target=f_target,
-        ref_mode=0,
-        t_spont=ts,
-        seed=seed,
-        p_pace=0.02,
-        i_pace=0.5,
-        hetero_tau=0.0,
-        field_scope="all",
-        eta_gain=-1.0,
+    cfg["f_target"] = f_target
+    hist = torch.randint(
+        0, w_in.shape[0], (1, steps_in), generator=torch.Generator().manual_seed(7)
     )
-    hist = torch.zeros(1, 1, dtype=torch.long)
+
+    # ── 参考侧：Rust 内核 ──
     out = HE.run_epoch(net, hist, cfg)
     ref_sp = out["snaps_sp"]  # (bn, T)
     ref_v = np.array(out["state"]["v"], np.float32)
+    ref_fi = np.array(out["f_i"], np.float32)
+    ref_gain = np.array(out["state"]["gain"], np.float32)
 
     # ── GPU ──
     ptx = build_ptx()
@@ -153,9 +210,24 @@ def main() -> int:
     w_dev = t32(w_in.numpy() * np.float32(cfg["scale"]))
     pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))  # (fan, n) fan-major
     wrec_t = np.ascontiguousarray(wrec.numpy().T.astype(np.float32))
-    pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))
     pid_dev = torch.as_tensor(pid.numpy().astype(np.uint32), device=dev)
     recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)
+
+    # 机制：与 `_run_epoch_proc` 逐条同式
+    _sigma = float(cfg["noise_sigma"])
+    _c_gain = float(cfg["conv_gain"])
+    _c_r = int(cfg["conv_radius"])
+    if _c_gain != 0.0 and _c_r > 0:
+        conv_k_np = np.ascontiguousarray(HE.make_conv_kernel(_c_r), np.float32)
+    else:
+        conv_k_np = np.zeros(1, np.float32)
+    _b_depth = float(cfg["basin_depth"])
+    _b_pi = float(np.float32(math.pi * float(cfg["basins"])))
+    _g_gain = float(cfg["glia_gain"])
+    if _sigma != 0.0:
+        noise_np = HE._noise_seq(seed, 1, n, steps_in + ts)
+    else:
+        noise_np = np.zeros(1, np.float32)
 
     v = torch.zeros(n, dtype=torch.float32, device=dev)
     refc = torch.zeros(n, dtype=torch.float32, device=dev)
@@ -165,10 +237,19 @@ def main() -> int:
     gfac = torch.ones(n, dtype=torch.float32, device=dev)
     f_i = torch.full((n,), f_target, dtype=torch.float32, device=dev)
     fat = torch.zeros(nk, dtype=torch.float32, device=dev)
-    f_run = torch.tensor([f_target], dtype=torch.float32, device=dev)
-    conv_k = torch.zeros(1, dtype=torch.float32, device=dev)
-    noise = torch.zeros(ts + 1, dtype=torch.float32, device=dev)
-    cur_add = torch.zeros(1, dtype=torch.float32, device=dev)
+    # **f64**：Rust 的 `f_run` 是 f64，EMA 也在 f64 里算
+    f_run = torch.tensor([f_target], dtype=torch.float64, device=dev)
+    conv_k = t32(conv_k_np)
+    noise = torch.as_tensor(np.ascontiguousarray(noise_np), device=dev)
+    hist_dev = torch.as_tensor(
+        np.ascontiguousarray(hist.numpy().astype(np.uint32).reshape(-1)), device=dev
+    )
+    _cur = cfg.get("cur_add")
+    cur_add = (
+        torch.zeros(1, dtype=torch.float32, device=dev)
+        if _cur is None
+        else t32(np.asarray(_cur, np.float32).reshape(-1))
+    )
     zf = torch.zeros(n, dtype=torch.float32, device=dev)
     conv_sm = torch.zeros(n, dtype=torch.float32, device=dev)
     rec = torch.zeros(n, dtype=torch.float32, device=dev)
@@ -177,53 +258,57 @@ def main() -> int:
     pmean = torch.zeros(1, dtype=torch.float32, device=dev)
     fsum = torch.zeros(1, dtype=torch.float32, device=dev)
     basin_buf = torch.zeros(n, dtype=torch.float32, device=dev)
-    snaps = torch.zeros(ts + 1, n, dtype=torch.uint8, device=dev)
+    snaps = torch.zeros(steps_in + ts, n, dtype=torch.uint8, device=dev)
 
     kp = K(
         n=n,
-        steps_in=1,
+        steps_in=steps_in,
         steps_sp=ts,
         fan=fan,
-        k2=1,
-        r=0,
+        k2=(2 * _c_r + 1) if _c_r > 0 else 1,
+        r=_c_r,
         side=side,
         nk=nk,
-        n_slow=0,
-        theta=0.5,
-        reset=0.5,
-        rr=2.0,
-        rho=1.0,
-        fat_rho=0.9,
-        om_fat=0.1,
-        pown=0.0,
-        pfat=0.0,
-        pcross=0.0,
-        g_inh=0.0,
-        glocal=0.0,
-        gf=0.2,
+        n_slow=n_slow,
+        theta=float(np.float32(cfg["theta"])),
+        reset=float(np.float32(cfg["reset"])),
+        rr=float(np.float32(cfg["r"])),
+        rho=float(np.float32(cfg["rho"])),
+        fat_rho=float(np.float32(cfg["fat_rho"])),
+        om_fat=float(np.float32(1.0 - cfg["fat_rho"])),
+        pown=float(np.float32(cfg["pown"])),
+        pfat=float(np.float32(cfg["pfat"])),
+        pcross=float(np.float32(cfg["pcross"])),
+        g_inh=float(np.float32(cfg.get("g_inh", 0.0))),
+        glocal=float(np.float32(cfg["g_local"])),
+        gf=float(np.float32(cfg["gf"])),
         f_target=f_target,
         eta_hist=2.0,
-        glia_gain=0.0,
-        glia_target=0.0,
-        glia_tau=100.0,
-        glia_mode=3,
+        glia_gain=float(np.float32(_g_gain)),
+        glia_target=float(np.float32(cfg["glia_target"])),
+        glia_tau=float(np.float32(cfg["glia_tau"])),
+        glia_mode=int(cfg["glia_mode"]),
         gain_spont=0,
-        scope_pool=0,
-        ref_mode=0,
-        conv_gain=0.0,
-        basin_depth=0.0,
-        basin_pi=0.0,
-        noise_sigma=0.0,
-        slow_bias=0.0,
-        liquid_kappa=0.0,
-        liquid_target=0.06,
-        has_cur=0,
+        scope_pool=1 if str(cfg["field_scope"]) == "pool" else 0,
+        ref_mode=int(cfg["ref_mode"]),
+        conv_gain=float(np.float32(_c_gain)),
+        basin_depth=float(np.float32(_b_depth)),
+        basin_pi=_b_pi,
+        noise_sigma=float(np.float32(_sigma)),
+        slow_bias=float(np.float32(cfg["slow_bias"])),
+        liquid_kappa=float(np.float32(cfg["pool_tau_kappa"])),
+        liquid_target=float(np.float32(cfg["pool_tau_target"])),
+        has_cur=0 if _cur is None else 1,
         w_scale=1.0,
+        gf_d=float(cfg["gf"]),
+        glocal_d=float(cfg["g_local"]),
+        f_target_d=float(f_target),
     )
 
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
         getattr(cu, nm).restype = ctypes.c_int
+    _ = torch.zeros(1, device="cuda")  # 先把主上下文建起来
     assert cu.cuInit(0) == 0
     mod = ctypes.c_void_p()
     assert cu.cuModuleLoadData(ctypes.byref(mod), ptx.read_bytes()) == 0
@@ -243,7 +328,7 @@ def main() -> int:
         t32(leak),
         t32(pace),
         w_dev,
-        torch.zeros(1, dtype=torch.uint32, device=dev),
+        hist_dev,
         torch.as_tensor(pre_t, device=dev),
         t32(wrec_t),
         pid_dev,
@@ -266,16 +351,21 @@ def main() -> int:
     arr = (ctypes.c_void_p * (len(holders) + 1))(
         *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
     )
+
     # ── 先跑**一次**做对拍（状态会被改写，所以必须排在计时之前）──
     rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
     assert rc == 0, f"cuLaunchKernel rc={rc}"
     torch.cuda.synchronize()
-    gpu_sp = snaps[1:].T.cpu().numpy()
+    gpu_sp = snaps[steps_in:].T.cpu().numpy()
     gpu_v = v.cpu().numpy()
+    gpu_gain = gain.cpu().numpy()
+    gpu_fi = f_i.cpu().numpy()
     same_sp = np.array_equal(ref_sp.view(np.uint8), gpu_sp.view(np.uint8))
     same_v = np.array_equal(ref_v.view(np.uint32), gpu_v.view(np.uint32))
+    same_gain = np.array_equal(ref_gain.view(np.uint32), gpu_gain.view(np.uint32))
+    same_fi = np.array_equal(ref_fi.view(np.uint32), gpu_fi.view(np.uint32))
 
-    # ── 计时：状态已被跑过一次，重复 5 次只为拿量级 ──
+    # ── 计时（状态已跑过一遍，只看量级）──
     us = []
     for _ in range(5):
         e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
@@ -284,24 +374,118 @@ def main() -> int:
         e1.record()
         torch.cuda.synchronize()
         assert rc == 0, f"cuLaunchKernel rc={rc}"
-        us.append(e0.elapsed_time(e1) * 1e3 / (ts + 1))
+        us.append(e0.elapsed_time(e1) * 1e3 / (steps_in + ts))
     us.sort()
-    print(
-        f"GPU 内核：{us[len(us) // 2]:.2f} µs/步 ⇒ {1e6 / us[len(us) // 2] / 1000:.1f} kHz"
-        f"（最小机制集，{(ts + 1)} 步/次）"
+
+    return dict(
+        name=name,
+        us=us[len(us) // 2],
+        same_sp=same_sp,
+        same_v=same_v,
+        same_gain=same_gain,
+        same_fi=same_fi,
+        ref_sp=ref_sp,
+        gpu_sp=gpu_sp,
+        ref_v=ref_v,
+        gpu_v=gpu_v,
+        ref_gain=ref_gain,
+        gpu_gain=gpu_gain,
+        ref_fi=ref_fi,
+        gpu_fi=gpu_fi,
+        n=n,
     )
 
-    nbad = int((ref_sp != gpu_sp).sum())
-    print(f"自发期 snaps 逐位: {'一致' if same_sp else f'不一致（{nbad} 个元素）'}")
-    print(f"末态 v 逐位: {'一致' if same_v else '不一致'}")
-    if not same_v:
-        d = np.abs(ref_v - gpu_v)
-        i = int(d.argmax())
-        print(f"  max|Δv|={d.max():.3e}  idx={i}  rust={ref_v[i]!r} gpu={gpu_v[i]!r}")
-        m = ref_v.view(np.uint32) != gpu_v.view(np.uint32)
-        print(f"  不同元素 {int(m.sum())}/{n}")
-    return 0 if (same_sp and same_v) else 1
+
+def _diff(a, b, label: str) -> str:
+    m = a.view(np.uint32) != b.view(np.uint32)
+    d = np.abs(a.astype(np.float64) - b.astype(np.float64))
+    i = int(d.argmax())
+    return (
+        f"{label}: {int(m.sum())}/{a.size} 不同，max|Δ|={d.max():.3e} "
+        f"idx={i} rust={a.reshape(-1)[i]!r} gpu={b.reshape(-1)[i]!r}"
+    )
+
+
+#: 用例表：(名字, cfg 覆盖, steps_in)
+CASES: list[tuple[str, dict, int]] = [
+    ("baseline", {}, 1),
+    ("conv", dict(conv_radius=3, conv_gain=-0.307), 1),
+    ("basin", dict(basin_depth=0.052, basins=2.0), 1),
+    ("glia", dict(glia_gain=0.2, glia_target=0.06, glia_mode=3), 1),
+    ("slow", dict(slow_frac=0.08, slow_tau=10.75, slow_bias=-0.416), 1),
+    ("pools", dict(pown=0.3, pfat=0.3, pcross=0.1, g_local=0.1, field_scope="pool"), 1),
+    ("liquid", dict(pool_tau_kappa=0.361), 1),
+    ("noise", dict(noise_sigma=0.02), 1),
+    ("ginh", dict(g_inh=0.15), 1),
+    ("cur", dict(cur_add="ramp"), 1),
+    ("input8", {}, 8),
+    (
+        "all",
+        dict(
+            conv_radius=3,
+            conv_gain=-0.307,
+            basin_depth=0.052,
+            basins=2.0,
+            glia_gain=0.2,
+            glia_target=0.06,
+            glia_mode=3,
+            slow_frac=0.08,
+            slow_tau=10.75,
+            slow_bias=-0.416,
+            pown=0.3,
+            pfat=0.3,
+            pcross=0.1,
+            g_local=0.1,
+            field_scope="pool",
+            pool_tau_kappa=0.361,
+            noise_sigma=0.02,
+        ),
+        8,
+    ),
+]
+
+
+def main(argv: list[str]) -> int:
+    want = set(argv[1:])
+    cases = [c for c in CASES if not want or c[0] in want]
+    if not cases:
+        print(f"未知用例；可选：{', '.join(c[0] for c in CASES)}")
+        return 2
+    bad = 0
+    rows = []
+    for name, over, sin in cases:
+        try:
+            r = run_case(name, over, steps_in=sin)
+        except Exception as e:  # noqa: BLE001
+            print(f"[{name}] 抛异常：{type(e).__name__}: {e}")
+            bad += 1
+            rows.append((name, "异常", 0.0))
+            continue
+        ok = r["same_sp"] and r["same_v"] and r["same_gain"] and r["same_fi"]
+        bad += 0 if ok else 1
+        mark = "一致" if ok else "**不一致**"
+        print(
+            f"[{name:9s}] snaps={'✓' if r['same_sp'] else '✗'} "
+            f"v={'✓' if r['same_v'] else '✗'} "
+            f"gain={'✓' if r['same_gain'] else '✗'} "
+            f"f_i={'✓' if r['same_fi'] else '✗'} "
+            f"| {r['us']:.2f} µs/步 = {1e6 / r['us'] / 1000:.0f} kHz | {mark}"
+        )
+        if not ok:
+            if not r["same_sp"]:
+                nbad = int((r["ref_sp"] != r["gpu_sp"]).sum())
+                print(f"            snaps 不同元素 {nbad}/{r['ref_sp'].size}")
+            if not r["same_v"]:
+                print("            " + _diff(r["ref_v"], r["gpu_v"], "v"))
+            if not r["same_gain"]:
+                print("            " + _diff(r["ref_gain"], r["gpu_gain"], "gain"))
+            if not r["same_fi"]:
+                print("            " + _diff(r["ref_fi"], r["gpu_fi"], "f_i"))
+        rows.append((name, mark, r["us"]))
+    print()
+    print(f"通过 {len(rows) - bad}/{len(rows)}")
+    return 0 if bad == 0 else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv))

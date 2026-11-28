@@ -620,7 +620,12 @@ unsafe fn neuron_row_avx2(
         }
         if p.liq_k != 0.0 {
             let tgt = if p.liq_t != 0.0 { p.liq_t } else { 1e-6 };
-            sc[k] = (1.0f32 - p.liq_k * (phk_bb[k] - tgt) / tgt).clamp(0.5, 2.0);
+            // **必须先除后乘**：`run_spont` 写的是 `ratio = (phk - tgt)/tgt` 再
+            // `1 - kappa*ratio`；原来这里写成 `kappa*(phk-tgt)/tgt`（先乘后除），
+            // 与通用路径差 1 ulp ⇒ **同一条内核会因为走哪条路径给出不同的数**。
+            // 2026-11-28 由 GPU 对拍（`liquid` 用例：v 有 56/1024 差 1 ulp）发现。
+            let ratio = (phk_bb[k] - tgt) / tgt;
+            sc[k] = (1.0f32 - p.liq_k * ratio).clamp(0.5, 2.0);
         }
     }
     let zero = _mm256_setzero_ps();
