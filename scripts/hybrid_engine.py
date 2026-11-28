@@ -542,6 +542,15 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
     pcross, f_target, ref_mode, t_spont, seed, p_pace, i_pace, hetero_tau[, n_slow, slow_tau]。
     `net` 是 `(w_in, pre, wrec, pid)`；**`w_in` 在内部乘 `scale`**（与 `run_spont` 同处）。
     """
+    # **GPU 通道**（2026-11-28 接线）：覆盖内的配置走 CUDA 内核，其余原样回落。
+    # 覆盖判据只在 `gpu_step._reject()` 一处；`QS_STEP_BACKEND=cpu` 可关掉做对照。
+    try:
+        from scripts import gpu_step
+
+        if gpu_step.covered(net, hist, cfg):
+            return gpu_step.run_epoch(net, hist, cfg, state)
+    except ImportError:  # pragma: no cover - 没有 CUDA/脚本不在时静默回落
+        pass
     if _MODE == "proc":
         return _run_epoch_proc(net, hist, cfg, state, kernel=kernel)
     w_in, pre, wrec, pid = net

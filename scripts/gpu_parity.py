@@ -193,12 +193,22 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         0, w_in.shape[0], (1, steps_in), generator=torch.Generator().manual_seed(7)
     )
 
-    # ── 参考侧：Rust 内核 ──
-    out = HE.run_epoch(net, hist, cfg)
+    # ── 参考侧：**必须显式走 Rust 内核** ──
+    # （`hybrid_engine.run_epoch` 现在默认会把覆盖内的配置转给 GPU，那样就成了自比自）
+    _prev = os.environ.get("QS_STEP_BACKEND")
+    os.environ["QS_STEP_BACKEND"] = "cpu"
+    try:
+        out = HE.run_epoch(net, hist, cfg)
+    finally:
+        if _prev is None:
+            os.environ.pop("QS_STEP_BACKEND", None)
+        else:
+            os.environ["QS_STEP_BACKEND"] = _prev
     ref_sp = out["snaps_sp"]  # (bn, T)
     ref_v = np.array(out["state"]["v"], np.float32)
     ref_fi = np.array(out["f_i"], np.float32)
     ref_gain = np.array(out["state"]["gain"], np.float32)
+    ref_frun = np.float64(out["state"]["f_run"])
 
     # ── GPU ──
     ptx = build_ptx()
@@ -283,12 +293,12 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         glocal=float(np.float32(cfg["g_local"])),
         gf=float(np.float32(cfg["gf"])),
         f_target=f_target,
-        eta_hist=2.0,
+        eta_hist=2.0 if float(cfg.get("eta_gain", -1.0)) < 0.0 else float(cfg["eta_gain"]),
         glia_gain=float(np.float32(_g_gain)),
         glia_target=float(np.float32(cfg["glia_target"])),
         glia_tau=float(np.float32(cfg["glia_tau"])),
         glia_mode=int(cfg["glia_mode"]),
-        gain_spont=0,
+        gain_spont=1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
         scope_pool=1 if str(cfg["field_scope"]) == "pool" else 0,
         ref_mode=int(cfg["ref_mode"]),
         conv_gain=float(np.float32(_c_gain)),
@@ -304,6 +314,10 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         glocal_d=float(cfg["g_local"]),
         f_target_d=float(f_target),
     )
+
+    # **仅供剖析**：`_kp_over` 可以覆盖 K 的任意字段（对拍时不要用）
+    for _k, _v in (cfg.get("_kp_over") or {}).items():
+        setattr(kp, _k, _v)
 
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
@@ -359,11 +373,15 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     gpu_sp = snaps[steps_in:].T.cpu().numpy()
     gpu_v = v.cpu().numpy()
     gpu_gain = gain.cpu().numpy()
+    gpu_frun = np.float64(f_run.item())
     gpu_fi = f_i.cpu().numpy()
     same_sp = np.array_equal(ref_sp.view(np.uint8), gpu_sp.view(np.uint8))
     same_v = np.array_equal(ref_v.view(np.uint32), gpu_v.view(np.uint32))
     same_gain = np.array_equal(ref_gain.view(np.uint32), gpu_gain.view(np.uint32))
     same_fi = np.array_equal(ref_fi.view(np.uint32), gpu_fi.view(np.uint32))
+    same_fr = np.array_equal(
+        np.array([ref_frun]).view(np.uint64), np.array([gpu_frun]).view(np.uint64)
+    )
 
     # ── 计时（状态已跑过一遍，只看量级）──
     us = []
@@ -384,6 +402,9 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         same_v=same_v,
         same_gain=same_gain,
         same_fi=same_fi,
+        same_fr=same_fr,
+        ref_frun=ref_frun,
+        gpu_frun=gpu_frun,
         ref_sp=ref_sp,
         gpu_sp=gpu_sp,
         ref_v=ref_v,
@@ -410,8 +431,10 @@ def _diff(a, b, label: str) -> str:
 CASES: list[tuple[str, dict, int]] = [
     ("baseline", {}, 1),
     ("conv", dict(conv_radius=3, conv_gain=-0.307), 1),
+    ("conv_r5", dict(conv_radius=5, conv_gain=-0.307), 1),  # k2=11 ⇒ 走通用回绕循环
     ("basin", dict(basin_depth=0.052, basins=2.0), 1),
     ("glia", dict(glia_gain=0.2, glia_target=0.06, glia_mode=3), 1),
+    ("glia1", dict(glia_gain=0.2, glia_target=0.06, glia_mode=1), 1),
     ("slow", dict(slow_frac=0.08, slow_tau=10.75, slow_bias=-0.416), 1),
     ("pools", dict(pown=0.3, pfat=0.3, pcross=0.1, g_local=0.1, field_scope="pool"), 1),
     ("liquid", dict(pool_tau_kappa=0.361), 1),
@@ -419,6 +442,7 @@ CASES: list[tuple[str, dict, int]] = [
     ("ginh", dict(g_inh=0.15), 1),
     ("cur", dict(cur_add="ramp"), 1),
     ("input8", {}, 8),
+    ("eta2", dict(eta_gain=2.0), 1),  # gain_spont=1：自发期也更新 f_i/增益
     (
         "all",
         dict(
@@ -461,7 +485,7 @@ def main(argv: list[str]) -> int:
             bad += 1
             rows.append((name, "异常", 0.0))
             continue
-        ok = r["same_sp"] and r["same_v"] and r["same_gain"] and r["same_fi"]
+        ok = r["same_sp"] and r["same_v"] and r["same_gain"] and r["same_fi"] and r["same_fr"]
         bad += 0 if ok else 1
         mark = "一致" if ok else "**不一致**"
         print(
@@ -469,6 +493,7 @@ def main(argv: list[str]) -> int:
             f"v={'✓' if r['same_v'] else '✗'} "
             f"gain={'✓' if r['same_gain'] else '✗'} "
             f"f_i={'✓' if r['same_fi'] else '✗'} "
+            f"f_run={'✓' if r['same_fr'] else '✗'} "
             f"| {r['us']:.2f} µs/步 = {1e6 / r['us'] / 1000:.0f} kHz | {mark}"
         )
         if not ok:
@@ -481,6 +506,8 @@ def main(argv: list[str]) -> int:
                 print("            " + _diff(r["ref_gain"], r["gpu_gain"], "gain"))
             if not r["same_fi"]:
                 print("            " + _diff(r["ref_fi"], r["gpu_fi"], "f_i"))
+            if not r["same_fr"]:
+                print(f"            f_run: rust={r['ref_frun']!r} gpu={r['gpu_frun']!r}")
         rows.append((name, mark, r["us"]))
     print()
     print(f"通过 {len(rows) - bad}/{len(rows)}")

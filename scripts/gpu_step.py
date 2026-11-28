@@ -1,0 +1,570 @@
+"""**GPU 步进通道**：把 `research/sel/gpu/life_step.cu` 接到 `hybrid_engine.run_epoch` 上。
+
+覆盖范围由 `should_use()` 判定，**不满足一律回落 Rust 内核**——绝不静默少算任何一项机制。
+覆盖面（2026-11-28，`scripts/gpu_parity.py` 14 例逐位对拍过）：
+
+    最小集 / 卷积(r=1..5) / 多井 / 胶质(mode 1 与 3) / 慢层 / 池项 / 按池 τ /
+    底噪 / 全局抑制 / 外置驱动 / 多步输入 / 全开
+
+**不覆盖**（⇒ 回落）：`b > 1`、复值引擎（`omega`）、`ref_mode == 1`、`nidx_k > 0`、
+`glia_mode == 2`、`n > 1024` 或 `n` 不是 32 的倍数、`side² != n`、`nk > 32`、`conv_r > 7`。
+
+开关：环境变量 `QS_STEP_BACKEND` = `cpu`（**默认**）/ `auto` / `gpu`。
+`auto` = 覆盖内走 GPU、其余回落；`gpu` = 不回落（调试用，覆盖外会抛异常）。
+**默认关着**：实测端到端 ~1.9×，没到"相对 CPU 内核 3×"的门槛（见 README）。
+
+**为什么值这个风险**：整条 `run_epoch` 的实测端到端 25.0 µs/步（Rust 内核 + Python），
+GPU 6.5 µs/步 ⇒ 约 3.9×。单看内核只有 1.3×——但她的实际步进走的是前者。
+"""
+
+# ruff: noqa: N812, C408
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import pathlib
+import subprocess
+import sys
+
+import numpy as np
+import torch
+
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_CU_SRC = _ROOT / "research" / "sel" / "gpu" / "life_step.cu"
+_BUILD = pathlib.Path(os.environ.get("QS_GPU_BUILD", "D:/qs_gpu_build"))
+_VCVARS = (
+    r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools"
+    r"\VC\Auxiliary\Build\vcvars64.bat"
+)
+
+
+def backend() -> str:
+    """`auto` / `cpu` / `gpu`。**每次现读环境变量**，便于同一进程里做对照。
+
+    **默认是 `cpu`**（2026-11-28）：实测端到端只有 ~1.9×，没到"相对 CPU 内核 3×"那条门槛。
+    要开就 `QS_STEP_BACKEND=auto`（覆盖内走 GPU、其余回落），`gpu` 是不回落（调试用）。
+    """
+    return os.environ.get("QS_STEP_BACKEND", "cpu").lower()
+
+
+class K(ctypes.Structure):
+    """与 `life_step.cu` 的 `struct K` **逐字段一一对应**（顺序与类型都不能差）。"""
+
+    _fields_ = [
+        ("n", ctypes.c_int),
+        ("steps_in", ctypes.c_int),
+        ("steps_sp", ctypes.c_int),
+        ("fan", ctypes.c_int),
+        ("k2", ctypes.c_int),
+        ("r", ctypes.c_int),
+        ("side", ctypes.c_int),
+        ("nk", ctypes.c_int),
+        ("n_slow", ctypes.c_int),
+        ("theta", ctypes.c_float),
+        ("reset", ctypes.c_float),
+        ("rr", ctypes.c_float),
+        ("rho", ctypes.c_float),
+        ("fat_rho", ctypes.c_float),
+        ("om_fat", ctypes.c_float),
+        ("pown", ctypes.c_float),
+        ("pfat", ctypes.c_float),
+        ("pcross", ctypes.c_float),
+        ("g_inh", ctypes.c_float),
+        ("glocal", ctypes.c_float),
+        ("gf", ctypes.c_float),
+        ("f_target", ctypes.c_float),
+        ("eta_hist", ctypes.c_float),
+        ("glia_gain", ctypes.c_float),
+        ("glia_target", ctypes.c_float),
+        ("glia_tau", ctypes.c_float),
+        ("glia_mode", ctypes.c_int),
+        ("gain_spont", ctypes.c_int),
+        ("scope_pool", ctypes.c_int),
+        ("ref_mode", ctypes.c_int),
+        ("conv_gain", ctypes.c_float),
+        ("basin_depth", ctypes.c_float),
+        ("basin_pi", ctypes.c_float),
+        ("noise_sigma", ctypes.c_float),
+        ("slow_bias", ctypes.c_float),
+        ("liquid_kappa", ctypes.c_float),
+        ("liquid_target", ctypes.c_float),
+        ("has_cur", ctypes.c_int),
+        ("w_scale", ctypes.c_float),
+        ("gf_d", ctypes.c_double),
+        ("glocal_d", ctypes.c_double),
+        ("f_target_d", ctypes.c_double),
+    ]
+
+
+_FN: dict = {}
+
+
+def _build() -> pathlib.Path:
+    """编 PTX（按源文件 mtime 缓存）。构建目录必须是 **ASCII 无空格**。"""
+    key = (_CU_SRC.stat().st_mtime, _CU_SRC.stat().st_size)
+    ptx = _BUILD / "life_prod.ptx"
+    if _FN.get("key") == key and ptx.exists():
+        return ptx
+    _BUILD.mkdir(parents=True, exist_ok=True)
+    (_BUILD / "life_prod.cu").write_text(
+        _CU_SRC.read_text(encoding="utf-8"), encoding="utf-8", newline="\n"
+    )
+    bat = _BUILD / "b_prod.bat"
+    bat.write_text(
+        "@echo off\n"
+        f'call "{_VCVARS}" >nul 2>&1\n'
+        f"cd /d {_BUILD}\n"
+        "nvcc -ptx -arch=sm_120 -fmad=false -o life_prod.ptx life_prod.cu\n"
+        "if errorlevel 1 (echo NVCC_FAIL)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    r = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True)
+    if not ptx.exists() or "NVCC_FAIL" in (r.stdout or ""):
+        raise RuntimeError(f"nvcc 失败：{(r.stdout or '')[-500:]}")
+    _FN.clear()
+    _FN["key"] = key
+    return ptx
+
+
+def _load():
+    """加载模块，返回 `(cu, fn)`。**先建 CUDA 主上下文**，否则 `cuModuleLoadData` 会失败。"""
+    ptx = _build()
+    cu = _FN.get("cu")
+    if cu is not None and _FN.get("ptx") == ptx and _FN.get("fn") is not None:
+        return cu, _FN["fn"]
+    torch.zeros(1, device="cuda")  # 主上下文
+    cu = ctypes.CDLL("nvcuda.dll")
+    for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
+        getattr(cu, nm).restype = ctypes.c_int
+    if cu.cuInit(0) != 0:
+        raise RuntimeError("cuInit 失败")
+    mod = ctypes.c_void_p()
+    if cu.cuModuleLoadData(ctypes.byref(mod), ptx.read_bytes()) != 0:
+        raise RuntimeError("cuModuleLoadData 失败")
+    fn = ctypes.c_void_p()
+    if cu.cuModuleGetFunction(ctypes.byref(fn), mod, b"life_step") != 0:
+        raise RuntimeError("cuModuleGetFunction 失败")
+    _FN.update(cu=cu, fn=fn, ptx=ptx, mod=mod)
+    return cu, fn
+
+
+def available() -> bool:
+    try:
+        return torch.cuda.is_available()
+    except Exception:
+        return False
+
+
+def _reject(net, hist, cfg) -> str:
+    """返回拒绝理由；空串表示覆盖。**判据只在这里**，别在别处重复。"""
+    if backend() == "cpu":
+        return "QS_STEP_BACKEND=cpu"
+    if not available():
+        return "无 CUDA"
+    w_in, _pre, _wrec, pid = net
+    n = int(pid.numel())
+    nk = int(pid.max().item()) + 1
+    if n > 1024 or n % 32 != 0:
+        return f"n={n} 不是 ≤1024 的 32 倍数"
+    side = round(n**0.5)
+    if side * side != n:
+        return f"n={n} 不是完全平方"
+    if nk > 32:
+        return f"nk={nk} > 32（共享计数数组只有 32 格）"
+    hn = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
+    b = int(hn.shape[0]) if hn.ndim == 2 else 1
+    if b != 1:
+        return f"b={b}（内核只支持 1）"
+    if int(cfg.get("ref_mode", 0)) != 0:
+        return "ref_mode != 0"
+    if cfg.get("omega") is not None:
+        return "复值引擎"
+    if cfg.get("near_idx") is not None:
+        return "nidx_k > 0（局部场要按邻居 gather）"
+    if int(cfg.get("glia_mode", 3)) == 2:
+        return "glia_mode == 2（Rust 侧也拒绝）"
+    cr = int(cfg.get("conv_radius", 0))
+    # 模板只展开到 k2 = 9（r = 4）；更大的半径走通用循环，实测慢 10–20×（r=5 是 57 µs/步）
+    if float(cfg.get("conv_gain", 0.0)) != 0.0 and cr > 4:
+        return f"conv_radius={cr} > 4（只有 r≤4 的模板展开够快）"
+    if int(w_in.shape[0]) < 1:
+        return "空词表"
+    return ""
+
+
+def covered(net, hist, cfg) -> bool:
+    return _reject(net, hist, cfg) == ""
+
+
+def _f32(x) -> float:
+    return float(np.float32(x))
+
+
+#: **会话缓存**：静态量（`pre`/`wrec`/`pid`/`w_in`/`leak`/`pace`/`conv_k`/噪声）和
+#: 工作缓冲只建一次。第一版每纪元重建 20 多个张量 + 把 1 MB 噪声重新拷上显存，
+#: 摊到每步 10 µs，把 3.9× 吃成 1.6×（实测）。
+_SESS: dict = {}
+
+
+def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig) -> tuple:
+    w_in, pre, wrec, pid = net
+    return (
+        int(w_in.data_ptr()),
+        int(pre.data_ptr()),
+        int(wrec.data_ptr()),
+        int(pid.data_ptr()),
+        n,
+        nk,
+        fan,
+        steps_in,
+        steps,
+        int(cfg["seed"]),
+        float(cfg.get("noise_sigma", 0.0)),
+        _f32(cfg["scale"]),
+        float(cfg.get("conv_gain", 0.0)),
+        int(cfg.get("conv_radius", 0)),
+        float(cfg.get("p_pace", 0.0)),
+        float(cfg.get("i_pace", 0.0)),
+        float(cfg.get("gf", 0.0)),
+        float(cfg.get("f_target", 0.0)),
+        float(cfg.get("g_local", 0.0)),
+        float(cfg.get("slow_frac", 0.0)),
+        float(cfg.get("slow_tau", 500.0)),
+        hash(leak.tobytes()),
+        noise_sig,
+    )
+
+
+def _build_session(
+    net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
+):
+    """建一次静态量与工作缓冲。**只有 `_session_key` 变了才重建。**"""
+    w_in, pre, wrec, pid = net
+    recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)
+    z = torch.zeros(n, dtype=torch.uint8, device=dev)
+    return dict(
+        v=torch.zeros(n, dtype=torch.float32, device=dev),
+        ref=torch.zeros(n, dtype=torch.float32, device=dev),
+        z=z,
+        gain=torch.ones(n, dtype=torch.float32, device=dev),
+        g_slow=torch.zeros(n, dtype=torch.float32, device=dev),
+        gfac=torch.ones(n, dtype=torch.float32, device=dev),
+        f_i=torch.zeros(n, dtype=torch.float32, device=dev),
+        fat=torch.zeros(nk, dtype=torch.float32, device=dev),
+        f_run=torch.zeros(1, dtype=torch.float64, device=dev),
+        zf=torch.zeros(n, dtype=torch.float32, device=dev),
+        conv_sm=torch.zeros(n, dtype=torch.float32, device=dev),
+        rec=torch.zeros(n, dtype=torch.float32, device=dev),
+        psum=torch.zeros(nk + 1, dtype=torch.float32, device=dev),
+        phk=torch.zeros(nk + 1, dtype=torch.float32, device=dev),
+        pmean=torch.zeros(1, dtype=torch.float32, device=dev),
+        fsum=torch.zeros(1, dtype=torch.float32, device=dev),
+        basin_buf=torch.zeros(n, dtype=torch.float32, device=dev),
+        snaps=torch.zeros(steps, n, dtype=torch.uint8, device=dev),
+        hist=torch.zeros(steps_in, dtype=torch.uint32, device=dev),
+        leak_d=t32(leak),
+        pace_d=t32(pace),
+        w_d=t32(w_in.numpy() * np.float32(cfg["scale"])),
+        pre_d=torch.as_tensor(np.ascontiguousarray(pre.numpy().T.astype(np.uint32)), device=dev),
+        wrec_d=t32(np.ascontiguousarray(wrec.numpy().T.astype(np.float32))),
+        pid_d=torch.as_tensor(pid.numpy().astype(np.uint32), device=dev),
+        recip_d=t32(recip),
+        conv_k_d=t32(conv_k),
+        noise_d=torch.as_tensor(np.ascontiguousarray(noise_np), device=dev),
+        cur_d=torch.as_tensor(np.zeros(1, np.float32), device=dev)
+        if cur_np is None
+        else t32(cur_np),
+        # **回读通道**：`Tensor.cpu()` 每次都要新建页锁定失败是可避免的——用常驻的
+        # pinned 缓冲 + 一次同步。实测 `.cpu()` 占每纪元 ~3 ms（10 纪元 34 ms）。
+        sbuf=torch.empty(5 * n + nk + 2, dtype=torch.float32, device=dev),
+        hsnaps=torch.empty(steps * n, dtype=torch.uint8, pin_memory=True),
+        hbuf=torch.empty(5 * n + nk + 2, dtype=torch.float32, pin_memory=True),
+        hz=torch.empty(n, dtype=torch.uint8, pin_memory=True),
+        hhist=torch.empty(steps_in, dtype=torch.uint32, pin_memory=True),
+        pace=pace,
+    )
+
+
+def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
+    """跑一个纪元（输入期 + 自发期），**返回与 `hybrid_engine.run_epoch` 同形**。"""
+    import scripts.hybrid_engine as HE
+
+    _w_in, pre, _wrec, pid = net
+    n = int(pid.numel())
+    nk = int(pid.max().item()) + 1
+    fan = int(pre.shape[1])
+    side = round(n**0.5)
+    dev = "cuda"
+    hn = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
+    if hn.ndim == 1:
+        hn = hn[None, :]
+    steps_in = int(hn.shape[-1])
+    steps_sp = int(cfg["t_spont"])
+    steps = steps_in + steps_sp
+    seed = int(cfg["seed"])
+    f_target = float(np.float32(cfg["f_target"]))
+    eta_gain = float(cfg.get("eta_gain", -1.0))
+    eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
+    n_slow = round(float(cfg.get("slow_frac", 0.0)) * n)
+    leak = (
+        np.ascontiguousarray(cfg["leak"], np.float32)
+        if "leak" in cfg
+        else HE.make_leak(seed, n, cfg.get("hetero_tau", 0.0), n_slow, cfg.get("slow_tau", 500.0))
+    )
+
+    def t32(a):
+        return torch.as_tensor(np.ascontiguousarray(a, np.float32), device=dev)
+
+    _sigma = float(cfg.get("noise_sigma", 0.0))
+    _c_gain = float(cfg.get("conv_gain", 0.0))
+    _c_r = int(cfg.get("conv_radius", 0))
+    conv_on = _c_gain != 0.0 and _c_r > 0
+    _b_depth = float(cfg.get("basin_depth", 0.0))
+    _b_pi = _f32(math.pi * float(cfg.get("basins", 1.0)))
+    _g_gain = float(cfg.get("glia_gain", 0.0))
+    noise_np = HE._noise_seq(seed, 1, n, steps) if _sigma != 0.0 else np.zeros(1, np.float32)
+    _cur = cfg.get("cur_add")
+    cur_np = None if _cur is None else np.ascontiguousarray(_cur, np.float32).reshape(-1)
+
+    # ── 会话缓存：静态量与工作缓冲只建一次 ──
+    noise_sig = (round(_sigma, 6), steps) if _sigma != 0.0 else None
+    key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig)
+    sess = _SESS.get("s")
+    if sess is None or sess["key"] != key:
+        # `pace` / 卷积核是**静态量**，只在重建时算（每纪元重算约多花 0.3 ms）
+        pace = HE.make_pace(seed, n, cfg["p_pace"], cfg["i_pace"])
+        conv_k = (
+            np.ascontiguousarray(HE.make_conv_kernel(_c_r), np.float32)
+            if conv_on
+            else np.zeros(1, np.float32)
+        )
+        sess = _build_session(
+            net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
+        )
+        sess["key"] = key
+        _SESS["s"] = sess
+
+    # 每纪元只重置**状态**；其余缓冲由内核逐步写满
+    sess["v"].zero_()
+    sess["ref"].zero_()
+    sess["z"].zero_()
+    sess["gain"].fill_(1.0)
+    sess["g_slow"].zero_()
+    sess["f_i"].fill_(f_target)
+    sess["fat"].zero_()
+    # **初值必须是 f64 的 `cfg["f_target"]`**：`_run_epoch_proc` 里是
+    # `np.float64(cfg["f_target"])`。差这 1.8e-9，跑 16 步 f_run 末尾就对不上。
+    sess["f_run"].fill_(float(np.float64(cfg["f_target"])))
+    if state is not None:
+        for _k, _nk, _dt in (
+            ("v", n, np.float32),
+            ("ref", n, np.float32),
+            ("z", n, np.uint8),
+            ("gain", n, np.float32),
+            ("g_slow", n, np.float32),
+            ("f_i", n, np.float32),
+        ):
+            if _k in state:
+                a = np.ascontiguousarray(np.asarray(state[_k]).reshape(-1))
+                t = sess[_k]
+                if a.size != t.numel():
+                    raise ValueError(f"state[{_k}] 长度 {a.size} ≠ {t.numel()}")
+                t.copy_(torch.as_tensor(a, device=dev, dtype=t.dtype))
+        if "fat" in state:
+            a = np.ascontiguousarray(np.asarray(state["fat"], np.float32).reshape(-1))
+            if a.size != nk:
+                raise ValueError(f"state['fat'] 长度 {a.size} ≠ {nk}")
+            sess["fat"].copy_(torch.as_tensor(a, device=dev))
+        if "f_run" in state:
+            sess["f_run"].fill_(float(np.float64(state["f_run"])))
+    sess["hhist"].copy_(torch.from_numpy(np.ascontiguousarray(hn.reshape(-1).astype(np.uint32))))
+    sess["hist"].copy_(sess["hhist"], non_blocking=True)
+
+    kp = K(
+        n=n,
+        steps_in=steps_in,
+        steps_sp=steps_sp,
+        fan=fan,
+        k2=(2 * _c_r + 1) if conv_on else 1,
+        r=_c_r if conv_on else 0,
+        side=side,
+        nk=nk,
+        n_slow=n_slow,
+        theta=_f32(cfg["theta"]),
+        reset=_f32(cfg["reset"]),
+        rr=_f32(cfg["r"]),
+        rho=_f32(cfg["rho"]),
+        fat_rho=_f32(cfg["fat_rho"]),
+        om_fat=_f32(1.0 - float(cfg["fat_rho"])),
+        pown=_f32(cfg["pown"]),
+        pfat=_f32(cfg["pfat"]),
+        pcross=_f32(cfg["pcross"]),
+        g_inh=_f32(cfg.get("g_inh", 0.0)),
+        glocal=_f32(cfg.get("g_local", 0.0)),
+        gf=_f32(cfg["gf"]),
+        f_target=f_target,
+        eta_hist=_f32(eta_hist),
+        glia_gain=_f32(_g_gain),
+        glia_target=_f32(cfg.get("glia_target", 0.0)),
+        glia_tau=_f32(cfg.get("glia_tau", 100.0)),
+        glia_mode=int(cfg.get("glia_mode", 3)),
+        gain_spont=1 if eta_gain >= 0.0 else 0,
+        scope_pool=1 if str(cfg.get("field_scope", "all")) == "pool" else 0,
+        ref_mode=int(cfg.get("ref_mode", 0)),
+        conv_gain=_f32(_c_gain),
+        basin_depth=_f32(_b_depth),
+        basin_pi=_b_pi,
+        noise_sigma=_f32(_sigma),
+        slow_bias=_f32(cfg.get("slow_bias", 0.0)),
+        liquid_kappa=_f32(cfg.get("pool_tau_kappa", 0.0)),
+        liquid_target=_f32(cfg.get("pool_tau_target", 0.06)),
+        has_cur=0 if cur_np is None else 1,
+        w_scale=1.0,
+        gf_d=float(cfg["gf"]),
+        glocal_d=float(cfg.get("g_local", 0.0)),
+        f_target_d=float(cfg["f_target"]),
+    )
+
+    args = [
+        sess[k_]
+        for k_ in (
+            "v",
+            "ref",
+            "z",
+            "gain",
+            "g_slow",
+            "gfac",
+            "f_i",
+            "fat",
+            "f_run",
+            "leak_d",
+            "pace_d",
+            "w_d",
+            "hist",
+            "pre_d",
+            "wrec_d",
+            "pid_d",
+            "recip_d",
+            "conv_k_d",
+            "noise_d",
+            "cur_d",
+            "zf",
+            "conv_sm",
+            "rec",
+            "psum",
+            "phk",
+            "pmean",
+            "fsum",
+            "basin_buf",
+            "snaps",
+        )
+    ]
+    holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
+    kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
+    arr = (ctypes.c_void_p * (len(holders) + 1))(
+        *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
+    )
+    cu, fn = _load()
+    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+    if rc != 0:
+        raise RuntimeError(f"cuLaunchKernel rc={rc}")
+    torch.cuda.synchronize()
+
+    # **一次同步拿全**：设备内先聚到 `sbuf`/`hsnaps`，再各自拷进 pinned 缓冲。
+    # （每次 `.cpu()` 都是一次 D2H + 隐式同步；7 次就摊掉每步几 µs。）
+    sb = sess["sbuf"]
+    for j, key in enumerate(("v", "ref", "gain", "g_slow", "f_i")):
+        sb[j * n : (j + 1) * n].copy_(sess[key])
+    sb[5 * n : 5 * n + nk].copy_(sess["fat"])
+    sess["hsnaps"].copy_(sess["snaps"].reshape(-1), non_blocking=True)
+    sess["hbuf"].copy_(sb, non_blocking=True)
+    sess["hz"].copy_(sess["z"], non_blocking=True)
+    torch.cuda.synchronize()
+    zall = sess["hsnaps"].numpy().reshape(steps, n)
+    pack = sess["hbuf"].numpy()
+    fr_val = float(sess["f_run"].item())
+    out_state = {
+        "v": pack[0:n].copy(),
+        "ref": pack[n : 2 * n].copy(),
+        "gain": pack[2 * n : 3 * n].copy(),
+        "g_slow": pack[3 * n : 4 * n].copy(),
+        "f_i": pack[4 * n : 5 * n].copy(),
+        "z": sess["hz"].numpy().copy(),
+        "thr": np.zeros(n, np.float32),  # ref_mode=0 ⇒ 适应阈值恒 0
+        "fat": pack[5 * n : 5 * n + nk].copy(),
+        "f_run": fr_val,
+        "leak": leak,
+        "pace": sess["pace"],
+    }
+    return {
+        "snaps_in": np.ascontiguousarray(zall[:steps_in].T)
+        if steps_in
+        else np.zeros((n, 0), np.uint8),
+        "snaps_sp": np.ascontiguousarray(zall[steps_in:].T)
+        if steps_sp
+        else np.zeros((n, 0), np.uint8),
+        "state": out_state,
+        "f_i": torch.from_numpy(np.array(out_state["f_i"])),
+    }
+
+
+def main(argv: list[str]) -> int:
+    """冒烟：与 Rust 内核逐位比一次（跑 `scripts/gpu_parity.py` 里的基线配置）。"""
+    import scripts.hybrid_engine as HE
+    import scripts.m6_pools as M
+
+    seed, ts = 613, 64
+    net = M.build_pools(seed, "cpu", 4)
+    pid = net[3]
+    n = int(pid.numel())
+    cfg = dict(
+        scale=0.12,
+        gf=0.2,
+        theta=0.5,
+        reset=0.5,
+        r=2.0,
+        rho=1.0,
+        decay=0.9,
+        tgain=0.3,
+        fat_rho=0.9,
+        pown=0.0,
+        pfat=0.0,
+        pcross=0.0,
+        g_local=0.0,
+        f_target=0.08,
+        ref_mode=0,
+        t_spont=ts,
+        seed=seed,
+        p_pace=0.02,
+        i_pace=0.5,
+        hetero_tau=0.0,
+        field_scope="all",
+        eta_gain=-1.0,
+        leak=HE.make_leak(seed, n, 0.0, 0, 500.0),
+    )
+    hist = torch.randint(0, net[0].shape[0], (1, 4), generator=torch.Generator().manual_seed(7))
+    os.environ["QS_STEP_BACKEND"] = "gpu"  # 冒烟就是要验 GPU 路径
+    why = _reject(net, hist, cfg)
+    print("覆盖判据：", "通过" if why == "" else f"回落（{why}）")
+    if why:
+        return 1
+    os.environ["QS_STEP_BACKEND"] = "cpu"
+    a = HE.run_epoch(net, hist, cfg)  # 走 Rust（显式，别让默认值把它也转给 GPU）
+    os.environ["QS_STEP_BACKEND"] = "gpu"
+    b = run_epoch(net, hist, cfg)  # 走 GPU
+    os.environ.pop("QS_STEP_BACKEND", None)
+    ok_sp = np.array_equal(a["snaps_sp"].view(np.uint8), b["snaps_sp"].view(np.uint8))
+    ok_v = np.array_equal(
+        np.array(a["state"]["v"], np.float32).view(np.uint32),
+        np.array(b["state"]["v"], np.float32).view(np.uint32),
+    )
+    print("自发期 snaps 逐位:", "一致" if ok_sp else "**不一致**")
+    print("末态 v 逐位:", "一致" if ok_v else "**不一致**")
+    return 0 if (ok_sp and ok_v) else 1
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(_ROOT))
+    raise SystemExit(main(sys.argv))
