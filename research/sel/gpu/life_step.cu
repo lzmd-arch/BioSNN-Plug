@@ -436,7 +436,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
             if (k.noise_sigma != 0.0f)
                 nv = __fadd_rn(nv, __fmul_rn(k.noise_sigma, lnoise));
-            const float fresh = (__fdiv_rn(__fsub_rn(nv, k.theta), k.theta) > 0.0f) ? 1.0f : 0.0f;
+            // **把除法的符号换成比较**：GPU 没有硬件除法，`__fdiv_rn` 是 10–20 条指令，
+            // 而这一步每线程每步都要做。除数 `theta > 0` ⇒ 商的符号就是 `nv - theta` 的符号
+            // （只要不下溢；我们的量级 1e-6 以上、theta≈0.5，不可能下溢）⇒ **逐位等价**。
+            const float fresh = (nv > k.theta) ? 1.0f : 0.0f;
             const float nz = (lrc > 0.0f) ? 0.0f : fresh;
             float rcn = __fsub_rn(__fadd_rn(lrc, __fmul_rn(k.rr, nz)), k.rho);
             rrc = fminf(fmaxf(rcn, 0.0f), k.rr);
