@@ -1793,3 +1793,24 @@ v23 已经这么做了）⇒ 归约顺序无关紧要，逐位成立。按一步
 L1 carveout、状态回 L2（搬寄存器只省 6%）、以及链上任意单个 load。
 **剩下的 7000 周期必须靠计数器的 stall 归因**，而 `ncu` 被 `ERR_NVGPUCTRPERM` 挡着。
 非管理员写不了 `HKLM`（实测 `Requested registry access is not allowed`），这一步只能提权做。
+
+## v34：逐池量搬进共享内存（小胜）；ncu 的坑记清楚（2026-11-29）
+
+**拿到**：`phk`/`fat`/`pmean`/`fsum` 从**全局**搬到**共享内存**。线程 0 每步写、其余 1023 个
+线程跨屏障读，全局版每次都要回 L2（~350 周期），而且就在神经元的关键路径上。
+`all` 4.60 → **4.55 µs/步（220 kHz）**，对 Rust **1.82×**，端到端 **3.24×**。
+15/15 + 43/43（auto）+ 43/43（cpu）+ 冒烟三档全绿。
+
+**ncu 这条路的全部事实（省得下次重踩）**：
+
+1. **非管理员拿不到性能计数器**（`ERR_NVGPUCTRPERM`）。`HKLM\SOFTWARE\NVIDIA Corporation\
+   Global\NVTweak :: RmProfilingAdminOnly = 0` 在这版驱动上**重启后仍无效**（值确认写进去了）。
+2. **提权后能采**：实测 `Profiling "life_step": 16 passes` 跑完，说明采集面没问题。
+3. **卡在报告生成**：采完之后 ncu 会挂很久；中断（`^C`）留下的是**不完整的 zstd 帧**
+   （文件头 `28 b5 2f fd`），`ncu --import` 自己报 "not an Nsight Compute profiler report"。
+4. ⇒ 下次要么**只采一个 section**（`WarpStateStats`，遍数 16→~4）并等它自己结束，
+   要么直接把报告导出到**没有多余后缀**的路径（这次因为多打一个 `z`，找了两轮才看见文件）。
+
+**没解决的那件事**：一步 ~13000 个周期里还有约 7000 没归因。
+七个假设已被逐一否掉（屏障、共享原子、卷积 load 批量、L1 carveout、状态回全局、
+链上任意单个 load、逐池量走全局）。**再往下必须靠 stall 归因，不能再靠猜。**

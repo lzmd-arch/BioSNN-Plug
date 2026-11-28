@@ -112,6 +112,13 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // `f_run` 是 f64、`gf/glocal/f_target` 也是 f64 ⇒ `gf*(f_run/f_target)` 是一次
     // **双精度除法**。1024 个线程各算一遍等于把一步拖慢一倍（实测 2.84 → 5.52 µs）。
     // 所以只让 0 号线程算，结果放共享内存；`is_in` 是整块一致的，这个值本就逐线程相同。
+    // **逐池量走共享内存**：线程 0 每步算完 `phk/fat/pmean/fsum` 后，其余 1023 个线程要
+    // 跨屏障读它们。原来是**全局**数组 ⇒ 线程 0 的写把 L1 行作废，别人读要回 L2（~350 周期），
+    // 而它们正好在神经元的关键路径上。搬进共享只要 ~30 周期。
+    __shared__ float s_phk[33];   // nk ≤ 32，多一格存 phi_g
+    __shared__ float s_fat[32];
+    __shared__ float s_pmean;
+    __shared__ float s_fsum;
     __shared__ float s_field_sh;
     __shared__ float s_local_sh;
     // 卷积的源（z 的 f32 版）搬到共享内存：32 宽的环面上，同一条 warp 的 32 条 lane
@@ -198,26 +205,30 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             for (int q = 0; q < k.nk; ++q) psum[q] = __int2float_rn(sp[q]);
             float acc = 0.0f;
             for (int q = 0; q < k.nk; ++q) {
-                phk[q] = __fmul_rn(psum[q], recip[q]);
-                acc = __fadd_rn(acc, phk[q]);
+                s_phk[q] = __fmul_rn(psum[q], recip[q]);
+                acc = __fadd_rn(acc, s_phk[q]);
             }
             if (k.pfat > 0.0f || k.pcross > 0.0f)
                 for (int q = 0; q < k.nk; ++q)
-                    fat[q] = __fadd_rn(__fmul_rn(k.fat_rho, fat[q]),
-                                       __fmul_rn(k.om_fat, phk[q]));
+                    s_fat[q] = __fadd_rn(__fmul_rn(k.fat_rho, fat[q]),
+                                         __fmul_rn(k.om_fat, s_phk[q]));
+            else
+                for (int q = 0; q < k.nk; ++q) s_fat[q] = fat[q];
             float s2 = 0.0f;
-            for (int q = 0; q < k.nk; ++q) s2 = __fadd_rn(s2, phk[q]);
-            pmean[0] = __fmul_rn(s2, 1.0f / (float)k.nk);
+            for (int q = 0; q < k.nk; ++q) s2 = __fadd_rn(s2, s_phk[q]);
+            s_pmean = __fmul_rn(s2, 1.0f / (float)k.nk);
             float s3 = 0.0f;
-            for (int q = 0; q < k.nk; ++q) s3 = __fadd_rn(s3, fat[q]);
-            fsum[0] = s3;
+            for (int q = 0; q < k.nk; ++q) s3 = __fadd_rn(s3, s_fat[q]);
+            s_fsum = s3;
+            // 全局那份仍然写回（`state["fat"]` 要带回来）
+            for (int q = 0; q < k.nk; ++q) fat[q] = s_fat[q];
             float pg;
             if (k.n_slow > 0) {
                 pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
             } else {
                 pg = __fmul_rn(acc, 1.0f / (float)k.nk);
             }
-            phk[k.nk] = pg;  // phi_g 借用 phk 的下一格（nk+1 长度）
+            s_phk[k.nk] = pg;  // phi_g 借用下一格（nk+1 长度）
             for (int q = 0; q < k.nk; ++q) sp[q] = 0;
             sp_phi = 0;
             sp_zc = 0;
@@ -319,11 +330,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lrc = rrc;
             const float lgain = rg;
             const float lpace = pace[i];
-            const float lphk = phk[kk];
-            const float lpg = phk[k.nk];  // phi_g（loc；本内核只支持 nidx_k == 0）
-            const float lpm = pmean[0];
-            const float lfs = fsum[0];
-            const float lfat = fat[kk];
+            const float lphk = s_phk[kk];
+            const float lpg = s_phk[k.nk];  // phi_g（loc；本内核只支持 nidx_k == 0）
+            const float lpm = s_pmean;
+            const float lfs = s_fsum;
+            const float lfat = s_fat[kk];
             const float lcs = conv_sm[i];
             const float lbs = basin_buf[i];
             const float lk0 = leak[i];

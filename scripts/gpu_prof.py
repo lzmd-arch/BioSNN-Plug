@@ -51,7 +51,11 @@ FULL = dict(
 
 def main() -> int:
     bare = os.environ.get("QS_PROF_BARE") == "1"
-    seed, ti, ts = 613, 8, 256
+    # **步数可调**：ncu 要对每一次内核启动重放多遍，264 步的内核在 Windows 上
+    # 一次剖析要十几分钟；剖析 stall 归因用 16 步就够（稳态趋势一致）。
+    seed = 613
+    ti = int(os.environ.get("QS_PROF_TI", "8"))
+    ts = int(os.environ.get("QS_PROF_TS", "256"))
     net = M.build_pools(seed, "cpu", 4)
     n = int(net[3].numel())
     over = (
