@@ -10,8 +10,8 @@
 | 逐位对拍（受控） | ✅ **15/15**（`scripts/gpu_parity.py`，每例比 `snaps`/`v`/`gain`/`f_i`/`f_run`） |
 | 逐位对拍（走生产接线） | ✅ **43/43**（`QS_STEP_BACKEND=auto python scripts/hybrid_parity.py`） |
 | 接线 | ✅ `scripts/gpu_step.py`，`hybrid_engine.run_epoch` 里一处分发；**默认 `auto`**（2026-11-29 起，门槛已过） |
-| 吞吐（全机制，n=1024） | **4.60 µs/步 = 217 kHz**（CPU 内核同配置 8.27 µs/步 = 121 kHz）⇒ **1.80×** |
-| 端到端（整条 `run_epoch`） | CPU **20.4** µs/步 ⇒ GPU **6.33** µs/步 ⇒ **3.22×**（best-of-15×4，机器有背景负载） |
+| 吞吐（全机制，n=1024） | **4.55 µs/步 = 220 kHz**（CPU 内核同配置 8.27 µs/步 = 121 kHz）⇒ **1.82×** |
+| 端到端（整条 `run_epoch`） | CPU **20.6** µs/步 ⇒ GPU **6.38** µs/步 ⇒ **3.24×**（best-of-15×4，机器有背景负载） |
 | **3×** | ❌ **没做到，而且现在能证明单 block 到不了**（见「屏障实测」） |
 
 ## 对拍结果（受控，`python scripts/gpu_parity.py`）
@@ -189,3 +189,11 @@ if gpu_step.covered(net, hist, cfg):
 仍然"一致、346 kHz"。内核参数表逐项比对过完全相同 ⇒ 错在参考侧。
 处置是**退回逐字未动的那一版**，再把它的 `main()` **原样包成 `run_case(cfg_over, steps_in)`**——
 这一次一次就 12/12。**教训：扩展仪器只能"包"，不能"重写"。**
+
+**第四条有效**：**逐池量（phk / fat / pmean / fsum）从全局搬到共享内存**——线程 0 每步写、
+其余 1023 个线程跨屏障读，全局版每次都要回 L2；`all` 4.60 → **4.55**。
+
+**ncu 这条路的事实（省得下次重踩）**：非管理员拿不到计数器（`ERR_NVGPUCTRPERM`，
+注册表里的 `RmProfilingAdminOnly = 0` 在这版驱动上**重启后仍无效**）；**提权后能采**
+（实测 `16 passes` 跑完）；但**报告生成会挂住**，中断留下的是不完整的 zstd 帧，
+`ncu --import` 自己拒绝加载。下次只采 `WarpStateStats` 一个 section 并等它自己结束。
