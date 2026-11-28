@@ -127,7 +127,7 @@ def upload_ck(cu, mod, ck_np) -> None:
 def _build() -> pathlib.Path:
     """编 PTX（按源文件 mtime 缓存）。构建目录必须是 **ASCII 无空格**。"""
     key = (_CU_SRC.stat().st_mtime, _CU_SRC.stat().st_size)
-    ptx = _BUILD / "life_prod.ptx"
+    ptx = _BUILD / "life_prod.cubin"
     if _FN.get("key") == key and ptx.exists():
         return ptx
     _BUILD.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,7 @@ def _build() -> pathlib.Path:
         "@echo off\n"
         f'call "{_VCVARS}" >nul 2>&1\n'
         f"cd /d {_BUILD}\n"
-        "nvcc -ptx -arch=sm_120 -fmad=false -o life_prod.ptx life_prod.cu\n"
+        "nvcc -cubin -arch=sm_120 -fmad=false -o life_prod.cubin life_prod.cu\n"
         "if errorlevel 1 (echo NVCC_FAIL)\n",
         encoding="utf-8",
         newline="\n",

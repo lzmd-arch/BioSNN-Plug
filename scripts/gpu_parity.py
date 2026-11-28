@@ -135,13 +135,13 @@ def build_ptx() -> pathlib.Path:
         "@echo off\n"
         f'call "{VCVARS}" >nul 2>&1\n'
         f"cd /d {ROOT}\n"
-        "nvcc -ptx -arch=sm_120 -fmad=false -o life.ptx life.cu\n"
+        "nvcc -cubin -arch=sm_120 -fmad=false -o life.cubin life.cu\n"
         "if errorlevel 1 (echo NVCC_FAIL)\n",
         encoding="utf-8",
         newline="\n",
     )
     r = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True)
-    ptx = ROOT / "life.ptx"
+    ptx = ROOT / "life.cubin"
     if not ptx.exists() or "NVCC_FAIL" in (r.stdout or ""):
         raise RuntimeError(f"nvcc 失败：{r.stdout[-600:]}\n{r.stderr[-600:]}")
     return ptx
