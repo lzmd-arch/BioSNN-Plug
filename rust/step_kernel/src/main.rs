@@ -135,6 +135,209 @@ fn have_avx2() -> bool {
     }
 }
 
+/// **`f_i` 的 EMA + 增益更新（AVX2）**。
+///
+/// 与标量版**逐位相同**：批内均值用**除法**（`acc / b`，不是 `acc * (1/b)`——
+/// 后者在 b=7 上与 torch 的 `mean(0)` 差 1 ulp）；`expf_poly` 与标量版同一条多项式、
+/// 同序乘加、不用 FMA；`clamp` 写成 max-then-min（与 `f32::clamp` 对非 NaN 相同）。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn hist_gain_avx2(
+    z: &[u8],
+    f_i: &mut [f32],
+    gain: &mut [f32],
+    b: usize,
+    n: usize,
+    inv_b: f32,
+    eta: f32,
+    ft: f32,
+    do_gain: bool,
+) {
+    use std::arch::x86_64::*;
+    let bv = _mm256_set1_ps(inv_b);
+    let c09 = _mm256_set1_ps(0.9f32);
+    let c01 = _mm256_set1_ps(0.1f32);
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let mut acc = _mm256_setzero_ps();
+        for bb in 0..b {
+            let zb = _mm_loadl_epi64(z.as_ptr().add(bb * n + i) as *const __m128i);
+            acc = _mm256_add_ps(acc, _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(zb)));
+        }
+        let m = _mm256_div_ps(acc, bv);
+        let f = _mm256_loadu_ps(f_i.as_ptr().add(i));
+        let nf = _mm256_add_ps(_mm256_mul_ps(c09, f), _mm256_mul_ps(c01, m));
+        _mm256_storeu_ps(f_i.as_mut_ptr().add(i), nf);
+        i += 8;
+    }
+    while i < n {
+        let mut acc = 0.0f32;
+        for bb in 0..b {
+            acc += *z.get_unchecked(bb * n + i) as f32;
+        }
+        *f_i.get_unchecked_mut(i) = 0.9f32 * *f_i.get_unchecked(i) + 0.1f32 * (acc / inv_b);
+        i += 1;
+    }
+    if !do_gain {
+        return;
+    }
+    let etav = _mm256_set1_ps(eta);
+    let ftv = _mm256_set1_ps(ft);
+    let neg8 = _mm256_set1_ps(-8.0f32);
+    let pos8 = _mm256_set1_ps(8.0f32);
+    let c125 = _mm256_set1_ps(0.125f32);
+    let one = _mm256_set1_ps(1.0f32);
+    let c02 = _mm256_set1_ps(0.2f32);
+    let c50 = _mm256_set1_ps(5.0f32);
+    let co = [
+        _mm256_set1_ps(1.0f32 / 40320.0f32),
+        _mm256_set1_ps(1.0f32 / 5040.0f32),
+        _mm256_set1_ps(1.0f32 / 720.0f32),
+        _mm256_set1_ps(1.0f32 / 120.0f32),
+        _mm256_set1_ps(1.0f32 / 24.0f32),
+        _mm256_set1_ps(1.0f32 / 6.0f32),
+        _mm256_set1_ps(0.5f32),
+        one,
+        one,
+    ];
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let f = _mm256_loadu_ps(f_i.as_ptr().add(i));
+        let x = _mm256_mul_ps(etav, _mm256_sub_ps(ftv, f));
+        let t = _mm256_mul_ps(
+            _mm256_min_ps(_mm256_max_ps(x, neg8), pos8),
+            c125,
+        );
+        let mut p = co[0];
+        for c in co.iter().skip(1) {
+            p = _mm256_add_ps(_mm256_mul_ps(p, t), *c);
+        }
+        let p2 = _mm256_mul_ps(p, p);
+        let p4 = _mm256_mul_ps(p2, p2);
+        let p8 = _mm256_mul_ps(p4, p4);
+        let g = _mm256_loadu_ps(gain.as_ptr().add(i));
+        let ng = _mm256_min_ps(_mm256_max_ps(_mm256_mul_ps(g, p8), c02), c50);
+        _mm256_storeu_ps(gain.as_mut_ptr().add(i), ng);
+        i += 8;
+    }
+    while i < n {
+        let fi = *f_i.get_unchecked(i);
+        *gain.get_unchecked_mut(i) =
+            (*gain.get_unchecked(i) * expf_poly(eta * (ft - fi))).clamp(0.2, 5.0);
+        i += 1;
+    }
+}
+
+/// **胶质的慢 EMA + 乘性因子（AVX2，`target > 0` 那一支）**。
+/// 与标量版逐位相同：`g += (z − g)/τ`、`ratio = (g/target).clamp(0,20)`、
+/// `fac = (1 − κ·(ratio − 1)).clamp(0.05, 2)`。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn glia_avx2(
+    g_slow: &mut [f32],
+    gfac: &mut [f32],
+    zf: &[f32],
+    tau: f32,
+    kappa: f32,
+    target: f32,
+    n: usize,
+) {
+    use std::arch::x86_64::*;
+    let tv = _mm256_set1_ps(tau);
+    let kv = _mm256_set1_ps(kappa);
+    let gv = _mm256_set1_ps(target);
+    let zero = _mm256_setzero_ps();
+    let one = _mm256_set1_ps(1.0f32);
+    let c20 = _mm256_set1_ps(20.0f32);
+    let lo = _mm256_set1_ps(0.05f32);
+    let hi = _mm256_set1_ps(2.0f32);
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let g = _mm256_loadu_ps(g_slow.as_ptr().add(i));
+        let d = _mm256_div_ps(_mm256_sub_ps(_mm256_loadu_ps(zf.as_ptr().add(i)), g), tv);
+        let ng = _mm256_add_ps(g, d);
+        _mm256_storeu_ps(g_slow.as_mut_ptr().add(i), ng);
+        let ratio = _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(ng, gv), zero), c20);
+        let fac = _mm256_min_ps(
+            _mm256_max_ps(
+                _mm256_sub_ps(one, _mm256_mul_ps(kv, _mm256_sub_ps(ratio, one))),
+                lo,
+            ),
+            hi,
+        );
+        _mm256_storeu_ps(gfac.as_mut_ptr().add(i), fac);
+        i += 8;
+    }
+    while i < n {
+        let g = *g_slow.get_unchecked(i);
+        let ng = g + (*zf.get_unchecked(i) - g) / tau;
+        *g_slow.get_unchecked_mut(i) = ng;
+        let ratio = (ng / target).clamp(0.0, 20.0);
+        *gfac.get_unchecked_mut(i) = (1.0f32 - kappa * (ratio - 1.0)).clamp(0.05, 2.0);
+        i += 1;
+    }
+}
+
+/// 胶质的慢 EMA + 乘性因子（**并行路径**，`B>1` 或非 x86 时用）。
+/// 逐元素、无共享 ⇒ 并行不改数值。
+#[allow(clippy::too_many_arguments)]
+fn glia_par(
+    g_slow: &mut [f32],
+    gfac: &mut [f32],
+    zf: &[f32],
+    tau: f32,
+    kappa: f32,
+    target: f32,
+    len: usize,
+    cs: usize,
+) {
+    g_slow[..len]
+        .par_chunks_mut(cs)
+        .zip(gfac[..len].par_chunks_mut(cs))
+        .enumerate()
+        .for_each(|(ci, (gs, gf))| {
+            let idx0 = ci * cs;
+            for (li, g) in gs.iter_mut().enumerate() {
+                let j = idx0 + li;
+                *g += (zf[j] - *g) / tau;
+                let gi = *g;
+                gf[li] = if target > 0.0 {
+                    let ratio = (gi / target).clamp(0.0, 20.0);
+                    (1.0 - kappa * (ratio - 1.0)).clamp(0.05, 2.0)
+                } else {
+                    (1.0 - kappa * gi.clamp(0.0, 1.0)).clamp(0.05, 2.0)
+                };
+            }
+        });
+}
+
+/// 标量孪生（`hist_gain_avx2` 的对照，也用于非 x86 平台）。
+#[allow(clippy::too_many_arguments)]
+fn hist_gain_scalar(
+    z: &[u8],
+    f_i: &mut [f32],
+    gain: &mut [f32],
+    b: usize,
+    n: usize,
+    inv_b: f32,
+    eta: f32,
+    ft: f32,
+    do_gain: bool,
+) {
+    for i in 0..n {
+        let mut acc = 0.0f32;
+        for bb in 0..b {
+            acc += z[bb * n + i] as f32;
+        }
+        f_i[i] = 0.9f32 * f_i[i] + 0.1f32 * (acc / inv_b);
+    }
+    if do_gain {
+        for i in 0..n {
+            gain[i] = (gain[i] * expf_poly(eta * (ft - f_i[i]))).clamp(0.2, 5.0);
+        }
+    }
+}
+
 /// 神经元循环的一行参数（`Copy`，避免长参数表）。
 #[derive(Clone, Copy)]
 struct RowP {
@@ -1227,25 +1430,19 @@ impl Session {
             // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
             if use_glia {
                 let tau = if glia_tau > 1.0 { glia_tau } else { 1.0 };
-                // 逐元素、无共享 ⇒ 并行不改数值
-                g_slow
-                    .par_chunks_mut(cs)
-                    .zip(gfac.par_chunks_mut(cs))
-                    .enumerate()
-                    .for_each(|(ci, (gs, gf))| {
-                        let idx0 = ci * cs;
-                        for (li, g) in gs.iter_mut().enumerate() {
-                            let j = idx0 + li;
-                            *g += (zf[j] - *g) / tau;
-                            let gi = *g;
-                            gf[li] = if glia_target > 0.0 {
-                                let ratio = (gi / glia_target).clamp(0.0, 20.0);
-                                (1.0 - glia_gain * (ratio - 1.0)).clamp(0.05, 2.0)
-                            } else {
-                                (1.0 - glia_gain * gi.clamp(0.0, 1.0)).clamp(0.05, 2.0)
-                            };
-                        }
-                    });
+                // **v22**：`target > 0` 那一支是纯逐元素（一次除法 + 两次 clamp），走 AVX2。
+                // 批量 B>1 时仍用下面那条并行路径（这里只做单行）。
+                #[cfg(target_arch = "x86_64")]
+                if avx2 && glia_target > 0.0 && b == 1 {
+                    // SAFETY: 会话启动时探过 avx2
+                    unsafe {
+                        glia_avx2(g_slow, gfac, &zf, tau, glia_gain, glia_target, bn);
+                    }
+                } else {
+                    glia_par(g_slow, gfac, &zf, tau, glia_gain, glia_target, bn, cs);
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                glia_par(g_slow, gfac, &zf, tau, glia_gain, glia_target, bn, cs);
                 if glia_mode == 3 {
                     for j in 0..bn {
                         rec[j] *= gfac[j];
@@ -1576,23 +1773,32 @@ impl Session {
             // （输入期判 `eta_hist >= 0`，而 `eta_hist` 在 `eta_gain<0` 时取 2.0 ⇒ 恒真；
             // 自发期判 `eta_gain >= 0`）。写成一个 `is_in || gain_spont` 就两边都对。
             if is_in || gain_spont {
-                let inv_b = b as f32;
-                for i in 0..n {
-                    let mut acc = 0.0f32;
-                    for bb in 0..b {
-                        acc += z[bb * n + i] as f32;
-                    }
-                    f_i[i] = 0.9f32 * f_i[i] + 0.1f32 * (acc / inv_b);
-                }
-                // **增益每 4 步一次**（相位内计数，与 `run_spont` 的 `% 4 == 3` 同）
+                // **v22**：这段是纯逐元素（批内求和 + EMA + 每 4 步一次的 `expf_poly`），
+                // 走 AVX2；`do_gain` 是"这一步要不要更新增益"。
                 let tph = if is_in { *t_in } else { *t_sp };
-                if tph % 4 == 3 {
-                    let ft = *f_target as f32;
-                    for i in 0..n {
-                        gain[i] = (gain[i] * expf_poly(*eta_hist * (ft - f_i[i])))
-                            .clamp(0.2, 5.0);
+                let do_gain = tph % 4 == 3;
+                let ft = *f_target as f32;
+                #[cfg(target_arch = "x86_64")]
+                if avx2 {
+                    // SAFETY: 会话启动时探过 avx2
+                    unsafe {
+                        hist_gain_avx2(
+                            z,
+                            f_i,
+                            gain,
+                            b,
+                            n,
+                            b as f32,
+                            *eta_hist,
+                            ft,
+                            do_gain,
+                        );
                     }
+                } else {
+                    hist_gain_scalar(z, f_i, gain, b, n, b as f32, *eta_hist, ft, do_gain);
                 }
+                #[cfg(not(target_arch = "x86_64"))]
+                hist_gain_scalar(z, f_i, gain, b, n, b as f32, *eta_hist, ft, do_gain);
             }
             if is_in {
                 *t_in += 1;
