@@ -403,14 +403,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             }
             if (k.g_inh != 0.0f)
                 c = __fadd_rn(c, __fmul_rn(k.g_inh, __fsub_rn(lphk, lpm)));
-            if (k.pfat > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pfat, lfat));
-            if (k.pcross > 0.0f)
-                c = __fsub_rn(c, __fmul_rn(k.pcross, __fsub_rn(lfs, lfat)));
-            if (k.pown > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pown, lphk));
+            // **这五项去掉分支**：系数为 0 时乘出 0.0，而 `c ± 0.0` 对有限值**精确**，
+            // 所以"算一遍加 0"与"跳过"逐位等价。分支全是均匀的、她这套配置每次都走，
+            // 留着只是多一条 `ISETP + BRA`。`has_cur` 与 `noise` 不能这样处理（越界读）。
+            c = __fsub_rn(c, __fmul_rn(k.pfat, lfat));
+            c = __fsub_rn(c, __fmul_rn(k.pcross, __fsub_rn(lfs, lfat)));
+            c = __fsub_rn(c, __fmul_rn(k.pown, lphk));
             if (k.has_cur) c = __fadd_rn(c, lcur);
-            if (k.basin_depth > 0.0f) c = __fsub_rn(c, lbs);
-            if (k.conv_gain != 0.0f && k.r > 0)
-                c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zcur, lcs)));
+            c = __fsub_rn(c, lbs);                       // 多井：关掉时 `lbs` 恒 0
+            c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zcur, lcs)));
             float lk = lk0;
             if (k.liquid_kappa != 0.0f) {
                 const float tgt = (k.liquid_target != 0.0f) ? k.liquid_target : 1e-6f;
