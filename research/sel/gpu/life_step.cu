@@ -65,13 +65,20 @@ __device__ __forceinline__ float conv_taps(const float* __restrict__ zf,
         if (ry < 0) ry += side;
         if (ry >= side) ry -= side;
         const float* prow = zf + ry * side;
+        // **先把这一行的 K2 个值全部取进寄存器，再累加**：这 7 个 load 彼此独立，
+        // 提前发出只付一次延迟；混在累加链里则每个 load 各等一次
+        // （实测：一步耗时对 n 完全不敏感 ⇒ 瓶颈就是这条串行链）。
+        float wv[K2];
 #pragma unroll
         for (int kx = 0; kx < K2; ++kx) {
             int sx = xx + kx - r;
             if (sx < 0) sx += side;
             if (sx >= side) sx -= side;
-            acc = __fadd_rn(acc, __fmul_rn(prow[sx], g_ck[ky * K2 + kx]));
+            wv[kx] = prow[sx];
         }
+#pragma unroll
+        for (int kx = 0; kx < K2; ++kx)
+            acc = __fadd_rn(acc, __fmul_rn(wv[kx], g_ck[ky * K2 + kx]));
     }
     return acc;
 }
@@ -163,6 +170,16 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 长累加链和神经元那一段独立工作**交错发射**：实测第二条独立卷积的边际成本只有
     // 第一遍的 60% ⇒ 一步里约 40% 的卷积时间是可以被填掉的空转槽。
     // 卷积读上一层的 z、神经元写下一层的 z ⇒ `zf`（全局）与 `szf`（共享）都双缓冲。
+    // **每线程状态整段留在寄存器里**（v / ref / gain / f_i / g_slow / z）。
+    // 依据：这些数组**每一步都被写**，写就作废 L1 行 ⇒ 下一步的读要回 L2（~350 周期）。
+    // 一步 ~20 次这样的访问 × 350 ≈ 7000 周期，**正好等于实测的"固定 2.56 µs"**，
+    // 也解释了为什么一步耗时对 n 完全不敏感（不是 SM 不够，是每个线程在自己的链上排队）。
+    float rv = (i < n) ? v[i] : 0.0f;
+    float rrc = (i < n) ? refc[i] : 0.0f;
+    float rg = (i < n) ? gain[i] : 1.0f;
+    float rfi = (i < n) ? f_i[i] : 0.0f;
+    float rgs = (i < n) ? g_slow[i] : 0.0f;
+    unsigned char rz = (i < n) ? z[i] : (unsigned char)0;
     int cur = 0;
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
@@ -257,7 +274,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             rec[i] = a;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
-                const float x = __fmul_rn(k.basin_pi, v[i]);
+                const float x = __fmul_rn(k.basin_pi, rv);  // 用寄存器里的 v（更新前）
                 // sinf_poly：与 Rust/Python 同一条多项式、同序乘加
                 const float kk = rintf(__fmul_rn(x, 0.3183098861837907f));
                 const float rr2 = __fsub_rn(__fsub_rn(x, __fmul_rn(kk, 3.140625f)),
@@ -277,8 +294,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float g1 = 1.0f;
             if (k.glia_gain > 0.0f) {
                 const float tau = k.glia_tau > 1.0f ? k.glia_tau : 1.0f;
-                g_slow[i] = __fadd_rn(g_slow[i], __fdiv_rn(__fsub_rn(zcur, g_slow[i]), tau));
-                const float gv = g_slow[i];
+                rgs = __fadd_rn(rgs, __fdiv_rn(__fsub_rn(zcur, rgs), tau));
+                const float gv = rgs;
                 float fac;
                 if (k.glia_target > 0.0f) {
                     float rt = fminf(fmaxf(__fdiv_rn(gv, k.glia_target), 0.0f), 20.0f);
@@ -293,62 +310,82 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 if (k.glia_mode == 3) rec[i] = __fmul_rn(rec[i], fac);
                 if (k.glia_mode == 1) g1 = fac;
             }
+            // **把这一相位要用的全局量一次全读进寄存器**。它们彼此独立 ⇒ 提前发出只付
+            // 一次访存延迟；混在依赖链里则每个 load 各等一次。依据：一步耗时对 n **完全
+            // 不敏感**（256/512/1024 神经元都是 2.56 µs）⇒ 瓶颈就是"每线程十几次串行访存"，
+            // 不是 SM、不是 warp 数、也不是指令数。
             const int kk = pid[i];
-            const float fld = k.scope_pool ? phk[kk] : phk[k.nk];
-            const float loc = phk[k.nk];  // 本内核只支持 nidx_k == 0
+            const float lv = rv;
+            const float lrc = rrc;
+            const float lgain = rg;
+            const float lpace = pace[i];
+            const float lphk = phk[kk];
+            const float lpg = phk[k.nk];  // phi_g（loc；本内核只支持 nidx_k == 0）
+            const float lpm = pmean[0];
+            const float lfs = fsum[0];
+            const float lfat = fat[kk];
+            const float lcs = conv_sm[i];
+            const float lbs = basin_buf[i];
+            const float lk0 = leak[i];
+            const float lrec = rec[i];
+            const float lw = w_in[hist[t] * n + i];
+            const float lnoise = (k.noise_sigma != 0.0f) ? noise[t * n + i] : 0.0f;
+            const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
+
+            const float fld = k.scope_pool ? lphk : lpg;
+            const float loc = lpg;
             const float sb = (k.n_slow > 0 && i < k.n_slow) ? k.slow_bias : 0.0f;
             float c;
             if (is_in) {
-                c = __fmul_rn(__fmul_rn(w_in[hist[t] * n + i], gain[i]), g1);
+                c = __fmul_rn(__fmul_rn(lw, lgain), g1);
                 c = __fsub_rn(c, __fmul_rn(s_field, fld));
                 c = __fadd_rn(__fsub_rn(c, __fmul_rn(s_local, loc)), sb);
             } else {
-                float b0 = __fmul_rn(pace[i], g1);
+                float b0 = __fmul_rn(lpace, g1);
                 b0 = __fsub_rn(b0, __fmul_rn(k.gf, fld));
                 b0 = __fadd_rn(__fsub_rn(b0, __fmul_rn(s_local, loc)), sb);
-                c = k.gain_spont ? __fmul_rn(b0, gain[i]) : b0;
+                c = k.gain_spont ? __fmul_rn(b0, lgain) : b0;
             }
             if (k.g_inh != 0.0f)
-                c = __fadd_rn(c, __fmul_rn(k.g_inh, __fsub_rn(phk[kk], pmean[0])));
-            if (k.pfat > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pfat, fat[kk]));
+                c = __fadd_rn(c, __fmul_rn(k.g_inh, __fsub_rn(lphk, lpm)));
+            if (k.pfat > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pfat, lfat));
             if (k.pcross > 0.0f)
-                c = __fsub_rn(c, __fmul_rn(k.pcross, __fsub_rn(fsum[0], fat[kk])));
-            if (k.pown > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pown, phk[kk]));
-            if (k.has_cur) c = __fadd_rn(c, cur_add[i]);
-            if (k.basin_depth > 0.0f) c = __fsub_rn(c, basin_buf[i]);
+                c = __fsub_rn(c, __fmul_rn(k.pcross, __fsub_rn(lfs, lfat)));
+            if (k.pown > 0.0f) c = __fsub_rn(c, __fmul_rn(k.pown, lphk));
+            if (k.has_cur) c = __fadd_rn(c, lcur);
+            if (k.basin_depth > 0.0f) c = __fsub_rn(c, lbs);
             if (k.conv_gain != 0.0f && k.r > 0)
-                c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zcur, conv_sm[i])));
-            float lk = leak[i];
+                c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zcur, lcs)));
+            float lk = lk0;
             if (k.liquid_kappa != 0.0f) {
                 const float tgt = (k.liquid_target != 0.0f) ? k.liquid_target : 1e-6f;
                 const float sc = fminf(fmaxf(__fsub_rn(1.0f,
-                        __fmul_rn(k.liquid_kappa, __fdiv_rn(__fsub_rn(phk[kk], tgt), tgt))),
+                        __fmul_rn(k.liquid_kappa, __fdiv_rn(__fsub_rn(lphk, tgt), tgt))),
                         0.5f), 2.0f);
                 lk = fminf(__fmul_rn(lk, sc), 0.999f);
             }
-            float nv = __fadd_rn(__fmul_rn(lk, v[i]), c);
-            nv = __fadd_rn(nv, rec[i]);
+            float nv = __fadd_rn(__fmul_rn(lk, lv), c);
+            nv = __fadd_rn(nv, lrec);
             nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
             if (k.noise_sigma != 0.0f)
-                nv = __fadd_rn(nv, __fmul_rn(k.noise_sigma, noise[t * n + i]));
+                nv = __fadd_rn(nv, __fmul_rn(k.noise_sigma, lnoise));
             const float fresh = (__fdiv_rn(__fsub_rn(nv, k.theta), k.theta) > 0.0f) ? 1.0f : 0.0f;
-            const float nz = (refc[i] > 0.0f) ? 0.0f : fresh;
-            float rcn = __fsub_rn(__fadd_rn(refc[i], __fmul_rn(k.rr, nz)), k.rho);
-            refc[i] = fminf(fmaxf(rcn, 0.0f), k.rr);
-            v[i] = nv;
-            // **下一层**的 z：全局（给 rec 的随机索引）与共享（给卷积）各一份
-            zf[nxt * n + i] = nz;
+            const float nz = (lrc > 0.0f) ? 0.0f : fresh;
+            float rcn = __fsub_rn(__fadd_rn(lrc, __fmul_rn(k.rr, nz)), k.rho);
+            rrc = fminf(fmaxf(rcn, 0.0f), k.rr);
+            rv = nv;
+            // **下一层**的 z 只写共享（卷积用）；`rec` 也从共享取数 ⇒ 全局 `zf` 不必再写。
             szn[i] = nz;
-            z[i] = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
-            snaps[t * n + i] = z[i];
+            rz = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
+            snaps[t * n + i] = rz;
 
             // ── f_i 的 EMA + 相位内每 4 步的增益（门不同，照 Rust） ──
             // **用本步的新 z（`nz`）**：Rust 的 `hist_gain_*` 拿的是神经元循环**之后**的 `z`。
             if (is_in || k.gain_spont) {
-                f_i[i] = __fadd_rn(__fmul_rn(0.9f, f_i[i]), __fmul_rn(0.1f, nz));
+                rfi = __fadd_rn(__fmul_rn(0.9f, rfi), __fmul_rn(0.1f, nz));
                 const int tph = is_in ? t_in : t_sp;
                 if ((tph % 4) == 3) {
-                    float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, f_i[i]));
+                    float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
                     x = fminf(fmaxf(x, -8.0f), 8.0f);
                     const float tt = __fmul_rn(x, 0.125f);
                     float p = 1.0f / 40320.0f;
@@ -363,7 +400,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                     const float p2 = __fmul_rn(p, p);
                     const float p4 = __fmul_rn(p2, p2);
                     const float e = __fmul_rn(p4, p4);
-                    gain[i] = fminf(fmaxf(__fmul_rn(gain[i], e), 0.2f), 5.0f);
+                    rg = fminf(fmaxf(__fmul_rn(rg, e), 0.2f), 5.0f);
                 }
             }
 
@@ -391,5 +428,14 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             *f_run = 0.9 * *f_run + 0.1 * (double)m;
         }
         cur = nxt;  // 全线程一致地翻转双缓冲
+    }
+    // 整段循环里状态只在寄存器；**纪元末尾一次性写回**（下一次启动从这里接着走）。
+    if (i < n) {
+        v[i] = rv;
+        refc[i] = rrc;
+        gain[i] = rg;
+        f_i[i] = rfi;
+        g_slow[i] = rgs;
+        z[i] = rz;
     }
 }

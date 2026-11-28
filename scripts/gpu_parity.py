@@ -194,8 +194,9 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     seed = int(BASE_CFG["seed"])
     cfg = dict(BASE_CFG)
     cfg.update(over or {})
+    cfg0 = cfg
     cfg["t_spont"] = ts
-    net = M.build_pools(seed, "cpu", 4)
+    net = M.build_pools(seed, "cpu", int(cfg0.get("_k", 4)))
     w_in, pre, wrec, pid = net
     n = int(pid.numel())
     fan = int(pre.shape[1])
@@ -350,6 +351,14 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     assert cu.cuModuleLoadData(ctypes.byref(mod), ptx.read_bytes()) == 0
     fn = ctypes.c_void_p()
     assert cu.cuModuleGetFunction(ctypes.byref(fn), mod, b"life_step") == 0
+    # **把共享内存 carveout 压到最小、把 L1 放到最大**：我们只用 8 KB 共享，但状态数组
+    # （v/ref/ gain/f_i/g_slow/zf/noise/snaps…）加起来 ~80 KB，全靠 L1 兜着。
+    # 驱动默认的 carveout 可能把 L1 挤到装不下 ⇒ 每一次访存都掉到 L2（这正是"一步耗时
+    # 对 n 完全不敏感"那种纯串行延迟的形状）。属性 9 = PREFERRED_SHARED_MEMORY_CARVEOUT。
+    cu.cuFuncSetAttribute.restype = ctypes.c_int
+    rc_attr = cu.cuFuncSetAttribute(fn, ctypes.c_int(9), ctypes.c_int(0))
+    if rc_attr != 0:
+        print(f"[gpu] cuFuncSetAttribute(carveout) rc={rc_attr}（忽略）")
     upload_ck(cu, mod, conv_k_np)
 
     args = [
