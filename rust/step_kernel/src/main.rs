@@ -188,46 +188,48 @@ unsafe fn conv_row_avx2(
     r: usize,
     ix: &[usize],
     k: &[f32],
+    pad: &mut [f32],
 ) {
     use std::arch::x86_64::*;
-    #[inline(always)]
-    unsafe fn axpy_v(dst: &mut [f32], src: &[f32], w: f32) {
-        let len = dst.len().min(src.len());
-        let wv = _mm256_set1_ps(w);
-        let mut i = 0usize;
-        while i + 8 <= len {
-            let sv = _mm256_loadu_ps(src.as_ptr().add(i));
-            let dv = _mm256_loadu_ps(dst.as_ptr().add(i));
-            // **先乘、后加**：不用 FMA（`fmadd` 会把乘加合成一次舍入，就不是逐位了）
-            let rv = _mm256_add_ps(dv, _mm256_mul_ps(sv, wv));
-            _mm256_storeu_ps(dst.as_mut_ptr().add(i), rv);
-            i += 8;
+    let plen = side + 2 * r;
+    // **按输出行 + 8 宽块累加**（v19.2）。原来的写法是「每个抽头都把整行 dst 读改写一遍」——
+    // 49 个抽头 ⇒ dst 那 4 KB 一步里被读了 49 次，L1 带宽直接吃满（实测 14.7 µs）。
+    // 现在每个输出块只用寄存器累加 49 个抽头、最后写一次；源行先补一圈**回绕填充**
+    // （`pad[t] = src[(t−r) mod side]`），块内就成了连续读。
+    // **每个输出元素看到的抽头顺序仍是 ky 主、kx 次，累加器从 0 起** ⇒ 逐位不变。
+    for yy in 0..side {
+        for ky in 0..k2 {
+            let srow = base + ix[ky * side + yy] * side;
+            let p = &mut pad[ky * plen..ky * plen + plen];
+            p[..r].copy_from_slice(&zf[srow + side - r..srow + side]);
+            p[r..r + side].copy_from_slice(&zf[srow..srow + side]);
+            p[r + side..].copy_from_slice(&zf[srow..srow + r]);
         }
-        while i < len {
-            *dst.get_unchecked_mut(i) += *src.get_unchecked(i) * w;
-            i += 1;
-        }
-    }
-    for x in dst.iter_mut() {
-        *x = 0.0;
-    }
-    for ky in 0..k2 {
-        for kx in 0..k2 {
-            let w = k[ky * k2 + kx];
-            for yy in 0..side {
-                let srow = base + ix[ky * side + yy] * side;
-                let drow = yy * side;
-                if kx >= r {
-                    let d = kx - r;
-                    let split = side - d;
-                    axpy_v(&mut dst[drow..drow + split], &zf[srow + d..], w);
-                    axpy_v(&mut dst[drow + split..drow + side], &zf[srow..srow + side - split], w);
-                } else {
-                    let d = r - kx;
-                    axpy_v(&mut dst[drow..drow + d], &zf[srow + side - d..srow + side], w);
-                    axpy_v(&mut dst[drow + d..drow + side], &zf[srow..], w);
+        let drow = yy * side;
+        let mut xx0 = 0usize;
+        while xx0 + 8 <= side {
+            let mut acc = _mm256_setzero_ps();
+            for ky in 0..k2 {
+                let p = pad.as_ptr().add(ky * plen + xx0);
+                for kx in 0..k2 {
+                    let w = _mm256_set1_ps(*k.get_unchecked(ky * k2 + kx));
+                    let s = _mm256_loadu_ps(p.add(kx));
+                    // 先乘后加，不用 FMA
+                    acc = _mm256_add_ps(acc, _mm256_mul_ps(s, w));
                 }
             }
+            _mm256_storeu_ps(dst.as_mut_ptr().add(drow + xx0), acc);
+            xx0 += 8;
+        }
+        while xx0 < side {
+            let mut a = 0.0f32;
+            for ky in 0..k2 {
+                for kx in 0..k2 {
+                    a += pad[ky * plen + xx0 + kx] * k[ky * k2 + kx];
+                }
+            }
+            *dst.get_unchecked_mut(drow + xx0) = a;
+            xx0 += 1;
         }
     }
 }
@@ -822,9 +824,20 @@ impl Session {
                     let base = bb * n;
                     #[cfg(target_arch = "x86_64")]
                     if avx2 {
+                        let mut pad = vec![0.0f32; k2 * (side + 2 * r)];
                         // SAFETY: 会话启动时用 `is_x86_feature_detected!("avx2")` 探过
                         unsafe {
-                            conv_row_avx2(csm, &zf, base, side, k2, r, &conv_ix, conv_k);
+                            conv_row_avx2(
+                                csm,
+                                &zf,
+                                base,
+                                side,
+                                k2,
+                                r,
+                                &conv_ix,
+                                conv_k,
+                                &mut pad,
+                            );
                         }
                         return;
                     }
