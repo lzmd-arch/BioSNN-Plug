@@ -194,6 +194,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // **只提两个**：`leak[i]`/`pace[i]` 是循环里每步都读一次的孤立 `LDG`（各要等一整个
     // 访存延迟）。全提五个（含 yy/xx/pid）会撑爆 64 个寄存器 —— 实测溢出 248 字节、
     // `all` 反而 3.72 → 3.95。**寄存器预算是硬约束，一次只能挪一两个。**
+    const int kk0 = pid[i];
     const float leakk = leak[i];
     const float pacek = pace[i];
     float rv = (i < n) ? v[i] : 0.0f;
@@ -258,6 +259,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         // ── 一个大相位：卷积 + 递推 + 多井 + 胶质 + 神经元 + f_i + 计数 ──
         if (i < n) {
             const float zcur = szc[i];
+            // **三个"每线程"临时量不再走数组**：`conv_sm[i]` / `basin_buf[i]` / `rec[i]`
+            // 都是同一个线程写、同一个线程读，放寄存器即可 —— 每步省 3 次写 + 3 次读。
+            float v_conv = 0.0f, v_basin = 0.0f, v_rec = 0.0f;
             if (k.conv_gain != 0.0f && k.r > 0) {
                 // 环面回绕只用加减（`%` 在 GPU 上是软除法）；累加顺序仍是 ky→kx、从 0.0 起
                 // ⇒ **逐位不变**（`z=0` 时加 0 是精确的，跳过与加上完全等价）。
@@ -312,7 +316,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                         }
                     }
                 }
-                conv_sm[i] = acc;
+                v_conv = acc;
             }
             // **从共享内存取数**：`pre_t` 是静态的随机索引，走全局是**非合并 gather**
             // （实测 8 次约 0.85 µs，占一步的 17%）；共享内存即使有 bank 冲突也只是
@@ -322,7 +326,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float a = 0.0f;
             for (int j = 0; j < k.fan; ++j)
                 a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
-            rec[i] = a;
+            v_rec = a;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
                 const float x = __fmul_rn(k.basin_pi, rv);  // 用寄存器里的 v（更新前）
@@ -337,7 +341,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 p = __fadd_rn(1.0f, __fmul_rn(r2, p));
                 const float sn = __fmul_rn(rr2, p);
                 const float m = __fsub_rn(kk, __fmul_rn(floorf(__fmul_rn(kk, 0.5f)), 2.0f));
-                basin_buf[i] = __fmul_rn(k.basin_depth,
+                v_basin = __fmul_rn(k.basin_depth,
                                          __fmul_rn(sn, __fsub_rn(1.0f, __fmul_rn(2.0f, m))));
             }
             // 胶质（v5）：慢 EMA + 乘性因子。与 torch 同式同序：
@@ -358,14 +362,14 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 }
                 gfac[i] = fac;
                 // **mode 3（复发回路增益）**：Rust 在胶质之后做 `rec[j] *= gfac[j]`。
-                if (k.glia_mode == 3) rec[i] = __fmul_rn(rec[i], fac);
+                if (k.glia_mode == 3) v_rec = __fmul_rn(v_rec, fac);  // 复发回路增益
                 if (k.glia_mode == 1) g1 = fac;
             }
             // **把这一相位要用的全局量一次全读进寄存器**。它们彼此独立 ⇒ 提前发出只付
             // 一次访存延迟；混在依赖链里则每个 load 各等一次。依据：一步耗时对 n **完全
             // 不敏感**（256/512/1024 神经元都是 2.56 µs）⇒ 瓶颈就是"每线程十几次串行访存"，
             // 不是 SM、不是 warp 数、也不是指令数。
-            const int kk = pid[i];
+            const int kk = kk0;
             const float lv = rv;
             const float lrc = rrc;
             const float lgain = rg;
@@ -375,10 +379,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lpm = s_pmean;
             const float lfs = s_fsum;
             const float lfat = s_fat[kk];
-            const float lcs = conv_sm[i];
-            const float lbs = basin_buf[i];
+            const float lcs = v_conv;
+            const float lbs = v_basin;
             const float lk0 = leakk;
-            const float lrec = rec[i];
+            const float lrec = v_rec;
             const float lw = w_in[hist[t] * n + i];
             const float lnoise = (k.noise_sigma != 0.0f) ? noise[t * n + i] : 0.0f;
             const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
