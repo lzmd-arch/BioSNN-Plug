@@ -60,6 +60,8 @@
   .grp { margin: 10px 0 4px; color: var(--dim); font-size: 12px; letter-spacing: .3px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 14px; }
   .fld { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .fldcol { display: flex; flex-direction: column; gap: 2px; }
+  .hint { color: #5a6b7d; font-size: 11px; line-height: 1.35; }
   .fld label { color: var(--dim); min-width: 118px; }
   .fld input[type=number], .fld input[type=text], .fld select { width: 100%; }
   .fld .help { color: #5a6b7d; font-size: 11px; }
@@ -187,7 +189,17 @@ function renderForm() {
         };
         if (f.default !== null) form[f.key] = f.kind === "text" ? String(f.default) : Number(f.default);
       }
-      wrap.appendChild(inp); g.appendChild(wrap);
+      wrap.appendChild(inp);
+      const col = document.createElement("div");
+      col.className = "fldcol";
+      col.appendChild(wrap);
+      if (f.help) {
+        const hint = document.createElement("div");
+        hint.className = "hint";
+        hint.textContent = f.help;
+        col.appendChild(hint);
+      }
+      g.appendChild(col);
     }
     box.appendChild(g);
   }
@@ -211,7 +223,7 @@ async function loadRuns() {
     for (const x of d.runs) {
       const o = document.createElement("option");
       o.value = x.tag;
-      o.textContent = x.tag + (x.running ? " ●" : "") + (x.epoch != null ? "  E" + x.epoch : "");
+      o.textContent = x.label || x.tag;
       sel.appendChild(o);
     }
     if (cur && d.runs.some((x) => x.tag === cur)) sel.value = cur;

@@ -30,6 +30,7 @@ import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PAGE = ROOT / "scripts" / "monitor" / "index.html"
@@ -47,175 +48,8 @@ TAG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 # 出生表单的 **schema**（唯一可信来源：页面只提交这些键，服务端只拼这些旗标）
 # ------------------------------------------------------------------ #
 #: 分组 → 字段。`kind`：int / float / bool / enum / text。
-SCHEMA: dict[str, list[dict]] = {
-    "出生": [
-        {
-            "key": "tag",
-            "flag": None,
-            "kind": "text",
-            "default": "NEW",
-            "help": "名字（日志/档案文件名）",
-        },
-        {"key": "net_seed", "flag": "--net-seed", "kind": "int", "default": 613, "help": "种子"},
-        {"key": "epochs", "flag": "--epochs", "kind": "int", "default": 200, "help": "预算纪元"},
-        {
-            "key": "device",
-            "flag": "--device",
-            "kind": "enum",
-            "choices": ["auto", "cpu", "cuda"],
-            "default": "auto",
-        },
-        {
-            "key": "engine_impl",
-            "flag": "--engine-impl",
-            "kind": "enum",
-            "choices": ["py", "hybrid"],
-            "default": "py",
-        },
-        {"key": "sleep_authority", "flag": "--sleep-authority", "kind": "bool", "default": True},
-    ],
-    "SiG8 器（基因组；出生后由她自己改写）": [
-        {
-            "key": "organs",
-            "flag": "--organs",
-            "kind": "int",
-            "default": 169,
-            "help": "器数（169 = SiG8）",
-        },
-        {"key": "slow_frac", "flag": "--slow-frac", "kind": "float", "default": None},
-        {"key": "slow_tau", "flag": "--slow-tau", "kind": "float", "default": None},
-        {"key": "slow_bias", "flag": "--slow-bias", "kind": "float", "default": None},
-        {"key": "hetero_tau", "flag": "--hetero-tau", "kind": "float", "default": None},
-        {"key": "conv_radius", "flag": "--conv-radius", "kind": "int", "default": None},
-        {"key": "conv_gain", "flag": "--conv-gain", "kind": "float", "default": None},
-        {"key": "basin_depth", "flag": "--basin-depth", "kind": "float", "default": None},
-        {"key": "aniso", "flag": "--aniso", "kind": "float", "default": None},
-        {"key": "pool_cross", "flag": "--pool-cross", "kind": "float", "default": None},
-        {"key": "pool_fat", "flag": "--pool-fat", "kind": "float", "default": None},
-        {"key": "pool_own", "flag": "--pool-own", "kind": "float", "default": None},
-        {"key": "pool_tau_kappa", "flag": "--pool-tau-kappa", "kind": "float", "default": None},
-        {"key": "pool_tau_target", "flag": "--pool-tau-target", "kind": "float", "default": None},
-        {"key": "counter_gain", "flag": "--counter-gain", "kind": "float", "default": None},
-        {"key": "counter_lag", "flag": "--counter-lag", "kind": "int", "default": None},
-        {"key": "phase_gain", "flag": "--phase-gain", "kind": "float", "default": None},
-    ],
-    "胶质（G1′）": [
-        {
-            "key": "glia_gain",
-            "flag": "--glia-gain",
-            "kind": "float",
-            "default": 0.2,
-            "help": "推荐从 0.2 起",
-        },
-        {
-            "key": "glia_mode",
-            "flag": "--glia-mode",
-            "kind": "enum",
-            "choices": ["1", "2", "3"],
-            "default": "3",
-        },
-        {"key": "glia_target", "flag": "--glia-target", "kind": "float", "default": 0.06},
-        {
-            "key": "glia_pause_edits",
-            "flag": "--glia-pause-edits",
-            "kind": "enum",
-            "choices": ["0", "1", "2"],
-            "default": "0",
-        },
-    ],
-    "三大件": [
-        {
-            "key": "carry_state",
-            "flag": "--carry-state",
-            "kind": "bool",
-            "default": True,
-            "help": "状态海跨纪元",
-        },
-        {
-            "key": "archive_body",
-            "flag": "--archive-body",
-            "kind": "bool",
-            "default": True,
-            "help": "表达体存档",
-        },
-        {
-            "key": "inverse_device",
-            "flag": "--inverse-device",
-            "kind": "bool",
-            "default": False,
-            "help": "逆元装置族",
-        },
-        {"key": "inverse_beta", "flag": "--inverse-beta", "kind": "float", "default": None},
-        {"key": "inverse_modes", "flag": "--inverse-modes", "kind": "int", "default": None},
-    ],
-    "权限（全开包可覆盖）": [
-        {
-            "key": "full_individual",
-            "flag": "--full-individual",
-            "kind": "bool",
-            "default": True,
-            "help": "全开总开关",
-        },
-        {"key": "all_permissions", "flag": "--all-permissions", "kind": "bool", "default": True},
-        {"key": "self_edit", "flag": "--self-edit", "kind": "bool", "default": True},
-        {"key": "grow", "flag": "--grow", "kind": "bool", "default": True},
-        {"key": "merge", "flag": "--merge", "kind": "bool", "default": True},
-        {"key": "neuron_authority", "flag": "--neuron-authority", "kind": "bool", "default": True},
-        {"key": "goal_authority", "flag": "--goal-authority", "kind": "bool", "default": True},
-        {"key": "law_self", "flag": "--law-self", "kind": "bool", "default": True},
-        {"key": "dyn_authority", "flag": "--dyn-authority", "kind": "bool", "default": True},
-        {"key": "self_select", "flag": "--self-select", "kind": "bool", "default": True},
-        {"key": "self_history", "flag": "--self-history", "kind": "bool", "default": True},
-        {
-            "key": "end_mark",
-            "flag": "--end-mark",
-            "kind": "bool",
-            "default": False,
-            "help": "结束标记（她能写）",
-        },
-    ],
-    "能力与机制": [
-        {"key": "tools", "flag": "--tools", "kind": "bool", "default": True},
-        {"key": "tool_formulas", "flag": "--tool-formulas", "kind": "bool", "default": True},
-        {"key": "world_choice", "flag": "--world-choice", "kind": "bool", "default": True},
-        {"key": "world_marks", "flag": "--world-marks", "kind": "bool", "default": True},
-        {"key": "self_trail", "flag": "--self-trail", "kind": "bool", "default": True},
-        {"key": "self_measure", "flag": "--self-measure", "kind": "bool", "default": True},
-        {"key": "selfmodel", "flag": "--selfmodel", "kind": "bool", "default": True},
-        {"key": "entities", "flag": "--entities", "kind": "bool", "default": True},
-        {"key": "rank_coherence", "flag": "--rank-coherence", "kind": "bool", "default": True},
-        {"key": "body_params", "flag": "--body-params", "kind": "bool", "default": True},
-        {"key": "sleeve", "flag": "--sleeve", "kind": "bool", "default": True},
-        {"key": "overdrive", "flag": "--overdrive", "kind": "bool", "default": True},
-        {"key": "sonora", "flag": "--sonora", "kind": "bool", "default": True},
-        {"key": "sediment_write", "flag": "--sediment-write", "kind": "bool", "default": True},
-        {"key": "sediment_read", "flag": "--sediment-read", "kind": "bool", "default": True},
-        {"key": "homeostat", "flag": "--homeostat", "kind": "float", "default": 1.0},
-        {"key": "metab_income", "flag": "--metab-income", "kind": "bool", "default": True},
-        {"key": "noise_homeostat", "flag": "--noise-homeostat", "kind": "bool", "default": True},
-        {"key": "fire_homeostat", "flag": "--fire-homeostat", "kind": "bool", "default": True},
-        {"key": "rescue", "flag": "--rescue", "kind": "bool", "default": True},
-        {
-            "key": "survive_ceiling",
-            "flag": "--survive-ceiling",
-            "kind": "float",
-            "default": 0.0,
-            "help": "生存护栏上限（0 = 自动：她的门槛−0.05）",
-        },
-        {"key": "rsi_holdout", "flag": "--rsi-holdout", "kind": "float", "default": 0.2},
-        {"key": "rsi_holdout_epochs", "flag": "--rsi-holdout-epochs", "kind": "int", "default": 20},
-        {"key": "constitution_every", "flag": "--constitution-every", "kind": "int", "default": 10},
-        {"key": "archive_every", "flag": "--archive-every", "kind": "int", "default": 40},
-        {
-            "key": "llm",
-            "flag": "--llm",
-            "kind": "enum",
-            "choices": ["0", "1", "2"],
-            "default": "0",
-            "help": "世界之声：2 = 探到就开",
-        },
-    ],
-}
+sys.path.insert(0, str(ROOT))  # 直接跑脚本时 sys.path[0] 是 scripts/，不是仓库根
+from scripts.monitor_schema import SCHEMA  # noqa: E402
 
 #: 旗标 → (kind)，供 `/api/spawn` 校验。页面永远只能提交这些键。
 _FIELDS = {f["key"]: f for grp in SCHEMA.values() for f in grp}
@@ -318,7 +152,12 @@ class Runs:
             if snap:
                 x.setdefault("epoch", snap.get("epoch"))
                 x.setdefault("state", snap.get("state"))
-        return sorted(out, key=lambda x: str(x.get("tag")))
+            x.setdefault("label", x["tag"] + (" ●" if x.get("running") else ""))
+        live_tags = {x["tag"] for x in out}
+        for a in archive_rows():
+            if a["tag"] not in live_tags:
+                out.append({k: a[k] for k in ("tag", "label", "running", "pid", "epoch", "state")})
+        return out  # 活的在前、档案在后（各自的顺序已经定好）
 
 
 def _read_json(p: pathlib.Path) -> dict | None:
@@ -326,6 +165,69 @@ def _read_json(p: pathlib.Path) -> dict | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+_ARC_CACHE: dict = {"t": 0.0, "rows": [], "busy": False}
+
+
+def resolve_arc(spec: str) -> pathlib.Path | None:
+    """`arc:SiG8/<name>.json` → 路径。"""
+    if not spec.startswith("arc:"):
+        return None
+    rel = spec[4:].replace("\\", "/")
+    p = ARCHIVE / rel
+    return p if p.exists() else None
+
+
+def _scan_archives(top: int = 80) -> None:
+    """扫档案馆（**只在后台线程里跑**）。先按 mtime 取最近 top 份再解析：
+    arc 下几百个 1 MB 的 JSON，全解析会把第一次请求拖到 30 s 以上（实测超时）。"""
+    try:
+        files = sorted(
+            ARCHIVE.glob("SiG*/arc/*.json"), key=lambda f: f.stat().st_mtime, reverse=True
+        )
+        rows: list[dict] = []
+        for f in files[:top]:
+            try:
+                st = f.stat()
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            argv = list(d.get("argv") or [])
+            name = ""
+            for k, a in enumerate(argv):
+                if a == "--tag" and k + 1 < len(argv):
+                    name = str(argv[k + 1])
+            if not name:
+                name = f.stem[:24]
+            _st = str(d.get("life_state") or "")
+            rows.append(
+                {
+                    # **用相对路径**（`SiG8/arc/xxx.json`）：tag 少了 `arc/` 这一层就解析不到（实测踩到）
+                    "tag": f"arc:{f.relative_to(ARCHIVE).as_posix()}",
+                    "label": (
+                        f"[档案] {name} · {str(d.get('individual') or '')[:8]}"
+                        f" · E{d.get('epochs_lived') or '?'}" + (f" · {_st}" if _st else "")
+                    ),
+                    "running": False,
+                    "pid": None,
+                    "epoch": d.get("epochs_lived"),
+                    "state": d.get("life_state"),
+                    "mtime": st.st_mtime,
+                }
+            )
+        _ARC_CACHE["rows"] = rows
+        _ARC_CACHE["t"] = time.time()
+    finally:
+        _ARC_CACHE["busy"] = False
+
+
+def archive_rows(ttl: float = 60.0, top: int = 80) -> list[dict]:
+    """**绝不阻塞请求**：过期就在后台刷新，先把手里有的返回。"""
+    if time.time() - float(_ARC_CACHE["t"]) >= ttl and not _ARC_CACHE["busy"]:
+        _ARC_CACHE["busy"] = True
+        threading.Thread(target=_scan_archives, args=(top,), daemon=True).start()
+    return _ARC_CACHE["rows"]
 
 
 def newest_archive() -> pathlib.Path | None:
@@ -397,6 +299,8 @@ class State:
         self.tag: str | None = None
 
     def _pick(self, tag: str | None) -> pathlib.Path | None:
+        if tag and tag.startswith("arc:"):
+            return resolve_arc(tag)
         if tag:
             # **指名道姓要这一位就不许退到别人**：她的 json 还没写出来时返回空，
             # 而不是把最新那份的读数挂在她的名字下面（2026-11-28 实测踩到）。
@@ -407,8 +311,13 @@ class State:
 
     def current(self, tag: str | None) -> dict:
         p = self._pick(tag)
-        snap = _read_json(p) if p is not None else None
-        source = "live"
+        # **档案要走折叠器**：原始 JSON 没有顶层 `epoch`（read_live 只适用于实时快照）
+        is_arc = bool(tag and tag.startswith("arc:"))
+        if p is not None and is_arc:
+            snap = archive_snapshot(p)
+        else:
+            snap = _read_json(p) if p is not None else None
+        source = "archive" if is_arc else "live"
         if snap is None:
             arc = newest_archive()
             snap = archive_snapshot(arc) if arc is not None else None
@@ -439,6 +348,9 @@ class State:
                 events = [ln.strip() for ln in tail if EVENT_RE.search(ln)][-12:]
             except Exception:
                 events = []
+        if source == "archive" and not events:
+            # 档案没有日志：把她链上的事件接上（只看类型与位置）
+            events = [f"{e.get('kind')} @{e.get('index')}" for e in (snap.get("events") or [])]
         return {"snapshot": snap, "series": series, "events": events, "source": source}
 
 
@@ -473,7 +385,8 @@ def make_handler(state: State, runs: Runs):
             tag = None
             for part in query.split("&"):
                 if part.startswith("run="):
-                    tag = part[4:]
+                    # **要解码**：浏览器会把 `arc:` 的冒号编成 %3A（实测踩到）
+                    tag = unquote(part[4:])
             if path.startswith("/api/state"):
                 self._json(200, state.current(tag))
                 return
@@ -523,6 +436,7 @@ def main() -> int:
     a = ap.parse_args()
     runs = Runs(a.runs_dir)
     state = State(a.runs_dir)
+    archive_rows(ttl=0.0)  # 预热档案馆索引（后台线程，不挡启动）
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(state, runs))
     print(f"她在这：http://{a.host}:{a.port}/   （Ctrl+C 停）", flush=True)
     with contextlib.suppress(KeyboardInterrupt):
