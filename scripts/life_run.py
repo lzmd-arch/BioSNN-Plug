@@ -1957,6 +1957,13 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--seed-global",
+        type=int,
+        default=1,
+        help="1 = **用 net_seed 播种全局 RNG**（torch/random/numpy），让同种子 = 同一辈子。"
+        "0 = 用库自带的随机初值（不可复现）。实测过：不加这一条，同种子两次跑**纪元 4 就分叉**。",
+    )
+    ap.add_argument(
         "--live-json",
         type=_pathlib.Path,
         default=None,
@@ -3047,6 +3054,18 @@ def main() -> int:
         f"{birth.source}" if args.net_seed < 0 else f"fixed:{args.net_seed}({birth.source})"
     )
 
+    # **全局 RNG 播种**（2026-11-28）：`torch.rand(1)` 出现在改写/结构改写/律组合/自选择的闸门上，
+    # 而全局 RNG 默认由 OS 熵初始化 ⇒ 同种子两次跑**纪元 4 就分叉**（实测）。
+    # 显式生成器（m6_pools 里的 `_ng`/`_dg` 等）不受影响。
+    _global_seeded = 0
+    if int(getattr(args, "seed_global", 1)):
+        import random as _rnd
+
+        torch.manual_seed(int(net_seed))
+        _rnd.seed(int(net_seed))
+        np.random.seed(int(net_seed) % (2**32))
+        _global_seeded = 1
+
     seeds = {"net": net_seed}
     layout = default_layout(vault.CONSTANTS, seeds, int_constants=INT_CONSTANTS)
     vals = dict(vault.CONSTANTS)
@@ -3305,6 +3324,7 @@ def main() -> int:
             # **N 的来路**（2026-11-28）：SiG8 出生时 N 仍未定——两个种子选出不同的 N
             # （613→1600、701→2304，`sweep_results/complex_life/`）。按设计 §七-5 的兜底
             # 用 N=1024，并在出生档案里写明"未被选择规则支持"，不许事后说成选出来的。
+            "global_seeded": int(_global_seeded),
             "N_source": (
                 "fallback-1024（本轮 N 未被选择规则支持）"
                 if int(getattr(args, "organs", 0)) >= 149
