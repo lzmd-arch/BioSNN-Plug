@@ -23,6 +23,32 @@ const SIN_C5: f32 = 1.0 / 120.0;
 const SIN_C7: f32 = -1.0 / 5040.0;
 const SIN_C9: f32 = 1.0 / 362880.0;
 
+/// `e^x` 的多项式实现，**两边逐位相同**（孪生版在 `scripts/m6_pools.py::expf_poly`）。
+/// 只由 `+ − ×` 与 `clamp` 组成，**不调用任何 libm**。
+///
+/// 为什么必须共用一份：`torch.exp` 与 msvcrt 的 `expf`（Rust 链的就是它）在 [−2, 0.2] 上
+/// **20001 个采样点里有 683 个（3.4%）差 1 ulp**。增益是乘性递推，1 ulp 会分叉轨迹，
+/// 所以要么两边同式，要么这一项永远搬不进内核。
+///
+/// 做法：`t = clamp(x,−8,8)/8 ⇒ |t| ≤ 1`，`e^t` 取 8 阶泰勒（截断相对误差 ~1e-6），
+/// 再平方三次得 `e^(8t) = e^x`。增益本来就 clamp 到 [0.2, 5]，这个精度绰绰有余。
+#[inline]
+fn expf_poly(x: f32) -> f32 {
+    let t = x.clamp(-8.0, 8.0) * 0.125f32;
+    let mut p = 1.0f32 / 40320.0f32;
+    p = p * t + 1.0f32 / 5040.0f32;
+    p = p * t + 1.0f32 / 720.0f32;
+    p = p * t + 1.0f32 / 120.0f32;
+    p = p * t + 1.0f32 / 24.0f32;
+    p = p * t + 1.0f32 / 6.0f32;
+    p = p * t + 0.5f32;
+    p = p * t + 1.0f32;
+    p = p * t + 1.0f32;
+    let p2 = p * p;
+    let p4 = p2 * p2;
+    p4 * p4
+}
+
 /// `dst[i] += src[i] * w`（逐元素）。
 ///
 /// **为什么能保证逐位**：AVX2 版本用的是 `_mm256_mul_ps` **再** `_mm256_add_ps`，
@@ -204,6 +230,12 @@ struct Session {
     /// 搬进内核后**逐位不变**（批均值用 `sum/b`，实测与 torch 的 `mean(0)` 逐位相同；
     /// 注意不能写 `sum*(1/b)`——b=7 时两者不同）。
     f_i: Vec<f32>,
+    /// **v19**：增益的更新内率（`eta_hist`）。搬进内核后增益每 4 步在这里更新一次，
+    /// Python 每段只看结果 ⇒ `SEG` 可以拉长而**动力学不变**。
+    eta_hist: f32,
+    /// 相位内的步计数（增益每 4 步一次；输入期与自发期的守卫不同）
+    t_in: usize,
+    t_sp: usize,
     nidx_k: usize,
     leak: Vec<f32>,
     pace: Vec<f32>,
@@ -393,6 +425,9 @@ impl Session {
         o += n * 4;
         let g_slow = rv_f32(a, o, bn);
         o += bn * 4;
+        // **v19**：增益更新内率
+        let eta_hist = rd_f32(a, o);
+        o += 4;
         let w_in = rv_f32(a, o, vocab * n);
         o += vocab * n * 4;
         // hist（批次主序）这段的偏移由调用方按同一公式算
@@ -472,6 +507,9 @@ impl Session {
             ref_mode,
             gain_spont,
             f_i: vec![f_target as f32; n],
+            eta_hist,
+            t_in: 0,
+            t_sp: 0,
             nidx_k,
             leak,
             pace,
@@ -557,6 +595,9 @@ impl Session {
             ref_mode,
             gain_spont,
             f_i,
+            eta_hist,
+            t_in,
+            t_sp,
             nidx_k,
             leak,
             pace,
@@ -1081,6 +1122,20 @@ impl Session {
                     }
                     f_i[i] = 0.9f32 * f_i[i] + 0.1f32 * (acc / inv_b);
                 }
+                // **增益每 4 步一次**（相位内计数，与 `run_spont` 的 `% 4 == 3` 同）
+                let tph = if is_in { *t_in } else { *t_sp };
+                if tph % 4 == 3 {
+                    let ft = *f_target as f32;
+                    for i in 0..n {
+                        gain[i] = (gain[i] * expf_poly(*eta_hist * (ft - f_i[i])))
+                            .clamp(0.2, 5.0);
+                    }
+                }
+            }
+            if is_in {
+                *t_in += 1;
+            } else {
+                *t_sp += 1;
             }
             // **计数必须在更新之后**（f_run 用的是本步的新发放，不是上一步的）
             // 整数求和满足结合律 ⇒ 并行分段求和与逐个累加逐位相同
@@ -1095,6 +1150,17 @@ impl Session {
         // **并行区域开销探针**（只在 `KN_PAR_PROBE` 设了的时候跑一次）：量「开一个并行区域」
         // 本身要多少 µs，以及 `bn` 个元素的串行/并行求和各要多少。用来判断
         // 步进时间到底花在算上还是花在屏障上。
+        // **`expf_poly` 自检**（`KN_EXP_PROBE`）：把网格上的取值写出去，Python 侧逐位比。
+        if let Ok(path) = std::env::var("KN_EXP_PROBE") {
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let mut x = -8.0f32;
+                while x <= 8.0 {
+                    let _ = writeln!(f, "{:e} {:e}", x, expf_poly(x));
+                    x += 0.0001;
+                }
+            }
+        }
         if let Ok(path) = std::env::var("KN_PAR_PROBE") {
             use std::io::Write as _;
             // (a) 纯区域开销：`for_each` 不产生 reduction，只分块 + 屏障
@@ -1169,6 +1235,10 @@ impl Session {
         for x in &self.f_i {
             out.extend_from_slice(&x.to_le_bytes());
         }
+        // **v19**：增益本身也进去了（Python 只镜像，不参与计算）
+        for x in &self.gain {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
     }
 }
 
@@ -1189,7 +1259,7 @@ fn hist_offset(a: &[u8]) -> usize {
     let cx_off = 180 + k2 * k2 * 4 + ca_len * 4;
     let cx_on = rd_u32(a, cx_off) != 0;
     let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
-    cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4
+    cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + 4 + vocab * n * 4
 }
 
 /// 一次进、一次出（含状态），并**把跑完的会话交回去**（常驻模式要接着用它）。
@@ -1252,7 +1322,8 @@ fn main() {
                 let steps_in = rd_u32(&frame, 1) as usize;
                 let steps_sp = rd_u32(&frame, 5) as usize;
                 s.f_run = rd_f64(&frame, 9);
-                s.gain = rv_f32(&frame, 17, s.n);
+                // **v19**：增益由内核自己维护（每 4 步更新）；帧里那份只为保持布局，读掉不用。
+                let _gain_in = rv_f32(&frame, 17, s.n);
                 let hist = rv_u32(&frame, 17 + s.n * 4, s.b * steps_in);
                 let noise = if s.noise_sigma != 0.0 {
                     rv_f32(
@@ -1272,8 +1343,11 @@ fn main() {
                 for x in &s.fat {
                     out.extend_from_slice(&x.to_le_bytes());
                 }
-                // **v18**：本段末尾的 `f_i`（n 个 f32），Python 侧据此每段更新一次 gain
+                // **v18/v19**：本段末尾的 `f_i` 与 `gain`（各 n 个 f32）
                 for x in &s.f_i {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+                for x in &s.gain {
                     out.extend_from_slice(&x.to_le_bytes());
                 }
                 stdout.write_all(&(out.len() as u32).to_le_bytes()).unwrap();

@@ -282,6 +282,8 @@ def pack_p337(
         ("g_slow", np.float32),
     ):
         blob += np.ascontiguousarray(state[key], dt).tobytes()
+    # **v19**：增益更新内率 `eta_hist`（内核里每 4 步更新一次增益）
+    blob += struct.pack("<f", float(np.float32(scal.get("eta_hist", 0.0))))
     blob += np.ascontiguousarray(w_in, np.float32).tobytes()
     blob += hist.reshape(-1).tobytes()  # 批次主序：hist[b*steps_in + t]
     blob += np.ascontiguousarray(state["pace"], np.float32).tobytes()
@@ -321,6 +323,9 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
     o += bn * 4
     # **v18**：逐神经元发放慢 EMA（老内核没有这一段 ⇒ 返回 None）
     f_i = np.frombuffer(blob[o : o + n * 4], np.float32).copy() if len(blob) >= o + n * 4 else None
+    o += n * 4
+    # **v19**：增益本身（内核里每 4 步更新；Python 只镜像）
+    gain = np.frombuffer(blob[o : o + n * 4], np.float32).copy() if len(blob) >= o + n * 4 else None
     return {
         "snaps": snaps,
         "v": v,
@@ -330,4 +335,5 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
         "fat": fat,
         "g_slow": g_slow,
         "f_i": f_i,
+        "gain": gain,
     }

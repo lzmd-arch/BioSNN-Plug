@@ -216,7 +216,9 @@ def reference(
         if t % 4 == 3:
             # **输入期用 eta_hist，自发期用原始 eta_gain**（`run_spont` 的两个循环不同）
             _eta = eta_hist if tok is not None else float(eta_gain)
-            gain = torch.clamp(gain * torch.exp(_eta * (f_target - f_i)), 0.2, 5.0)
+            # **v19**：增益的 `exp` 必须与内核同一个多项式（`torch.exp` 与 libm 差 1 ulp，
+            # 会让 v 在 ulp 级别分叉）；`sinf_poly` 的孪生对手就是它。
+            gain = torch.clamp(gain * M.expf_poly(_eta * (f_target - f_i)), 0.2, 5.0)
             if gain_log is not None:
                 gain_log.append(gain.clone())
         f_run = 0.9 * f_run + 0.1 * float(z.mean())

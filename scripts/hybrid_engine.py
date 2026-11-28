@@ -31,7 +31,8 @@ KERNEL = Path(
         "QS_STEP_KERNEL", str(Path(__file__).resolve().parents[1] / "rust" / "step_kernel")
     )
 )
-SEG = 4  # 增益更新的周期；段长必须整除它
+SEG = 64  # **段长**（v19）：增益每 4 步在内核里更新，所以段长不再受它约束。
+# 段长只影响往返次数：64 步一段时每步摊到的 Python 开销约为 4 步一段的 1/16。
 _MODE = os.environ.get("QS_KERNEL_MODE", "proc")  # "proc" = 常驻进程；"file" = 旧的文件往返
 _PROCS: dict[Path, KernelProcess] = {}
 
@@ -98,7 +99,13 @@ class KernelProcess:
             if len(raw) >= o + self.n * 4
             else None
         )
-        return {"snaps": snaps, "f_run": fr, "fat": fat, "f_i": f_i}
+        o += self.n * 4
+        gain = (
+            np.frombuffer(raw[o : o + self.n * 4], np.float32).copy()
+            if len(raw) >= o + self.n * 4
+            else None
+        )
+        return {"snaps": snaps, "f_run": fr, "fat": fat, "f_i": f_i, "gain": gain}
 
     def query(self) -> dict:
         """cmd 3：取末态 v/ref/thr/f_run/fat。"""
@@ -130,6 +137,12 @@ class KernelProcess:
             if len(raw) >= fi_off + n * 4
             else None
         )
+        g_off = fi_off + n * 4
+        gain = (
+            np.frombuffer(raw[g_off : g_off + n * 4], np.float32).copy()
+            if len(raw) >= g_off + n * 4
+            else None
+        )
         return {
             "v": v,
             "ref": ref,
@@ -138,6 +151,7 @@ class KernelProcess:
             "fat": fat,
             "g_slow": g_slow,
             "f_i": f_i,
+            "gain": gain,
             "n": n,
             "bn": bn,
         }
@@ -310,10 +324,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     f_target = np.float32(cfg["f_target"])
     _eta = float(cfg.get("eta_gain", -1.0))
     eta_hist = 2.0 if _eta < 0.0 else _eta
-    # `run_spont` 只在 `eta_gain >= 0` 时维护 `f_i` 与增益；这里照它的开关
-    # （此前这条路径无条件算，`gain_spont=0` 时算的是永远用不上的数）。
-    gain_spont = _eta >= 0.0
-    f_target_t = torch.tensor(float(f_target), dtype=torch.float32)
+    # **v19**：`f_i` 与增益都由内核维护（`f_i` 逐 step、增益每 4 步），
+    # Python 不再算，只在段末镜像回来。`eta_hist` 仍要送进内核（见 `hp`）。
     f_i = torch.full((n,), float(f_target), dtype=torch.float32)
     net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
     hp = {
@@ -333,6 +345,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "glocal": float(cfg.get("g_local", 0.0)),
         "ref_mode": int(cfg["ref_mode"]),
         "gain_spont": 1 if float(cfg.get("eta_gain", -1.0)) >= 0.0 else 0,
+        # **v19**：增益的更新内率搬进内核
+        "eta_hist": float(eta_hist),
         "steps_sp": 0,
         # **v12 慢层**
         "n_slow": round(float(cfg.get("slow_frac", 0.0)) * n),
@@ -447,6 +461,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     g_slow=tail["g_slow"],
                 )
                 state["f_i"] = tail.get("f_i")
+                if tail.get("gain") is not None:
+                    state["gain"] = tail["gain"]
                 first = False
             else:
                 r = proc.tick(
@@ -461,6 +477,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                 state["f_run"] = r["f_run"]
                 state["fat"] = r["fat"]
                 state["f_i"] = r.get("f_i")
+                if r.get("gain") is not None:
+                    state["gain"] = r["gain"]
             # **每段一次，不再逐 step 走 Python**（v18）。原来那 6 个 torch 调用
             # （reshape/astype/mean/from_numpy/乘/加）在 B=1 上摊到约 31 µs/步。
             # `f_i` 的 EMA 已搬进内核（与 torch 逐位相同：批均值走 `sum/b`）；
@@ -468,16 +486,9 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             # 搬进内核就不是逐位了。故本段的增益更新仍是每段恰好一次（`SEG|seg` 时等价）。
             if state.get("f_i") is not None:
                 f_i = torch.from_numpy(np.ascontiguousarray(state["f_i"], np.float32))
-            # **输入期与自发期的门不同**（照 `run_spont`）：输入期的更新判据是
-            # `eta_hist >= 0`（`eta_hist` 在 `eta_gain<0` 时取 2.0 ⇒ **恒真**），
-            # 自发期是 `eta_gain >= 0`。所以 `eta_gain=-1` 时输入期照样漂、自发期不漂。
-            if (phase == "in" or gain_spont) and (t_local + seg - 1) % SEG == SEG - 1:
-                state["gain"] = torch.clamp(
-                    torch.as_tensor(state["gain"], dtype=torch.float32)
-                    * torch.exp(eta_hist * (f_target_t - f_i)),
-                    0.2,
-                    5.0,
-                )
+            # **v19**：增益已经在内核里每 4 步更新一次（与 `run_spont` 同式同序，
+            # 两边共用 `expf_poly`），Python 这里只镜像，**不再参与计算**。
+            # 这正是 `SEG` 可以拉长的原因：动力学不依赖段长。
             state["z"] = snaps[-1].copy()
             outlist.append(snaps)
             t_local += seg
@@ -498,6 +509,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         if snaps_sp
         else np.zeros((bn, 0), np.uint8)
     )
+    if state.get("f_i") is not None:
+        f_i = torch.from_numpy(np.ascontiguousarray(state["f_i"], np.float32))
     return {"snaps_in": snaps_in_a, "snaps_sp": snaps_sp_a, "state": state, "f_i": f_i}
 
 

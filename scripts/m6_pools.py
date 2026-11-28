@@ -236,6 +236,44 @@ def sinf_poly(t: torch.Tensor) -> torch.Tensor:
     return s * (1.0 - 2.0 * torch.remainder(k, 2.0))
 
 
+# `e^t` 泰勒系数：**必须用 f32 除法得到**（`np.float32(1)/np.float32(c)` 是单次舍入，
+# 与 Rust 的 `1.0f32 / c` 逐位相同；`1.0/c` 是 f64 再降型 = 双重舍入，个别情形会差一位）
+def _f32_div(a: float, b: float) -> float:
+    """**f32 除法**得到的系数（单次舍入，与 Rust 的 `1.0f32 / c` 逐位相同）。"""
+    return float(torch.tensor(a, dtype=torch.float32) / torch.tensor(b, dtype=torch.float32))
+
+
+_EXP_C8 = _f32_div(1.0, 40320.0)
+_EXP_C7 = _f32_div(1.0, 5040.0)
+_EXP_C6 = _f32_div(1.0, 720.0)
+_EXP_C5 = _f32_div(1.0, 120.0)
+_EXP_C4 = _f32_div(1.0, 24.0)
+_EXP_C3 = _f32_div(1.0, 6.0)
+
+
+def expf_poly(x):
+    """`e^x` 的多项式实现，**与 Rust 内核 `expf_poly` 逐位相同**。
+
+    只由 `+ − ×` 与 `clamp` 构成，不调用任何库函数。增益是乘性递推，
+    `torch.exp` 与 libm 的 `expf` 在 [−2, 0.2] 上有 3.4% 的点差 1 ulp ⇒ 会把轨迹分开，
+    所以两边必须共用一份实现（与 `sinf_poly` 同一个理由）。
+
+    `t = clamp(x,−8,8)/8`（|t| ≤ 1）取 8 阶泰勒，再平方三次得 `e^(8t) = e^x`。
+    """
+    t = torch.clamp(x, -8.0, 8.0) / 8.0
+    # 系数用 **f32 除法** 得到（`1.0/c` 是 f64 除法再降型 = 双重舍入，
+    # 与 Rust 的 `1.0f32/c` 不保证同一位）
+    p = torch.full_like(t, _EXP_C8)
+    for c in (_EXP_C7, _EXP_C6, _EXP_C5, _EXP_C4, _EXP_C3):
+        p = p * t + c
+    p = p * t + 0.5
+    p = p * t + 1.0
+    p = p * t + 1.0
+    p2 = p * p
+    p4 = p2 * p2
+    return p4 * p4
+
+
 @torch.no_grad()
 def run_spont(
     seed: int,
@@ -1108,7 +1146,7 @@ def run_spont(
         if eta_hist >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if t % 4 == 3:
-                gain = torch.clamp(gain * torch.exp(eta_hist * (f_target - f_i)), 0.2, 5.0)
+                gain = torch.clamp(gain * expf_poly(eta_hist * (f_target - f_i)), 0.2, 5.0)
         f_run = 0.9 * f_run + 0.1 * float(z.mean())
 
     if v0 is not None and tuple(v0.shape) == tuple(v.shape):
@@ -1527,7 +1565,7 @@ def run_spont(
         if eta_gain >= 0.0:
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if step % 4 == 3:
-                gain = torch.clamp(gain * torch.exp(eta_gain * (f_target - f_i)), 0.2, 5.0)
+                gain = torch.clamp(gain * expf_poly(eta_gain * (f_target - f_i)), 0.2, 5.0)
         if step < record_len:
             early += z
             # **早读旁路**（KRL-1）：调用方自带一个 list 时，把前 `early_len` 步的快照塞进去。
