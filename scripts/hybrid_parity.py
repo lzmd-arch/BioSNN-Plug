@@ -64,6 +64,8 @@ def reference(
     slow_tau=500.0,
     slow_bias=0.0,
     g_inh=0.0,
+    pool_tau_kappa=0.0,
+    pool_tau_target=0.06,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -175,14 +177,21 @@ def reference(
                     _F.pad(z.view(b, 1, _side, _side), (_r, _r, _r, _r), mode="circular"), _kb
                 ).view(b, n)
                 cur = cur + conv_gain * (z - _sm)
+        if pool_tau_kappa > 0.0:
+            # **按池 τ**（mode 3）：先算逐池倍率，再逐神经元取 leak
+            _ratio = (phk - float(pool_tau_target)) / max(float(pool_tau_target), 1e-6)
+            _sc = (1.0 - float(pool_tau_kappa) * _ratio).clamp(0.5, 2.0)
+            _lk = (leak.unsqueeze(0) * _sc[:, pid]).clamp(max=0.999)
+        else:
+            _lk = leak
         if cwx is not None:
             rec_y = torch.zeros(b, n)
             for j in range(pre.shape[1]):
                 rec_y = rec_y + py_s[:, pre[:, j]] * wrec[:, j]
-            nw = leak * (swx * v + cwx * wv) + rec_y - py_s * reset
-            nv = leak * (cwx * v - swx * wv) + cur + rec - px_s * reset
+            nw = _lk * (swx * v + cwx * wv) + rec_y - py_s * reset
+            nv = _lk * (cwx * v - swx * wv) + cur + rec - px_s * reset
         else:
-            nv = leak * v + cur + rec - z * reset
+            nv = _lk * v + cur + rec - z * reset
         if noise_sigma != 0.0:
             nv = nv + noise_sigma * torch.randn(nv.shape, generator=ng)
         if nv_log is not None:
@@ -265,6 +274,8 @@ def case(
     near_r=0,
     cur_add=None,
     omega=None,
+    pool_tau_kappa=0.0,
+    pool_tau_target=0.06,
     slow_frac=0.0,
     slow_tau=500.0,
     slow_bias=0.0,
@@ -298,6 +309,9 @@ def case(
         kw.update(omega=torch.as_tensor(np.asarray(omega, np.float32)))
     if slow_frac > 0.0:
         kw.update(slow_frac=slow_frac, slow_tau=slow_tau, slow_bias=slow_bias)
+    if pool_tau_kappa > 0.0:
+        # `run_spont` 那边叫 `liquid_*`；mode 3 是"按池 τ"
+        kw.update(liquid_mode=3, liquid_kappa=pool_tau_kappa, liquid_target=pool_tau_target)
     if conv_gain != 0.0 and conv_radius > 0:
         kw.update(conv_radius=conv_radius, conv_gain=conv_gain)
     if basin_depth > 0.0:
@@ -366,6 +380,8 @@ def case(
         near_idx=near_idx,
         cur_add=cur_add,
         omega=omega,
+        pool_tau_kappa=pool_tau_kappa,
+        pool_tau_target=pool_tau_target,
         slow_frac=slow_frac,
         slow_tau=slow_tau,
         slow_bias=slow_bias,
@@ -423,6 +439,8 @@ def case(
     if omega is not None:
         cfg["omega"] = np.asarray(omega, np.float32)
     cfg["slow_frac"] = float(slow_frac)
+    cfg["pool_tau_kappa"] = float(pool_tau_kappa)
+    cfg["pool_tau_target"] = float(pool_tau_target)
     cfg["slow_tau"] = float(slow_tau)
     cfg["slow_bias"] = float(slow_bias)
     cfg["g_inh"] = float(g_inh)
@@ -459,6 +477,11 @@ CASES = [
     ("L1 索引式局部场 r=6", dict(g_local=0.4, near_r=6)),
     ("S1 慢层 8%", dict(slow_frac=0.08, slow_tau=20.0, slow_bias=0.1)),
     ("I1 全局抑制 g_inh=0.3", dict(g_inh=0.3, pown=0.4)),
+    ("LQ1 按池 τ κ=0.5", dict(pool_tau_kappa=0.5, pool_tau_target=0.06)),
+    (
+        "LQ2 按池 τ + 池项 + 慢层",
+        dict(pool_tau_kappa=0.5, pown=0.4, slow_frac=0.05, slow_tau=10.0, slow_bias=-0.2),
+    ),
     ("I2 全局抑制 + 慢层", dict(g_inh=0.2, slow_frac=0.05, slow_tau=10.0)),
     (
         "S2 慢层 + 池项 + 噪声",

@@ -690,6 +690,8 @@ def _hybrid_epoch(
     slow_tau: float = 500.0,
     slow_bias: float = 0.0,
     g_inh: float = 0.0,
+    pool_tau_kappa: float = 0.0,
+    pool_tau_target: float = 0.06,
     theta: float = 0.5,
     v_start,
     record_len,
@@ -771,6 +773,9 @@ def _hybrid_epoch(
     cfg["slow_tau"] = float(slow_tau)
     cfg["slow_bias"] = float(slow_bias)
     cfg["g_inh"] = float(g_inh)
+    # **v16 按池 τ**
+    cfg["pool_tau_kappa"] = float(pool_tau_kappa)
+    cfg["pool_tau_target"] = float(pool_tau_target)
     # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
     if omega is not None:
         cfg["omega"] = np.asarray(omega.detach().to("cpu", torch.float32).numpy(), np.float32)
@@ -5806,6 +5811,8 @@ def main() -> int:
                     slow_tau=float(getattr(args, "slow_tau", 500.0)),
                     slow_bias=float(getattr(args, "slow_bias", 0.0)),
                     g_inh=float(g_inh_eff),
+                    pool_tau_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
+                    pool_tau_target=float(getattr(args, "pool_tau_target", 0.06)),
                     # **theta 必须与 py 路径同源**：`args.theta × theta 恒温器`
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     v_start=carry_v,
@@ -5826,9 +5833,8 @@ def main() -> int:
                         or float(args.drive_freq) != 0.0,
                         # **cur_add 已进内核**（v9）：sleeve 的常数驱动逐纪元传进去
                         "cur_add": False,
-                        # **按池 τ（liquid_mode=3）还没进内核**：实值路径会用到（复值路径不用）
-                        "liquid": int(getattr(args, "pool_tau_kappa", 0.0) > 0.0)
-                        and _omega is None,
+                        # **按池 τ（mode 3）已进内核**（v16）；只有 LNN 的 mode 1/2 还没做
+                        "liquid_lnn": float(getattr(args, "liquid_tau", 0.0)) != 0.0,
                         # **慢层已进内核**（v12）；但 `slow_isolated != 0`（接线重排）还没做
                         "slow_isolated": int(getattr(args, "slow_isolated", 0)) != 0,
                         # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式

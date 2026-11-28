@@ -256,10 +256,13 @@ def pack_p337(
     # **v12：慢层**（2026-11-28）：前 n_slow 个神经元的 τ 已在 leak 里，这里只传计数与偏置
     # v13：外加 `g_inh`（全局抑制强度）
     blob += struct.pack(
-        "<Iff",
+        "<Iffff",
         int(scal.get("n_slow", 0)),
         float(np.float32(scal.get("slow_bias", 0.0))),
         float(np.float32(scal.get("g_inh", 0.0))),
+        # **v16：按池 τ（liquid_mode=3）**：κ 与目标；κ=0 ⇒ 整段不生效
+        float(np.float32(scal.get("liquid_kappa", 0.0))),
+        float(np.float32(scal.get("liquid_target", 0.06))),
     )
     blob += struct.pack("<I", 1 if complex_cfg is not None else 0)
     if complex_cfg is not None:

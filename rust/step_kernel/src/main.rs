@@ -107,6 +107,9 @@ struct Session {
     slow_bias: f32,
     // **v13：全局抑制**
     g_inh: f32,
+    // **v16：按池 τ**
+    liquid_kappa: f32,
+    liquid_target: f32,
     // **v10：复值引擎**
     complex_on: bool,
     cwx: Vec<f32>,
@@ -206,6 +209,10 @@ impl Session {
         let slow_bias = rd_f32(a, o);
         o += 4;
         let g_inh = rd_f32(a, o);
+        o += 4;
+        let liquid_kappa = rd_f32(a, o);
+        o += 4;
+        let liquid_target = rd_f32(a, o);
         o += 4;
         // **v10**：复值引擎（ω 的 cos/sin 由 Python 预计算）
         let complex_on = rd_u32(a, o) != 0;
@@ -350,6 +357,8 @@ impl Session {
             n_slow,
             slow_bias,
             g_inh,
+            liquid_kappa,
+            liquid_target,
             complex_on,
             cwx,
             swx,
@@ -432,6 +441,8 @@ impl Session {
             n_slow,
             slow_bias,
             g_inh,
+            liquid_kappa,
+            liquid_target,
             complex_on,
             cwx,
             swx,
@@ -459,6 +470,7 @@ impl Session {
         let use_glia = glia_gain > 0.0;
         let use_noise = noise_sigma != 0.0;
         let use_bio = use_glia
+            || *liquid_kappa != 0.0
             || *g_inh != 0.0
             || use_noise
             || *basin_depth > 0.0
@@ -783,14 +795,23 @@ impl Session {
                         c = c + conv_gain * (zf[idx] - conv_sm[idx]);
                     }
                     // **复值步进**（v10）：与 `run_spont` 的 complex 分支逐项同序
+                    // **按池 τ（v16）**：`_lk = clamp(leak·(1−κ·(phk_k−target)/target), ≤0.999)`
+                    let lk_i = if *liquid_kappa != 0.0 {
+                        let tgt = if *liquid_target != 0.0 { *liquid_target } else { 1e-6 };
+                        let ratio = (phk[bb * nk + k] - tgt) / tgt;
+                        let sc = (1.0f32 - *liquid_kappa * ratio).clamp(0.5, 2.0);
+                        (leak[i] * sc).min(0.999)
+                    } else {
+                        leak[i]
+                    };
                     let (nv_raw, nw) = if *complex_on {
-                        let nwv = leak[i] * (swx[i] * v[idx] + cwx[i] * w[idx]) + rec_y[idx]
+                        let nwv = lk_i * (swx[i] * v[idx] + cwx[i] * w[idx]) + rec_y[idx]
                             - py[idx] * reset;
-                        let nvv = leak[i] * (cwx[i] * v[idx] - swx[i] * w[idx]) + c + rec[idx]
+                        let nvv = lk_i * (cwx[i] * v[idx] - swx[i] * w[idx]) + c + rec[idx]
                             - px[idx] * reset;
                         (nvv, nwv)
                     } else {
-                        (leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset, 0.0)
+                        (lk_i * v[idx] + c + rec[idx] - z[idx] as f32 * reset, 0.0)
                     };
                     // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
                     let nv = if use_noise {
@@ -875,8 +896,8 @@ fn hist_offset(a: &[u8]) -> usize {
     // 布局：148 + k2²×4（卷积核结束）→ 多井 2×f32 → ca_len(u32) → cur_add
     let ca_len = rd_u32(a, 156 + k2 * k2 * 4) as usize;
     // v10：复值引擎 —— complex_on(4) + cwx(n) + swx(n) + w(bn) + px(bn) + py(bn)
-    // v12/13：慢层 n_slow(u32) + slow_bias(f32) + g_inh(f32)
-    let cx_off = 172 + k2 * k2 * 4 + ca_len * 4;
+    // v12/13/16：慢层 n_slow(u32) + slow_bias(f32) + g_inh(f32) + liquid κ/target(2×f32)
+    let cx_off = 180 + k2 * k2 * 4 + ca_len * 4;
     let cx_on = rd_u32(a, cx_off) != 0;
     let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
     cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + vocab * n * 4

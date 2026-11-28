@@ -321,6 +321,9 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
         "slow_bias": float(cfg.get("slow_bias", 0.0)),
         "g_inh": float(cfg.get("g_inh", 0.0)),
+        # **v16 按池 τ**
+        "liquid_kappa": float(cfg.get("pool_tau_kappa", 0.0)),
+        "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     # **噪声由 Python 生成**（v5）：内核里没有 RNG，也不需要。
@@ -534,6 +537,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         "n_slow": int(round(float(cfg.get("slow_frac", 0.0)) * n)),
         "slow_bias": float(cfg.get("slow_bias", 0.0)),
         "g_inh": float(cfg.get("g_inh", 0.0)),
+        # **v16 按池 τ**
+        "liquid_kappa": float(cfg.get("pool_tau_kappa", 0.0)),
+        "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     snaps_in: list[np.ndarray] = []
