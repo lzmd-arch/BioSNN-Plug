@@ -248,9 +248,12 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 }
                 conv_sm[i] = acc;
             }
+            // **从共享内存取数**：`pre_t` 是静态的随机索引，走全局是**非合并 gather**
+            // （实测 8 次约 0.85 µs，占一步的 17%）；共享内存即使有 bank 冲突也只是
+            // 几路串行，远好过 8 次全局分散事务。取到的值与原全局缓冲**完全相同**。
             float a = 0.0f;
             for (int j = 0; j < k.fan; ++j)
-                a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], zgc[pre_t[j * n + i]]));
+                a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
             rec[i] = a;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
