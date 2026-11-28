@@ -1493,6 +1493,38 @@ B=8（16 线程）内核 168.5 µs/步（5.94 kHz）。
 就不是逐位了）——卷积那 49 个抽头本来靠 FMA 还能再快一倍。
 再往下只能是**持久 CUDA 内核**那条路（本表在 v19 之前就写过它是唯一到 MHz 的路）。
 
+### v24：GPU 通道打通（配方），1 MHz 的下一步
+
+**结论先说：1 MHz 没做到。** CPU 内核停在 **121 kHz**；再往上是 GPU，而 GPU 的**通道**
+这一轮打通了，**持久内核本身还没写**。
+
+**CPU 为什么到头了**：一步里仅卷积就是 50k 次乘加（49 抽头 × 1024），而不许 FMA
+（FMA 把乘加合成一次舍入，就不是逐位）⇒ 25k 乘 + 25k 加 ÷ 8 宽 ÷ 2 口 ≈ **2.1 µs**，
+单这一项就超过 1 µs 的整份预算。加上 `rec` 的 8192 次 gather（已在硬件 gather 的地板上）
+与神经元循环，单核地板约 **6 µs/步 ≈ 160 kHz**。
+
+**GPU 通道的三个坑与配方**（都实测过）：
+
+1. **`torch.utils.cpp_extension` 在本机不可用**：它把 `-I` 路径**不加引号**丢给 nvcc，
+   而路径里既有空格（`Program Files\NVIDIA ...`）又有非 ASCII（用户目录，`离中梦蝶`）
+   ⇒ `c1xx: fatal error C1083: 无法打开源文件: "离"`。装 ninja、把 Python 头拷到 ASCII 路径、
+   monkeypatch `include_paths` 都**没**绕过去（`cpp_extension.py:1625` 才是真正的调用点）。
+2. **nvcc 本身是好的**：`vcvars64.bat` 的环境 + **ASCII 工作目录**下
+   `nvcc -ptx -arch=sm_120 -fmad=false` 直接通。所以**自己调 nvcc，不用 torch 的构建**。
+3. **加载与启动**：`nvcuda.dll` 的 `cuInit / cuModuleLoadData / cuModuleGetFunction /
+   cuLaunchKernel`，参数直指 **torch 张量的 `data_ptr()`**——驱动 API 与运行时 API 共用
+   同一个主上下文，不需要额外的显存管理。
+
+`scripts/gpu_probe.py` 是这条通道的最小可跑样例（编 PTX → 加载 → 在 CUDA 张量上跑 → 验值），
+`QS_GPU_BUILD` 可改构建目录（**必须 ASCII 无空格**，默认 `D:/qs_gpu_build`）。
+
+**下一步（持久内核）的要点，写死**：一个 block 1024 线程（一线程一神经元）、状态全在显存、
+块内 `__syncthreads()` 分相；**必须 `-fmad=false` 且用 `__fadd_rn/__fmul_rn`**；
+跨元素只有几处归约（`phi_g`、`psum`、`f_i`），**全部可以换成整数计数**（`z` 只有 0/1，
+v23 已经这么做了）⇒ 归约顺序无关紧要，逐位成立。按一步约 150 flop 估，单 SM 约
+0.8 µs/步（≈1.25 MHz），够。**必须共用现有那套 43/43 对拍**，GPU 只接逐位对得上的子集，
+其余回落 CPU。
+
 ## 「D 好像很低」的结案（2026-11-28）
 
 起因：看板上 LIVE613 的 D≈1.00（发放 0.2）。查下来是**同步态**，不是读数坏。
