@@ -98,6 +98,8 @@ class K(ctypes.Structure):
         ("gf_d", ctypes.c_double),
         ("glocal_d", ctypes.c_double),
         ("f_target_d", ctypes.c_double),
+        ("do_reset", ctypes.c_int),
+        ("ck", ctypes.c_float * 81),
     ]
 
 
@@ -336,8 +338,13 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         gf_d=float(cfg["gf"]),
         glocal_d=float(cfg["g_local"]),
         f_target_d=float(f_target),
+        do_reset=0,
     )
 
+    # 卷积权重进内核参数（最多 81 个，r ≤ 4）
+    _ckflat = np.ascontiguousarray(conv_k_np, np.float32).reshape(-1)
+    for _q in range(min(81, _ckflat.size)):
+        kp.ck[_q] = float(_ckflat[_q])
     # **仅供剖析**：`_kp_over` 可以覆盖 K 的任意字段（对拍时不要用）
     for _k, _v in (cfg.get("_kp_over") or {}).items():
         setattr(kp, _k, _v)

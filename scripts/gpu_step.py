@@ -95,6 +95,7 @@ class K(ctypes.Structure):
         ("glocal_d", ctypes.c_double),
         ("f_target_d", ctypes.c_double),
         ("do_reset", ctypes.c_int),
+        ("ck", ctypes.c_float * 81),
     ]
 
 
@@ -393,6 +394,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         sess = _build_session(
             net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
         )
+        sess["conv_k_np"] = np.ascontiguousarray(conv_k, np.float32).reshape(-1)
         sess["key"] = key
         _SESS["s"] = sess
 
@@ -534,6 +536,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
     kp.do_reset = do_reset
+    _ck = sess.get("conv_k_np")
+    if _ck is not None:
+        for _q in range(min(81, _ck.size)):
+            kp.ck[_q] = float(_ck[_q])
 
     cu, fn = _load()
     # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝

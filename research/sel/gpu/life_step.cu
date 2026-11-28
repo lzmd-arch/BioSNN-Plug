@@ -42,6 +42,10 @@ struct K {
     // **1 = 内核自己做状态复位**（新纪元）。宿主那 8 次 `zero_`/`fill_` 各是一次小内核启动，
     // 合计 ~0.2 ms/纪元；挪进来是零成本的。`state` 续跑时置 0（由宿主填好初值）。
     int do_reset;  // 名字避开 `float reset`（神经元的复位幅度）
+    // **卷积权重直接进内核参数**（k2 ≤ 9 ⇒ 最多 81 个 float ≈ 324 字节，参数空间足够）。
+    // 这样 SASS 可以把 `c[0x0][偏移]` 直接当 FADD 的操作数 ⇒ **连那条常量读都没了**；
+    // 原来放 `__constant__` 时每个抽头要多一条 `LDC`（SASS 里 122 条 `LDCU`）。
+    float ck[81];
 };
 
 
@@ -288,7 +292,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                             // **用 `& (1u<<kx)` 而不是 `>> kx & 1`**：`kx` 是编译期常量，
                             // 前者是一条带立即数的 `ISETP`，后者要先移位再测（两条）。
                             if ((w7 & (1u << kx)) != 0u)
-                                acc = __fadd_rn(acc, g_ck[ky * 7 + kx]);
+                                acc = __fadd_rn(acc, k.ck[ky * 7 + kx]);
                         }
                     }
                 } else {
