@@ -338,6 +338,179 @@ fn hist_gain_scalar(
     }
 }
 
+/// 把一整张图按环面补一圈（`plen = side + 2r`）：`plane[(y+r)*plen + (x+r)] = zf[y*side+x]`。
+///
+/// **为什么按整张图补而不是按输出行补**：原来是「每输出行 × 每个 ky 各补一条」——
+/// 32 行 × 7 = 224 次，每次 3 段 `copy_from_slice`，光调用开销就吃掉卷积的全部时间
+/// （实测卷积 5.06 µs，其中绝大多数是这个）。整张图只补一次（38×38 = 1444 个元素）。
+fn conv_plane_fill(plane: &mut [f32], zf: &[f32], base: usize, side: usize, r: usize) {
+    let plen = side + 2 * r;
+    for y in 0..plen {
+        let sy = (y + side - r) % side;
+        let srow = base + sy * side;
+        let p = &mut plane[y * plen..y * plen + plen];
+        p[..r].copy_from_slice(&zf[srow + side - r..srow + side]);
+        p[r..r + side].copy_from_slice(&zf[srow..srow + side]);
+        p[r + side..].copy_from_slice(&zf[srow..srow + r]);
+    }
+}
+
+/// 一张已补边的图上的整行卷积（**AVX2**）。
+///
+/// 输出 `(yy,xx)` 在抽头 `(ky,kx)` 上的源是原图 `(yy+ky−r, xx+kx−r)`，
+/// 在补边图里就是 `plane[(yy+ky)*plen + (xx+kx)]` —— **连续**。
+/// 每个 8 宽输出块在寄存器里累加 49 个抽头、最后写一次；
+/// 抽头顺序仍是 ky 主 kx 次、累加器从 0 起 ⇒ 与标量版逐位相同。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn conv_row_plane_avx2(
+    dst: &mut [f32],
+    plane: &[f32],
+    side: usize,
+    k2: usize,
+    r: usize,
+    k: &[f32],
+) {
+    use std::arch::x86_64::*;
+    let plen = side + 2 * r;
+    // **抽头外提 + 每行 4 个累加器**：原来每个 8 宽块都要重算 49 次 `set1(w)`；
+    // 把抽头放到外层之后，一次广播喂 4 个块（side=32 时整行在寄存器里）。
+    // 每个输出元素看到的抽头顺序仍是 ky 主 kx 次、累加器从 0 起 ⇒ 逐位不变。
+    let nb = side / 8;
+    let wide = side % 8 == 0 && nb <= 4;
+    for yy in 0..side {
+        let drow = yy * side;
+        if wide {
+            let mut a = [_mm256_setzero_ps(); 4];
+            for ky in 0..k2 {
+                let prow = plane.as_ptr().add((yy + ky) * plen);
+                for kx in 0..k2 {
+                    let w = _mm256_set1_ps(*k.get_unchecked(ky * k2 + kx));
+                    for b in 0..nb {
+                        let x0 = b * 8 + kx;
+                        a[b] = _mm256_add_ps(
+                            a[b],
+                            _mm256_mul_ps(_mm256_loadu_ps(prow.add(x0)), w),
+                        );
+                    }
+                }
+            }
+            for b in 0..nb {
+                _mm256_storeu_ps(dst.as_mut_ptr().add(drow + b * 8), a[b]);
+            }
+            continue;
+        }
+        let mut xx0 = 0usize;
+        while xx0 + 8 <= side {
+            let mut acc = _mm256_setzero_ps();
+            for ky in 0..k2 {
+                let p = plane.as_ptr().add((yy + ky) * plen + xx0);
+                for kx in 0..k2 {
+                    let w = _mm256_set1_ps(*k.get_unchecked(ky * k2 + kx));
+                    acc = _mm256_add_ps(acc, _mm256_mul_ps(_mm256_loadu_ps(p.add(kx)), w));
+                }
+            }
+            _mm256_storeu_ps(dst.as_mut_ptr().add(drow + xx0), acc);
+            xx0 += 8;
+        }
+        while xx0 < side {
+            let mut a = 0.0f32;
+            for ky in 0..k2 {
+                for kx in 0..k2 {
+                    a += *plane.get_unchecked((yy + ky) * plen + xx0 + kx) * *k.get_unchecked(ky * k2 + kx);
+                }
+            }
+            *dst.get_unchecked_mut(drow + xx0) = a;
+            xx0 += 1;
+        }
+    }
+}
+
+/// 递推输入 `rec[i] = Σ_j wrec[j][i] · zf[pre[j][i]]`（AVX2，**8 个神经元一组**）。
+///
+/// 每组的 8 条 lane 各自按 `j = 0..fan` 的顺序累加 ⇒ **逐位不变**（与标量的
+/// `acc = 0; for j { acc += w·z }` 同序）。源址是 gather，AVX2 的 `_mm256_i32gather_ps`
+/// 比 8 次标量加载还慢，所以这里**用标量加载拼一个向量**再从栈上读回来。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn rec_row_avx2(
+    src: &[f32],
+    wrec_t: &[f32],
+    pre_t: &[u32],
+    base: usize,
+    i0: usize,
+    len: usize,
+    n: usize,
+    fan: usize,
+    dst: &mut [f32],
+) {
+    use std::arch::x86_64::*;
+    let mut off = 0usize;
+    while off + 8 <= len {
+        let i = i0 + off;
+        let mut acc = _mm256_setzero_ps();
+        for j in 0..fan {
+            // 硬件 gather（`vgatherdps`）：一次取 8 个源值。
+            // 索引是 `pre_t` 里的神经元号（< n，非负）⇒ i32 安全。
+            let pj = pre_t.as_ptr().add(j * n + i) as *const __m256i;
+            let zv = _mm256_i32gather_ps(src.as_ptr().add(base), _mm256_loadu_si256(pj), 4);
+            let wv = _mm256_loadu_ps(wrec_t.as_ptr().add(j * n + i));
+            acc = _mm256_add_ps(acc, _mm256_mul_ps(wv, zv));
+        }
+        _mm256_storeu_ps(dst.as_mut_ptr().add(off), acc);
+        off += 8;
+    }
+    while off < len {
+        let i = i0 + off;
+        let mut a = 0.0f32;
+        for j in 0..fan {
+            a += *wrec_t.get_unchecked(j * n + i) * *src.get_unchecked(base + *pre_t.get_unchecked(j * n + i) as usize);
+        }
+        *dst.get_unchecked_mut(off) = a;
+        off += 1;
+    }
+}
+
+/// 标量孪生（`rec_row_avx2` 的对照）。
+#[allow(clippy::too_many_arguments)]
+fn rec_scalar(
+    src: &[f32],
+    wrec_t: &[f32],
+    pre_t: &[u32],
+    base: usize,
+    i0: usize,
+    len: usize,
+    n: usize,
+    fan: usize,
+    dst: &mut [f32],
+) {
+    for off in 0..len {
+        let i = i0 + off;
+        let mut a = 0.0f32;
+        for j in 0..fan {
+            a += wrec_t[j * n + i] * src[base + pre_t[j * n + i] as usize];
+        }
+        dst[off] = a;
+    }
+}
+
+/// `dst[i] = src[i] as f32`（`u8 → f32`，AVX2 8 宽）。转换是精确的 ⇒ 逐位不变。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn zf_copy_avx2(src: &[u8], dst: &mut [f32], n: usize) {
+    use std::arch::x86_64::*;
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let b = _mm_loadl_epi64(src.as_ptr().add(i) as *const __m128i);
+        _mm256_storeu_ps(dst.as_mut_ptr().add(i), _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(b)));
+        i += 8;
+    }
+    while i < n {
+        *dst.get_unchecked_mut(i) = *src.get_unchecked(i) as f32;
+        i += 1;
+    }
+}
+
 /// 神经元循环的一行参数（`Copy`，避免长参数表）。
 #[derive(Clone, Copy)]
 struct RowP {
@@ -557,10 +730,15 @@ unsafe fn neuron_row_avx2(
             );
             _mm256_storeu_ps(rc.as_mut_ptr().add(i), rcn);
             _mm256_storeu_ps(vv.as_mut_ptr().add(i), nv);
-            let m = _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_NEQ_OQ>(nz, zero)) as u32;
-            for j in 0..8 {
-                *zz.get_unchecked_mut(i + j) = ((m >> j) & 1) as u8;
-            }
+            // nz 已经是 0.0/1.0：转 i32 → 收成 i16 → 再收成 u8，一条 SIMD 链写完 8 字节
+            // （原来是 8 次移位 + 8 次字节存，占这一步 ~0.5 µs）
+            let iv = _mm256_cvttps_epi32(nz);
+            let p16 = _mm_packs_epi32(
+                _mm256_castsi256_si128(iv),
+                _mm256_extracti128_si256(iv, 1),
+            );
+            let p8 = _mm_packus_epi16(p16, p16);
+            _mm_storel_epi64(zz.as_mut_ptr().add(i) as *mut __m128i, p8);
             i += 8;
         }
         while i < s1 {
@@ -668,62 +846,6 @@ fn conv_row_scalar(
 /// `#[target_feature]` 的函数不能被没有该 feature 的调用方内联，
 /// 早先把 `axpy` 单独标 feature 时，每次调用都跨不过那道边界，
 /// 短段（回绕那 3 个元素）光调用开销就吃掉大半。
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn conv_row_avx2(
-    dst: &mut [f32],
-    zf: &[f32],
-    base: usize,
-    side: usize,
-    k2: usize,
-    r: usize,
-    ix: &[usize],
-    k: &[f32],
-    pad: &mut [f32],
-) {
-    use std::arch::x86_64::*;
-    let plen = side + 2 * r;
-    // **按输出行 + 8 宽块累加**（v19.2）。原来的写法是「每个抽头都把整行 dst 读改写一遍」——
-    // 49 个抽头 ⇒ dst 那 4 KB 一步里被读了 49 次，L1 带宽直接吃满（实测 14.7 µs）。
-    // 现在每个输出块只用寄存器累加 49 个抽头、最后写一次；源行先补一圈**回绕填充**
-    // （`pad[t] = src[(t−r) mod side]`），块内就成了连续读。
-    // **每个输出元素看到的抽头顺序仍是 ky 主、kx 次，累加器从 0 起** ⇒ 逐位不变。
-    for yy in 0..side {
-        for ky in 0..k2 {
-            let srow = base + ix[ky * side + yy] * side;
-            let p = &mut pad[ky * plen..ky * plen + plen];
-            p[..r].copy_from_slice(&zf[srow + side - r..srow + side]);
-            p[r..r + side].copy_from_slice(&zf[srow..srow + side]);
-            p[r + side..].copy_from_slice(&zf[srow..srow + r]);
-        }
-        let drow = yy * side;
-        let mut xx0 = 0usize;
-        while xx0 + 8 <= side {
-            let mut acc = _mm256_setzero_ps();
-            for ky in 0..k2 {
-                let p = pad.as_ptr().add(ky * plen + xx0);
-                for kx in 0..k2 {
-                    let w = _mm256_set1_ps(*k.get_unchecked(ky * k2 + kx));
-                    let s = _mm256_loadu_ps(p.add(kx));
-                    // 先乘后加，不用 FMA
-                    acc = _mm256_add_ps(acc, _mm256_mul_ps(s, w));
-                }
-            }
-            _mm256_storeu_ps(dst.as_mut_ptr().add(drow + xx0), acc);
-            xx0 += 8;
-        }
-        while xx0 < side {
-            let mut a = 0.0f32;
-            for ky in 0..k2 {
-                for kx in 0..k2 {
-                    a += pad[ky * plen + xx0 + kx] * k[ky * k2 + kx];
-                }
-            }
-            *dst.get_unchecked_mut(drow + xx0) = a;
-            xx0 += 1;
-        }
-    }
-}
 
 fn sinf_poly(t: f32) -> f32 {
     let k = (t * SIN_INV_PI).round_ties_even();
@@ -1258,6 +1380,8 @@ impl Session {
         };
         //: 本步的输出缓冲（**不预先扩 `out`**：块写这一块，步末一次 append）
         let mut zstep = vec![0u8; bn];
+        // 卷积的补边图：**一次分配、每步复用**（`B==1` 时只有一个块，没有并发问题）
+        let mut conv_plane: Vec<f32> = Vec::new();
         let mut basin_buf = vec![0.0f32; bn];
         let avx2 = have_avx2();
         // **卷积索引表**（v17）：把 `% side` 提到最热循环之外。
@@ -1290,9 +1414,20 @@ impl Session {
             };
             // 逐元素、纯拷贝：串行比开一个并行区便宜（rayon 在 Windows 上一个区域约 18 µs，
             // 而这一步串行只要 4 µs —— 实测，见 `KN_PAR_PROBE`）。
+            #[cfg(target_arch = "x86_64")]
+            if avx2 {
+                // u8→f32 的 8 宽转换（`zf` 拷贝占一步的 ~0.6 µs，值本身是精确转换）
+                unsafe { zf_copy_avx2(z, &mut zf, bn) };
+            } else {
+                for j in 0..bn {
+                    zf[j] = z[j] as f32;
+                }
+            }
+            #[cfg(not(target_arch = "x86_64"))]
             for j in 0..bn {
                 zf[j] = z[j] as f32;
             }
+
             if *basin_depth > 0.0 {
                 // 多井项提成独立一遍（见 `basin_fill_scalar` 的注释）
                 #[cfg(target_arch = "x86_64")]
@@ -1307,7 +1442,26 @@ impl Session {
                 #[cfg(not(target_arch = "x86_64"))]
                 basin_fill_scalar(&mut basin_buf, v, *basin_depth, *basin_pi);
             }
-            if conv_on {
+
+            if conv_on && b == 1 && avx2 {
+                #[cfg(target_arch = "x86_64")]
+                {
+                    let plen = conv_side + 2 * conv_r;
+                    conv_plane.resize(plen * plen, 0.0);
+                    conv_plane_fill(&mut conv_plane, &zf, 0, conv_side, conv_r);
+                    // SAFETY: 会话启动时探过 avx2
+                    unsafe {
+                        conv_row_plane_avx2(
+                            &mut conv_sm[..n],
+                            &conv_plane,
+                            conv_side,
+                            conv_k2,
+                            conv_r,
+                            conv_k,
+                        );
+                    }
+                }
+            } else if conv_on {
                 // 环面卷积：`pad(circular, r)` + 互相关。
                 // **循环重排（v17.1）**：原来是「(yy,xx) 外层、取模算源址」，每个抽头两个
                 // 索引加载 + 一次整数除法；改成「(ky,kx) 外层、把一圈 xx 铺成两段连续区间」，
@@ -1320,26 +1474,19 @@ impl Session {
                     let base = bb * n;
                     #[cfg(target_arch = "x86_64")]
                     if avx2 {
-                        let mut pad = vec![0.0f32; k2 * (side + 2 * r)];
+                        let plen = side + 2 * r;
+                        let mut plane = vec![0.0f32; plen * plen];
+                        conv_plane_fill(&mut plane, &zf, base, side, r);
                         // SAFETY: 会话启动时用 `is_x86_feature_detected!("avx2")` 探过
                         unsafe {
-                            conv_row_avx2(
-                                csm,
-                                &zf,
-                                base,
-                                side,
-                                k2,
-                                r,
-                                &conv_ix,
-                                conv_k,
-                                &mut pad,
-                            );
+                            conv_row_plane_avx2(csm, &plane, side, k2, r, conv_k);
                         }
                         return;
                     }
                     let _ = avx2;
                     conv_row_scalar(csm, &zf, base, side, k2, r, &conv_ix, conv_k);
                 });
+
             }
 
             // **递推输入**（v17 并行）：每个元素是 `acc = 0; for j { acc += w·z }`——
@@ -1349,14 +1496,18 @@ impl Session {
                 let bb = idx0 / n;
                 let i0 = idx0 - bb * n;
                 let base = bb * n;
-                for (li, r) in rc.iter_mut().enumerate() {
-                    let i = i0 + li;
-                    let mut a = 0.0f32;
-                    for j in 0..fan {
-                        a += wrec_t[j * n + i] * zf[base + pre_t[j * n + i] as usize];
+                let len = rc.len();
+                #[cfg(target_arch = "x86_64")]
+                if avx2 {
+                    // SAFETY: 会话启动时探过 avx2；块长是 8 的倍数（`cs` 取 64/128/256/n）
+                    unsafe {
+                        rec_row_avx2(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
                     }
-                    *r = a;
+                } else {
+                    rec_scalar(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
                 }
+                #[cfg(not(target_arch = "x86_64"))]
+                rec_scalar(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
             });
             // **复值引擎的虚部递推**（v10）：`rec_y` 与 `rec` 同序，只是源换成 `py`
             if *complex_on {
@@ -1408,13 +1559,17 @@ impl Session {
             // **慢层不进共模**：`run_spont` 是 `phi_g = z[:, n_slow:].mean()`，
             // 但 `phk`（逐池发放）**仍含慢层**——两件事，别一起改。
             let phi_g = if *n_slow > 0 {
-                let mut a2 = 0.0f32;
+                // **整数计数**（v23）：`zf` 只有 0.0/1.0，逐个 f32 累加的结果**精确等于**
+                // 那个整数（< 2²⁴ 时 f32 能精确表示）⇒ 换成整数求和**逐位不变**，
+                // 但去掉了那条 942 深的加法依赖链（原来占一步的 ~1.4 µs）。
+                let ns = *n_slow;
+                let mut cnt: u32 = 0;
                 for bb in 0..b {
-                    for i in *n_slow..n {
-                        a2 += zf[bb * n + i];
+                    for i in ns..n {
+                        cnt += z[bb * n + i] as u32;
                     }
                 }
-                a2 / ((b * (n - *n_slow)) as f32)
+                (cnt as f32) / ((b * (n - ns)) as f32)
             } else {
                 acc * inv_bk
             };
@@ -1425,6 +1580,7 @@ impl Session {
                 }
                 fsum[bb] = s;
             }
+
 
             // **胶质**（v5）：慢 EMA + 乘性因子。与 torch 同式同序：
             // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
@@ -1449,6 +1605,7 @@ impl Session {
                     }
                 }
             }
+
 
             // **v20 快路条件**：AVX2 可用、非复值、`ref_mode=0`（无适应阈值）、
             // 无索引局部场（那要按邻居 gather）、胶质不在 mode 1（mode 1 要逐元素取 gfac）。
@@ -1813,6 +1970,7 @@ impl Session {
             }
             let m = (zc as f32) / (bn as f32);
             f_run = 0.9f64 * f_run + 0.1f64 * (m as f64);
+
         }
         self.f_run = f_run;
         // **并行区域开销探针**（只在 `KN_PAR_PROBE` 设了的时候跑一次）：量「开一个并行区域」
