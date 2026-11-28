@@ -390,7 +390,10 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     )
 
     # ── 先跑**一次**做对拍（状态会被改写，所以必须排在计时之前）──
-    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+    # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
+    # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。
+    _st = ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)
+    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
     assert rc == 0, f"cuLaunchKernel rc={rc}"
     torch.cuda.synchronize()
     gpu_sp = snaps[steps_in:].T.cpu().numpy()
@@ -411,7 +414,7 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     for _ in range(int(os.environ.get("QS_GPU_REPS", "9"))):
         e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
         e0.record()
-        rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+        rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
         e1.record()
         torch.cuda.synchronize()
         assert rc == 0, f"cuLaunchKernel rc={rc}"

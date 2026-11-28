@@ -39,6 +39,9 @@ struct K {
     // 用 f32 乘会差最后一位——输入期只在 `ratio == 1.0` 时碰巧相同，多步输入就露馅。
     // 追加在结构体末尾：前面所有字段的偏移不变。
     double gf_d, glocal_d, f_target_d;
+    // **1 = 内核自己做状态复位**（新纪元）。宿主那 8 次 `zero_`/`fill_` 各是一次小内核启动，
+    // 合计 ~0.2 ms/纪元；挪进来是零成本的。`state` 续跑时置 0（由宿主填好初值）。
+    int do_reset;  // 名字避开 `float reset`（神经元的复位幅度）
 };
 
 
@@ -109,6 +112,20 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     __shared__ float szf[1024];
     int t_in = 0, t_sp = 0;
 
+    // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
+    if (k.do_reset) {
+        if (i < n) {
+            v[i] = 0.0f;
+            refc[i] = 0.0f;
+            z[i] = 0;
+            g_slow[i] = 0.0f;
+            gfac[i] = 1.0f;
+            gain[i] = 1.0f;
+            f_i[i] = k.f_target;
+        }
+        if (i == 0)
+            for (int q = 0; q < k.nk; ++q) fat[q] = 0.0f;
+    }
     // `zf` 初值。**之后由神经元阶段自己维护**（不再每步单独拷一遍）——
     // 原来那遍拷贝要多一道屏障，而屏障是这个内核最贵的东西。
     if (i < n) { zf[i] = __int2float_rn((int)z[i]); szf[i] = zf[i]; }

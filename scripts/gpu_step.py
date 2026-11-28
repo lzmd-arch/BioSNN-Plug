@@ -27,6 +27,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time as _time
 
 import numpy as np
 import torch
@@ -95,6 +96,7 @@ class K(ctypes.Structure):
         ("gf_d", ctypes.c_double),
         ("glocal_d", ctypes.c_double),
         ("f_target_d", ctypes.c_double),
+        ("do_reset", ctypes.c_int),
     ]
 
 
@@ -229,6 +231,16 @@ def _f32(x) -> float:
 #: 工作缓冲只建一次。第一版每纪元重建 20 多个张量 + 把 1 MB 噪声重新拷上显存，
 #: 摊到每步 10 µs，把 3.9× 吃成 1.6×（实测）。
 _SESS: dict = {}
+#: 分段计时（`QS_GPU_PROF=1` 时才累加；用来找那 ~1 ms/纪元 的固定开销）
+_T: dict = {}
+_PROF = os.environ.get("QS_GPU_PROF") == "1"
+
+
+def _tick(name, t0):
+    if _PROF:
+        _T[name] = _T.get(name, 0.0) + (_time.perf_counter() - t0)
+
+
 #: `make_leak` 的缓存（结果是静态量，每纪元重算是白花）
 _LEAK_CACHE: dict = {}
 
@@ -269,15 +281,20 @@ def _build_session(
     w_in, pre, wrec, pid = net
     recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)
     z = torch.zeros(n, dtype=torch.uint8, device=dev)
+    # **状态放一块连续缓冲里**：回读原来要做 6 次设备内切片拷贝（实测 0.375 ms/纪元），
+    # 现在只要一次 `hbuf.copy_(stbuf)`。
+    stbuf = torch.zeros(5 * n + nk, dtype=torch.float32, device=dev)
+    v_, r_, g_, s_, f_ = (stbuf[j * n : (j + 1) * n] for j in range(5))
     return dict(
-        v=torch.zeros(n, dtype=torch.float32, device=dev),
-        ref=torch.zeros(n, dtype=torch.float32, device=dev),
+        stbuf=stbuf,
+        v=v_,
+        ref=r_,
         z=z,
-        gain=torch.ones(n, dtype=torch.float32, device=dev),
-        g_slow=torch.zeros(n, dtype=torch.float32, device=dev),
+        gain=g_,
+        g_slow=s_,
         gfac=torch.ones(n, dtype=torch.float32, device=dev),
-        f_i=torch.zeros(n, dtype=torch.float32, device=dev),
-        fat=torch.zeros(nk, dtype=torch.float32, device=dev),
+        f_i=f_,
+        fat=stbuf[5 * n : 5 * n + nk],
         f_run=torch.zeros(1, dtype=torch.float64, device=dev),
         zf=torch.zeros(n, dtype=torch.float32, device=dev),
         conv_sm=torch.zeros(n, dtype=torch.float32, device=dev),
@@ -303,9 +320,8 @@ def _build_session(
         else t32(cur_np),
         # **回读通道**：`Tensor.cpu()` 每次都要新建页锁定失败是可避免的——用常驻的
         # pinned 缓冲 + 一次同步。实测 `.cpu()` 占每纪元 ~3 ms（10 纪元 34 ms）。
-        sbuf=torch.empty(5 * n + nk + 2, dtype=torch.float32, device=dev),
         hsnaps=torch.empty(steps * n, dtype=torch.uint8, pin_memory=True),
-        hbuf=torch.empty(5 * n + nk + 2, dtype=torch.float32, pin_memory=True),
+        hbuf=torch.empty(5 * n + nk, dtype=torch.float32, pin_memory=True),
         hz=torch.empty(n, dtype=torch.uint8, pin_memory=True),
         hhist=torch.empty(steps_in, dtype=torch.uint32, pin_memory=True),
         pace=pace,
@@ -316,6 +332,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     """跑一个纪元（输入期 + 自发期），**返回与 `hybrid_engine.run_epoch` 同形**。"""
     import scripts.hybrid_engine as HE
 
+    _t0 = _time.perf_counter()
     _w_in, pre, _wrec, pid = net
     n = int(pid.numel())
     nk = int(pid.max().item()) + 1
@@ -359,6 +376,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _cur = cfg.get("cur_add")
     cur_np = None if _cur is None else np.ascontiguousarray(_cur, np.float32).reshape(-1)
 
+    _tick("prep", _t0)
+    _t0 = _time.perf_counter()
     # ── 会话缓存：静态量与工作缓冲只建一次 ──
     noise_sig = (round(_sigma, 6), steps) if _sigma != 0.0 else None
     key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig)
@@ -379,14 +398,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         sess["key"] = key
         _SESS["s"] = sess
 
-    # 每纪元只重置**状态**；其余缓冲由内核逐步写满
-    sess["v"].zero_()
-    sess["ref"].zero_()
-    sess["z"].zero_()
-    sess["gain"].fill_(1.0)
-    sess["g_slow"].zero_()
-    sess["f_i"].fill_(f_target)
-    sess["fat"].zero_()
+    _tick("session", _t0)
+    _t0 = _time.perf_counter()
+    # **状态复位交给内核**（`reset=1`）：宿主那 8 次 `zero_`/`fill_` 合计 ~0.2 ms/纪元。
+    do_reset = 1 if state is None else 0
     # **初值必须是 f64 的 `cfg["f_target"]`**：`_run_epoch_proc` 里是
     # `np.float64(cfg["f_target"])`。差这 1.8e-9，跑 16 步 f_run 末尾就对不上。
     sess["f_run"].fill_(float(np.float64(cfg["f_target"])))
@@ -415,104 +430,120 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     sess["hhist"].copy_(torch.from_numpy(np.ascontiguousarray(hn.reshape(-1).astype(np.uint32))))
     sess["hist"].copy_(sess["hhist"], non_blocking=True)
 
-    kp = K(
-        n=n,
-        steps_in=steps_in,
-        steps_sp=steps_sp,
-        fan=fan,
-        k2=(2 * _c_r + 1) if conv_on else 1,
-        r=_c_r if conv_on else 0,
-        side=side,
-        nk=nk,
-        n_slow=n_slow,
-        theta=_f32(cfg["theta"]),
-        reset=_f32(cfg["reset"]),
-        rr=_f32(cfg["r"]),
-        rho=_f32(cfg["rho"]),
-        fat_rho=_f32(cfg["fat_rho"]),
-        om_fat=_f32(1.0 - float(cfg["fat_rho"])),
-        pown=_f32(cfg["pown"]),
-        pfat=_f32(cfg["pfat"]),
-        pcross=_f32(cfg["pcross"]),
-        g_inh=_f32(cfg.get("g_inh", 0.0)),
-        glocal=_f32(cfg.get("g_local", 0.0)),
-        gf=_f32(cfg["gf"]),
-        f_target=f_target,
-        eta_hist=_f32(eta_hist),
-        glia_gain=_f32(_g_gain),
-        glia_target=_f32(cfg.get("glia_target", 0.0)),
-        glia_tau=_f32(cfg.get("glia_tau", 100.0)),
-        glia_mode=int(cfg.get("glia_mode", 3)),
-        gain_spont=1 if eta_gain >= 0.0 else 0,
-        scope_pool=1 if str(cfg.get("field_scope", "all")) == "pool" else 0,
-        ref_mode=int(cfg.get("ref_mode", 0)),
-        conv_gain=_f32(_c_gain),
-        basin_depth=_f32(_b_depth),
-        basin_pi=_b_pi,
-        noise_sigma=_f32(_sigma),
-        slow_bias=_f32(cfg.get("slow_bias", 0.0)),
-        liquid_kappa=_f32(cfg.get("pool_tau_kappa", 0.0)),
-        liquid_target=_f32(cfg.get("pool_tau_target", 0.06)),
-        has_cur=0 if cur_np is None else 1,
-        w_scale=1.0,
-        gf_d=float(cfg["gf"]),
-        glocal_d=float(cfg.get("g_local", 0.0)),
-        f_target_d=float(cfg["f_target"]),
-    )
-
-    args = [
-        sess[k_]
-        for k_ in (
-            "v",
-            "ref",
-            "z",
-            "gain",
-            "g_slow",
-            "gfac",
-            "f_i",
-            "fat",
-            "f_run",
-            "leak_d",
-            "pace_d",
-            "w_d",
-            "hist",
-            "pre_d",
-            "wrec_d",
-            "pid_d",
-            "recip_d",
-            "conv_k_d",
-            "noise_d",
-            "cur_d",
-            "zf",
-            "conv_sm",
-            "rec",
-            "psum",
-            "phk",
-            "pmean",
-            "fsum",
-            "basin_buf",
-            "snaps",
+    _tick("reset", _t0)
+    _t0 = _time.perf_counter()
+    # **K 结构与 ctypes 参数数组也是静态的**（键里已含 steps_in/steps_sp）：
+    # 每纪元重建要花 ~0.08 ms（60 个关键字 + 30 个 data_ptr），缓存掉。
+    if "arr" in sess:
+        kp, arr = sess["kp"], sess["arr"]  # `holders` 由 sess 持有，别改
+    else:
+        kp = K(
+            n=n,
+            steps_in=steps_in,
+            steps_sp=steps_sp,
+            fan=fan,
+            k2=(2 * _c_r + 1) if conv_on else 1,
+            r=_c_r if conv_on else 0,
+            side=side,
+            nk=nk,
+            n_slow=n_slow,
+            theta=_f32(cfg["theta"]),
+            reset=_f32(cfg["reset"]),
+            rr=_f32(cfg["r"]),
+            rho=_f32(cfg["rho"]),
+            fat_rho=_f32(cfg["fat_rho"]),
+            om_fat=_f32(1.0 - float(cfg["fat_rho"])),
+            pown=_f32(cfg["pown"]),
+            pfat=_f32(cfg["pfat"]),
+            pcross=_f32(cfg["pcross"]),
+            g_inh=_f32(cfg.get("g_inh", 0.0)),
+            glocal=_f32(cfg.get("g_local", 0.0)),
+            gf=_f32(cfg["gf"]),
+            f_target=f_target,
+            eta_hist=_f32(eta_hist),
+            glia_gain=_f32(_g_gain),
+            glia_target=_f32(cfg.get("glia_target", 0.0)),
+            glia_tau=_f32(cfg.get("glia_tau", 100.0)),
+            glia_mode=int(cfg.get("glia_mode", 3)),
+            gain_spont=1 if eta_gain >= 0.0 else 0,
+            scope_pool=1 if str(cfg.get("field_scope", "all")) == "pool" else 0,
+            ref_mode=int(cfg.get("ref_mode", 0)),
+            conv_gain=_f32(_c_gain),
+            basin_depth=_f32(_b_depth),
+            basin_pi=_b_pi,
+            noise_sigma=_f32(_sigma),
+            slow_bias=_f32(cfg.get("slow_bias", 0.0)),
+            liquid_kappa=_f32(cfg.get("pool_tau_kappa", 0.0)),
+            liquid_target=_f32(cfg.get("pool_tau_target", 0.06)),
+            has_cur=0 if cur_np is None else 1,
+            w_scale=1.0,
+            gf_d=float(cfg["gf"]),
+            glocal_d=float(cfg.get("g_local", 0.0)),
+            f_target_d=float(cfg["f_target"]),
+            do_reset=do_reset,
         )
-    ]
-    holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
-    kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
-    arr = (ctypes.c_void_p * (len(holders) + 1))(
-        *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
-    )
+
+        _tick("Kbuild", _t0)
+        _t0 = _time.perf_counter()
+        args = [
+            sess[k_]
+            for k_ in (
+                "v",
+                "ref",
+                "z",
+                "gain",
+                "g_slow",
+                "gfac",
+                "f_i",
+                "fat",
+                "f_run",
+                "leak_d",
+                "pace_d",
+                "w_d",
+                "hist",
+                "pre_d",
+                "wrec_d",
+                "pid_d",
+                "recip_d",
+                "conv_k_d",
+                "noise_d",
+                "cur_d",
+                "zf",
+                "conv_sm",
+                "rec",
+                "psum",
+                "phk",
+                "pmean",
+                "fsum",
+                "basin_buf",
+                "snaps",
+            )
+        ]
+        holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
+        kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
+        arr = (ctypes.c_void_p * (len(holders) + 1))(
+            *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
+        )
+        _tick("args", _t0)
+        _t0 = _time.perf_counter()
+        # **`holders` 必须一起留住**：`arr` 里存的是 `byref(holders[i])` 的裸指针，
+        # `holders` 一被回收，下一次启动就是野指针（实测直接段错误）。
+        sess["kp"], sess["arr"], sess["holders"] = kp, arr, holders
+
     cu, fn = _load()
-    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+    # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
+    # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。
+    _st = ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)
+    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
     if rc != 0:
         raise RuntimeError(f"cuLaunchKernel rc={rc}")
-    torch.cuda.synchronize()
-
-    # **一次同步拿全**：设备内先聚到 `sbuf`/`hsnaps`，再各自拷进 pinned 缓冲。
-    # （每次 `.cpu()` 都是一次 D2H + 隐式同步；7 次就摊掉每步几 µs。）
-    sb = sess["sbuf"]
-    for j, key in enumerate(("v", "ref", "gain", "g_slow", "f_i")):
-        sb[j * n : (j + 1) * n].copy_(sess[key])
-    sb[5 * n : 5 * n + nk].copy_(sess["fat"])
+    # **这里不同步**：回读的三次拷贝与内核在同一流上排队，末尾那一次 `synchronize()`
+    # 已经覆盖内核。两次同步实测多花 ~0.9 ms/纪元（Windows）。
+    _tick("launch", _t0)
+    _t0 = _time.perf_counter()
+    # **一次同步拿全**：状态已经在一块缓冲里，三次 pinned 拷贝 + 一次同步收工。
     sess["hsnaps"].copy_(sess["snaps"].reshape(-1), non_blocking=True)
-    sess["hbuf"].copy_(sb, non_blocking=True)
+    sess["hbuf"].copy_(sess["stbuf"], non_blocking=True)
     sess["hz"].copy_(sess["z"], non_blocking=True)
     torch.cuda.synchronize()
     zall = sess["hsnaps"].numpy().reshape(steps, n)
