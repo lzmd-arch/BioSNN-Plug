@@ -91,7 +91,14 @@ class KernelProcess:
         nk = struct.unpack("<I", raw[o : o + 4])[0]
         o += 4
         fat = np.frombuffer(raw[o : o + nk * 4], np.float32).copy()
-        return {"snaps": snaps, "f_run": fr, "fat": fat}
+        o += nk * 4
+        # **v18**：段末的 f_i（n 个 f32）；老内核没有这一段
+        f_i = (
+            np.frombuffer(raw[o : o + self.n * 4], np.float32).copy()
+            if len(raw) >= o + self.n * 4
+            else None
+        )
+        return {"snaps": snaps, "f_run": fr, "fat": fat, "f_i": f_i}
 
     def query(self) -> dict:
         """cmd 3：取末态 v/ref/thr/f_run/fat。"""
@@ -117,6 +124,12 @@ class KernelProcess:
             if len(raw) >= o + bn * 4
             else None
         )
+        fi_off = o + bn * 4
+        f_i = (
+            np.frombuffer(raw[fi_off : fi_off + n * 4], np.float32).copy()
+            if len(raw) >= fi_off + n * 4
+            else None
+        )
         return {
             "v": v,
             "ref": ref,
@@ -124,6 +137,7 @@ class KernelProcess:
             "f_run": fr,
             "fat": fat,
             "g_slow": g_slow,
+            "f_i": f_i,
             "n": n,
             "bn": bn,
         }
@@ -296,6 +310,9 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     f_target = np.float32(cfg["f_target"])
     _eta = float(cfg.get("eta_gain", -1.0))
     eta_hist = 2.0 if _eta < 0.0 else _eta
+    # `run_spont` 只在 `eta_gain >= 0` 时维护 `f_i` 与增益；这里照它的开关
+    # （此前这条路径无条件算，`gain_spont=0` 时算的是永远用不上的数）。
+    gain_spont = _eta >= 0.0
     f_target_t = torch.tensor(float(f_target), dtype=torch.float32)
     f_i = torch.full((n,), float(f_target), dtype=torch.float32)
     net_s = ((w_in.to(torch.float32) * float(cfg["scale"])).contiguous(), pre, wrec, pid)
@@ -429,6 +446,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     fat=tail["fat"],
                     g_slow=tail["g_slow"],
                 )
+                state["f_i"] = tail.get("f_i")
                 first = False
             else:
                 r = proc.tick(
@@ -442,19 +460,26 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                 snaps = r["snaps"].reshape(steps_in + int(scal["steps_sp"]), bn)
                 state["f_run"] = r["f_run"]
                 state["fat"] = r["fat"]
-            for j in range(seg):
-                zj = snaps[j]
-                state["z"] = zj.copy()
-                zj2 = zj.reshape(b, n).astype(np.float32)
-                f_i = 0.9 * f_i + 0.1 * torch.from_numpy(zj2.mean(0))
-                if (t_local + j) % SEG == SEG - 1:
-                    state["gain"] = torch.clamp(
-                        torch.as_tensor(state["gain"], dtype=torch.float32)
-                        * torch.exp(eta_hist * (f_target_t - f_i)),
-                        0.2,
-                        5.0,
-                    )
-                outlist.append(zj.copy())
+                state["f_i"] = r.get("f_i")
+            # **每段一次，不再逐 step 走 Python**（v18）。原来那 6 个 torch 调用
+            # （reshape/astype/mean/from_numpy/乘/加）在 B=1 上摊到约 31 µs/步。
+            # `f_i` 的 EMA 已搬进内核（与 torch 逐位相同：批均值走 `sum/b`）；
+            # **增益仍留在 torch 里算**——`exp` 与 libm 在 [-2, 0.2] 上有 3.4% 的点差 1 ulp，
+            # 搬进内核就不是逐位了。故本段的增益更新仍是每段恰好一次（`SEG|seg` 时等价）。
+            if state.get("f_i") is not None:
+                f_i = torch.from_numpy(np.ascontiguousarray(state["f_i"], np.float32))
+            # **输入期与自发期的门不同**（照 `run_spont`）：输入期的更新判据是
+            # `eta_hist >= 0`（`eta_hist` 在 `eta_gain<0` 时取 2.0 ⇒ **恒真**），
+            # 自发期是 `eta_gain >= 0`。所以 `eta_gain=-1` 时输入期照样漂、自发期不漂。
+            if (phase == "in" or gain_spont) and (t_local + seg - 1) % SEG == SEG - 1:
+                state["gain"] = torch.clamp(
+                    torch.as_tensor(state["gain"], dtype=torch.float32)
+                    * torch.exp(eta_hist * (f_target_t - f_i)),
+                    0.2,
+                    5.0,
+                )
+            state["z"] = snaps[-1].copy()
+            outlist.append(snaps)
             t_local += seg
             s0 += seg
     # 收尾：末态以内核为准
@@ -462,8 +487,17 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     state.update(v=q["v"], ref=q["ref"], thr=q["thr"], f_run=q["f_run"], fat=q["fat"])
     if "g_slow" in q:
         state["g_slow"] = q["g_slow"]
-    snaps_in_a = np.stack(snaps_in, 1) if snaps_in else np.zeros((bn, 0), np.uint8)
-    snaps_sp_a = np.stack(snaps_sp, 1) if snaps_sp else np.zeros((bn, 0), np.uint8)
+    # 段是按时间顺序收集的 (seg, bn) 块；拼起来再转置，内容与逐 step 堆叠相同
+    snaps_in_a = (
+        np.ascontiguousarray(np.concatenate(snaps_in, 0).T)
+        if snaps_in
+        else np.zeros((bn, 0), np.uint8)
+    )
+    snaps_sp_a = (
+        np.ascontiguousarray(np.concatenate(snaps_sp, 0).T)
+        if snaps_sp
+        else np.zeros((bn, 0), np.uint8)
+    )
     return {"snaps_in": snaps_in_a, "snaps_sp": snaps_sp_a, "state": state, "f_i": f_i}
 
 

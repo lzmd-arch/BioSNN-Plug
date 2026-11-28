@@ -318,6 +318,9 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
     fat = np.frombuffer(blob[o : o + nk * 4], np.float32).copy()
     o += nk * 4
     g_slow = np.frombuffer(blob[o : o + bn * 4], np.float32).copy()
+    o += bn * 4
+    # **v18**：逐神经元发放慢 EMA（老内核没有这一段 ⇒ 返回 None）
+    f_i = np.frombuffer(blob[o : o + n * 4], np.float32).copy() if len(blob) >= o + n * 4 else None
     return {
         "snaps": snaps,
         "v": v,
@@ -326,4 +329,5 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
         "f_run": f_run,
         "fat": fat,
         "g_slow": g_slow,
+        "f_i": f_i,
     }

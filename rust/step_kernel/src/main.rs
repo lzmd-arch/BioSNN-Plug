@@ -76,6 +76,11 @@ struct Session {
     scope_pool: bool,
     ref_mode: u32,
     gain_spont: bool,
+    /// **逐神经元的发放慢 EMA**（v18）：原来在 Python 里每步用 torch 算一次，
+    /// 一步 6 个 torch 调用、B=1 上摊到 ~31 µs。算式只有「乘 0.9、加 0.1×批均值」，
+    /// 搬进内核后**逐位不变**（批均值用 `sum/b`，实测与 torch 的 `mean(0)` 逐位相同；
+    /// 注意不能写 `sum*(1/b)`——b=7 时两者不同）。
+    f_i: Vec<f32>,
     nidx_k: usize,
     leak: Vec<f32>,
     pace: Vec<f32>,
@@ -343,6 +348,7 @@ impl Session {
             scope_pool,
             ref_mode,
             gain_spont,
+            f_i: vec![f_target as f32; n],
             nidx_k,
             leak,
             pace,
@@ -427,6 +433,7 @@ impl Session {
             scope_pool,
             ref_mode,
             gain_spont,
+            f_i,
             nidx_k,
             leak,
             pace,
@@ -929,6 +936,23 @@ impl Session {
                 });
             }
             out.extend_from_slice(&zstep);
+            // **`f_i` 的逐神经元 EMA**（v18）：与 `run_spont` 同式同序
+            // `f_i = 0.9*f_i + 0.1*mean_b(z)`。`mean_b` 用**先求和再除**——
+            // 实测与 torch 的 `mean(0)` 逐位相同（`sum*(1/b)` 在 b=7 时不同）。
+            // `run_spont` 只在 `eta_gain >= 0` 时做这一步，这里照它的开关。
+            // **输入期恒更新、自发期看 `gain_spont`**：`run_spont` 的两个循环门不同
+            // （输入期判 `eta_hist >= 0`，而 `eta_hist` 在 `eta_gain<0` 时取 2.0 ⇒ 恒真；
+            // 自发期判 `eta_gain >= 0`）。写成一个 `is_in || gain_spont` 就两边都对。
+            if is_in || gain_spont {
+                let inv_b = b as f32;
+                for i in 0..n {
+                    let mut acc = 0.0f32;
+                    for bb in 0..b {
+                        acc += z[bb * n + i] as f32;
+                    }
+                    f_i[i] = 0.9f32 * f_i[i] + 0.1f32 * (acc / inv_b);
+                }
+            }
             // **计数必须在更新之后**（f_run 用的是本步的新发放，不是上一步的）
             // 整数求和满足结合律 ⇒ 并行分段求和与逐个累加逐位相同
             let mut zc: u32 = 0;
@@ -1010,6 +1034,10 @@ impl Session {
         }
         // **v5**：胶质慢状态也随状态带出（Python 侧要它做结转/对拍）
         for x in &self.g_slow {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        // **v18**：发放慢 EMA（Python 侧据此更新 gain）
+        for x in &self.f_i {
             out.extend_from_slice(&x.to_le_bytes());
         }
     }
@@ -1113,6 +1141,10 @@ fn main() {
                 out.extend_from_slice(&s.f_run.to_le_bytes());
                 out.extend_from_slice(&(s.fat.len() as u32).to_le_bytes());
                 for x in &s.fat {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+                // **v18**：本段末尾的 `f_i`（n 个 f32），Python 侧据此每段更新一次 gain
+                for x in &s.f_i {
                     out.extend_from_slice(&x.to_le_bytes());
                 }
                 stdout.write_all(&(out.len() as u32).to_le_bytes()).unwrap();
