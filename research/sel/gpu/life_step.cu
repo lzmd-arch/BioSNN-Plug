@@ -199,6 +199,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 访存延迟）。全提五个（含 yy/xx/pid）会撑爆 64 个寄存器 —— 实测溢出 248 字节、
     // `all` 反而 3.72 → 3.95。**寄存器预算是硬约束，一次只能挪一两个。**
     const int kk0 = pid[i];
+    // **"本 warp 是否整条都在同一个池里"是静态的** —— 每步重算一次 `__all_sync` 是白花。
+    // `p0` 用 warp 内广播取，不用再读一次 `pid`。代价：两个寄存器。
+    const int p0h = __shfl_sync(0xffffffffu, kk0, 0);
+    const bool sameh = __all_sync(0xffffffffu, kk0 == p0h) != 0;
     const float leakk = leak[i];
     const float pacek = pace[i];
     float rv = (i < n) ? v[i] : 0.0f;
@@ -470,9 +474,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const bool on = (nz != 0.0f);
             const unsigned act = __ballot_sync(am, on);
             const unsigned act_phi = __ballot_sync(am, on && (k.n_slow > 0) && (i >= k.n_slow));
-            const int p0 = pid[i & ~31];
-            const bool same = __all_sync(am, pid[i] == p0) != 0;
+            const bool same = sameh;
             if (lane == 0) {
+                const int p0 = p0h;
                 rmask[nxt][i >> 5] = act;  // 下一层的行掩码
                 if (same) atomicAdd(&sp[p0], __popc(act));
                 atomicAdd(&sp_zc, __popc(act));

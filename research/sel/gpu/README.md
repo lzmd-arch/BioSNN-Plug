@@ -10,7 +10,7 @@
 | 逐位对拍（受控） | ✅ **15/15**（`scripts/gpu_parity.py`，每例比 `snaps`/`v`/`gain`/`f_i`/`f_run`） |
 | 逐位对拍（走生产接线） | ✅ **43/43**（`QS_STEP_BACKEND=auto python scripts/hybrid_parity.py`） |
 | 接线 | ✅ `scripts/gpu_step.py`，`hybrid_engine.run_epoch` 里一处分发；**默认 `auto`**（2026-11-29 起，门槛已过） |
-| 吞吐（全机制，n=1024） | **3.53 µs/步 = 284 kHz**（CPU 内核同配置 8.27 µs/步 = 121 kHz）⇒ **2.34×** |
+| 吞吐（全机制，n=1024） | **3.40 µs/步 = 294 kHz**（CPU 内核同配置 8.27 µs/步 = 121 kHz）⇒ **2.43×** |
 | 端到端（整条 `run_epoch`） | CPU **19.5** µs/步 ⇒ GPU **5.39** µs/步 ⇒ **3.61×**（best-of-15×4，机器有背景负载） |
 | **3×** | ❌ **没做到，而且现在能证明单 block 到不了**（见「屏障实测」） |
 
