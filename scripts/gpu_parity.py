@@ -1,7 +1,7 @@
-"""**GPU 持久内核 vs Rust 内核，逐位对拍**（第一版：最小机制集）。
+"""**GPU 持久内核 vs Rust 内核，逐个机制逐位对拍**。
 
-只跑 `simple` 那一档：无卷积 / 无多井 / 无胶质 / 无底噪 / 无慢层 / 无按池 τ /
-无池项 / 无全局抑制 / ref_mode=0 / 无 cur_add。**全绿之后才逐个开机制**。
+每个 case 都从同一初态跑同样步数，比 `snaps`（自发期）与末态 `v` 的**每一个比特**。
+只有全绿，才谈得上"每个功能都在"。
 
 用法::
 
@@ -22,8 +22,8 @@ import torch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import scripts.hybrid_engine as HE
-import scripts.m6_pools as M
+import scripts.hybrid_engine as HE  # noqa: E402
+import scripts.m6_pools as M  # noqa: E402
 
 ROOT = pathlib.Path(os.environ.get("QS_GPU_BUILD", "D:/qs_gpu_build"))
 CU_SRC = pathlib.Path(__file__).resolve().parents[1] / "research" / "sel" / "gpu" / "life_step.cu"
@@ -31,6 +31,8 @@ VCVARS = (
     r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools"
     r"\VC\Auxiliary\Build\vcvars64.bat"
 )
+SEED, TS = 613, 256
+F_TARGET = 0.08
 
 
 class K(ctypes.Structure):
@@ -98,126 +100,199 @@ def build_ptx() -> pathlib.Path:
     return ptx
 
 
+class Ctx:
+    def __init__(self, cu, fn, net, n, fan, nk, side):
+        self.cu, self.fn, self.net = cu, fn, net
+        self.n, self.fan, self.nk, self.side = n, fan, nk, side
+        self.dev = "cuda"
+
+    def t32(self, a):
+        return torch.as_tensor(np.ascontiguousarray(a, np.float32), device=self.dev)
+
+    def run_case(self, name, cfg_over, conv_k=None, noise=None, basin_pi=0.0):
+        n, nk, fan = self.n, self.nk, self.fan
+        cfg = dict(
+            scale=0.12,
+            gf=0.2,
+            theta=0.5,
+            reset=0.5,
+            r=2.0,
+            rho=1.0,
+            decay=0.9,
+            tgain=0.3,
+            fat_rho=0.9,
+            pown=0.0,
+            pfat=0.0,
+            pcross=0.0,
+            g_local=0.0,
+            f_target=F_TARGET,
+            ref_mode=0,
+            t_spont=TS,
+            seed=SEED,
+            p_pace=0.02,
+            i_pace=0.5,
+            hetero_tau=0.0,
+            field_scope="all",
+            eta_gain=-1.0,
+        )
+        cfg.update(cfg_over)
+        hist = torch.zeros(1, 1, dtype=torch.long)
+        out = HE.run_epoch(self.net, hist, cfg)
+        ref_sp = out["snaps_sp"]
+        ref_v = np.array(out["state"]["v"], np.float32)
+
+        n_slow = round(float(cfg.get("slow_frac", 0.0)) * n)
+        leak = HE.make_leak(
+            SEED, n, float(cfg["hetero_tau"]), n_slow, float(cfg.get("slow_tau", 500.0))
+        )
+        pace = HE.make_pace(SEED, n, float(cfg["p_pace"]), float(cfg["i_pace"]))
+        w_in, pre, wrec, pid = self.net
+        pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))
+        wrec_t = np.ascontiguousarray(wrec.numpy().T.astype(np.float32))
+        pid_np = pid.numpy()
+        recip = np.asarray([1.0 / max(1, int((pid_np == k).sum())) for k in range(nk)], np.float32)
+        cr = int(cfg.get("conv_radius", 0))
+        cg = float(cfg.get("conv_gain", 0.0))
+        r = cr if (cg != 0.0 and cr > 0) else 0
+        k2 = 2 * r + 1
+        ck = np.zeros(1, np.float32) if conv_k is None else np.asarray(conv_k, np.float32).ravel()
+        nz = (
+            np.zeros(TS + 1, np.float32) if noise is None else np.asarray(noise, np.float32).ravel()
+        )
+
+        dev = self.dev
+        v = torch.zeros(n, dtype=torch.float32, device=dev)
+        refc = torch.zeros(n, dtype=torch.float32, device=dev)
+        z = torch.zeros(n, dtype=torch.uint8, device=dev)
+        gain = torch.ones(n, dtype=torch.float32, device=dev)
+        g_slow = torch.zeros(n, dtype=torch.float32, device=dev)
+        gfac = torch.ones(n, dtype=torch.float32, device=dev)
+        f_i = torch.full((n,), F_TARGET, dtype=torch.float32, device=dev)
+        fat = torch.zeros(nk, dtype=torch.float32, device=dev)
+        f_run = torch.tensor([F_TARGET], dtype=torch.float32, device=dev)
+        zf = torch.zeros(n, dtype=torch.float32, device=dev)
+        conv_sm = torch.zeros(n, dtype=torch.float32, device=dev)
+        rec = torch.zeros(n, dtype=torch.float32, device=dev)
+        basin_buf = torch.zeros(n, dtype=torch.float32, device=dev)
+        psum = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
+        phk = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
+        pmean = torch.zeros(1, dtype=torch.float32, device=dev)
+        fsum = torch.zeros(1, dtype=torch.float32, device=dev)
+        snaps = torch.zeros(TS + 1, n, dtype=torch.uint8, device=dev)
+
+        kp = K(
+            n=n,
+            steps_in=1,
+            steps_sp=TS,
+            fan=fan,
+            k2=k2,
+            r=r,
+            side=self.side,
+            nk=nk,
+            n_slow=n_slow,
+            theta=0.5,
+            reset=0.5,
+            rr=2.0,
+            rho=1.0,
+            fat_rho=0.9,
+            om_fat=0.1,
+            pown=float(cfg["pown"]),
+            pfat=float(cfg["pfat"]),
+            pcross=float(cfg["pcross"]),
+            g_inh=float(cfg.get("g_inh", 0.0)),
+            glocal=float(cfg["g_local"]),
+            gf=0.2,
+            f_target=F_TARGET,
+            eta_hist=2.0,
+            glia_gain=float(cfg.get("glia_gain", 0.0)),
+            glia_target=float(cfg.get("glia_target", 0.0)),
+            glia_tau=float(cfg.get("glia_tau", 100.0)),
+            glia_mode=int(cfg.get("glia_mode", 3)),
+            gain_spont=0,
+            scope_pool=0,
+            ref_mode=0,
+            conv_gain=cg if r else 0.0,
+            basin_depth=float(cfg.get("basin_depth", 0.0)),
+            basin_pi=float(basin_pi),
+            noise_sigma=float(cfg.get("noise_sigma", 0.0)),
+            slow_bias=float(cfg.get("slow_bias", 0.0)),
+            liquid_kappa=float(cfg.get("pool_tau_kappa", 0.0)),
+            liquid_target=float(cfg.get("pool_tau_target", 0.06)),
+            has_cur=0,
+            w_scale=1.0,
+        )
+
+        args = [
+            v,
+            refc,
+            z,
+            gain,
+            g_slow,
+            gfac,
+            f_i,
+            fat,
+            f_run,
+            self.t32(leak),
+            self.t32(pace),
+            self.t32(w_in.numpy() * np.float32(cfg["scale"])),
+            torch.zeros(1, dtype=torch.uint32, device=dev),
+            torch.as_tensor(pre_t, device=dev),
+            self.t32(wrec_t),
+            torch.as_tensor(pid_np.astype(np.uint32), device=dev),
+            self.t32(recip),
+            self.t32(ck),
+            self.t32(nz),
+            torch.zeros(1, dtype=torch.float32, device=dev),
+            zf,
+            conv_sm,
+            rec,
+            psum,
+            phk,
+            pmean,
+            fsum,
+            basin_buf,
+            snaps,
+        ]
+        holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
+        kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
+        arr = (ctypes.c_void_p * (len(holders) + 1))(
+            *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
+        )
+        rc = self.cu.cuLaunchKernel(self.fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+        assert rc == 0, f"cuLaunchKernel rc={rc}"
+        torch.cuda.synchronize()
+
+        us = []
+        for _ in range(3):
+            e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
+            e0.record()
+            self.cu.cuLaunchKernel(self.fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
+            e1.record()
+            torch.cuda.synchronize()
+            us.append(e0.elapsed_time(e1) * 1e3 / (TS + 1))
+        us.sort()
+
+        gpu_sp = snaps[1:].T.cpu().numpy()
+        gpu_v = v.cpu().numpy()
+        ok_sp = np.array_equal(ref_sp.view(np.uint8), gpu_sp.view(np.uint8))
+        ok_v = np.array_equal(ref_v.view(np.uint32), gpu_v.view(np.uint32))
+        nd = int((ref_sp != gpu_sp).sum())
+        flag = "OK" if (ok_sp and ok_v) else "BAD"
+        print(
+            f"  [{flag}] {name:<24} snaps {'同' if ok_sp else f'差{nd}'}  "
+            f"v {'同' if ok_v else '差'}  {us[1]:.2f} µs/步"
+        )
+        return ok_sp and ok_v
+
+
 def main() -> int:
-    torch.manual_seed(0)
-    seed, ts = 613, 256
-    net = M.build_pools(seed, "cpu", 4)
-    w_in, pre, wrec, pid = net
-    n = int(pid.numel())
-    fan = int(pre.shape[1])
-    nk = int(pid.max().item()) + 1
-    side = round(n**0.5)
-
-    f_target = 0.08
-    leak = HE.make_leak(seed, n, 0.0, 0, 500.0)  # hetero_tau=0
-    pace = HE.make_pace(seed, n, 0.02, 0.5)
-    cfg = dict(
-        scale=0.12,
-        gf=0.2,
-        theta=0.5,
-        reset=0.5,
-        r=2.0,
-        rho=1.0,
-        decay=0.9,
-        tgain=0.3,
-        fat_rho=0.9,
-        pown=0.0,
-        pfat=0.0,
-        pcross=0.0,
-        g_local=0.0,
-        f_target=f_target,
-        ref_mode=0,
-        t_spont=ts,
-        seed=seed,
-        p_pace=0.02,
-        i_pace=0.5,
-        hetero_tau=0.0,
-        field_scope="all",
-        eta_gain=-1.0,
-    )
-    hist = torch.zeros(1, 1, dtype=torch.long)
-    out = HE.run_epoch(net, hist, cfg)
-    ref_sp = out["snaps_sp"]  # (bn, T)
-    ref_v = np.array(out["state"]["v"], np.float32)
-
-    # ── GPU ──
+    _ = torch.zeros(1, device="cuda")  # 先建主上下文，否则 cuModuleLoadData 失败
     ptx = build_ptx()
-    dev = "cuda"
-
-    def t32(a):
-        return torch.as_tensor(np.ascontiguousarray(a, np.float32), device=dev)
-
-    w_dev = t32(w_in.numpy() * np.float32(cfg["scale"]))
-    pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))  # (fan, n) fan-major
-    wrec_t = np.ascontiguousarray(wrec.numpy().T.astype(np.float32))
-    pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))
-    pid_dev = torch.as_tensor(pid.numpy().astype(np.uint32), device=dev)
-    recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)
-
-    v = torch.zeros(n, dtype=torch.float32, device=dev)
-    refc = torch.zeros(n, dtype=torch.float32, device=dev)
-    z = torch.zeros(n, dtype=torch.uint8, device=dev)
-    gain = torch.ones(n, dtype=torch.float32, device=dev)
-    g_slow = torch.zeros(n, dtype=torch.float32, device=dev)
-    gfac = torch.ones(n, dtype=torch.float32, device=dev)
-    f_i = torch.full((n,), f_target, dtype=torch.float32, device=dev)
-    fat = torch.zeros(nk, dtype=torch.float32, device=dev)
-    f_run = torch.tensor([f_target], dtype=torch.float32, device=dev)
-    conv_k = torch.zeros(1, dtype=torch.float32, device=dev)
-    noise = torch.zeros(ts + 1, dtype=torch.float32, device=dev)
-    cur_add = torch.zeros(1, dtype=torch.float32, device=dev)
-    zf = torch.zeros(n, dtype=torch.float32, device=dev)
-    conv_sm = torch.zeros(n, dtype=torch.float32, device=dev)
-    rec = torch.zeros(n, dtype=torch.float32, device=dev)
-    psum = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
-    phk = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
-    pmean = torch.zeros(1, dtype=torch.float32, device=dev)
-    fsum = torch.zeros(1, dtype=torch.float32, device=dev)
-    basin_buf = torch.zeros(n, dtype=torch.float32, device=dev)
-    snaps = torch.zeros(ts + 1, n, dtype=torch.uint8, device=dev)
-
-    kp = K(
-        n=n,
-        steps_in=1,
-        steps_sp=ts,
-        fan=fan,
-        k2=1,
-        r=0,
-        side=side,
-        nk=nk,
-        n_slow=0,
-        theta=0.5,
-        reset=0.5,
-        rr=2.0,
-        rho=1.0,
-        fat_rho=0.9,
-        om_fat=0.1,
-        pown=0.0,
-        pfat=0.0,
-        pcross=0.0,
-        g_inh=0.0,
-        glocal=0.0,
-        gf=0.2,
-        f_target=f_target,
-        eta_hist=2.0,
-        glia_gain=0.0,
-        glia_target=0.0,
-        glia_tau=100.0,
-        glia_mode=3,
-        gain_spont=0,
-        scope_pool=0,
-        ref_mode=0,
-        conv_gain=0.0,
-        basin_depth=0.0,
-        basin_pi=0.0,
-        noise_sigma=0.0,
-        slow_bias=0.0,
-        liquid_kappa=0.0,
-        liquid_target=0.06,
-        has_cur=0,
-        w_scale=1.0,
-    )
-
+    net = M.build_pools(SEED, "cpu", 4)
+    n = int(net[3].numel())
+    fan = int(net[1].shape[1])
+    nk = int(net[3].max().item()) + 1
+    side = round(n**0.5)
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
         getattr(cu, nm).restype = ctypes.c_int
@@ -226,78 +301,33 @@ def main() -> int:
     assert cu.cuModuleLoadData(ctypes.byref(mod), ptx.read_bytes()) == 0
     fn = ctypes.c_void_p()
     assert cu.cuModuleGetFunction(ctypes.byref(fn), mod, b"life_step") == 0
+    ctx = Ctx(cu, fn, net, n, fan, nk, side)
 
-    args = [
-        v,
-        refc,
-        z,
-        gain,
-        g_slow,
-        gfac,
-        f_i,
-        fat,
-        f_run,
-        t32(leak),
-        t32(pace),
-        w_dev,
-        torch.zeros(1, dtype=torch.uint32, device=dev),
-        torch.as_tensor(pre_t, device=dev),
-        t32(wrec_t),
-        pid_dev,
-        t32(recip),
-        conv_k,
-        noise,
-        cur_add,
-        zf,
-        conv_sm,
-        rec,
-        psum,
-        phk,
-        pmean,
-        fsum,
-        basin_buf,
-        snaps,
-    ]
-    holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
-    kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
-    arr = (ctypes.c_void_p * (len(holders) + 1))(
-        *[ctypes.cast(ctypes.byref(h), ctypes.c_void_p) for h in holders], kv
+    print(f"逐个机制逐位对拍（n={n}, fan={fan}, nk={nk}, {TS + 1} 步/例）")
+    res = []
+    res.append(ctx.run_case("基线（最小集）", {}))
+    res.append(
+        ctx.run_case(
+            "+ 卷积 r=1", dict(conv_radius=1, conv_gain=-0.27), conv_k=HE.make_conv_kernel(1)
+        )
     )
-    # ── 先跑**一次**做对拍（状态会被改写，所以必须排在计时之前）──
-    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
-    assert rc == 0, f"cuLaunchKernel rc={rc}"
-    torch.cuda.synchronize()
-    gpu_sp = snaps[1:].T.cpu().numpy()
-    gpu_v = v.cpu().numpy()
-    same_sp = np.array_equal(ref_sp.view(np.uint8), gpu_sp.view(np.uint8))
-    same_v = np.array_equal(ref_v.view(np.uint32), gpu_v.view(np.uint32))
-
-    # ── 计时：状态已被跑过一次，重复 5 次只为拿量级 ──
-    us = []
-    for _ in range(5):
-        e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
-        e0.record()
-        rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
-        e1.record()
-        torch.cuda.synchronize()
-        assert rc == 0, f"cuLaunchKernel rc={rc}"
-        us.append(e0.elapsed_time(e1) * 1e3 / (ts + 1))
-    us.sort()
-    print(
-        f"GPU 内核：{us[len(us) // 2]:.2f} µs/步 ⇒ {1e6 / us[len(us) // 2] / 1000:.1f} kHz"
-        f"（最小机制集，{(ts + 1)} 步/次）"
+    res.append(
+        ctx.run_case("+ 多井", dict(basin_depth=0.10, basins=3.0), basin_pi=np.float32(np.pi * 3.0))
     )
-
-    nbad = int((ref_sp != gpu_sp).sum())
-    print(f"自发期 snaps 逐位: {'一致' if same_sp else f'不一致（{nbad} 个元素）'}")
-    print(f"末态 v 逐位: {'一致' if same_v else '不一致'}")
-    if not same_v:
-        d = np.abs(ref_v - gpu_v)
-        i = int(d.argmax())
-        print(f"  max|Δv|={d.max():.3e}  idx={i}  rust={ref_v[i]!r} gpu={gpu_v[i]!r}")
-        m = ref_v.view(np.uint32) != gpu_v.view(np.uint32)
-        print(f"  不同元素 {int(m.sum())}/{n}")
-    return 0 if (same_sp and same_v) else 1
+    res.append(ctx.run_case("+ 胶质 mode3", dict(glia_gain=0.2, glia_target=0.06, glia_mode=3)))
+    res.append(ctx.run_case("+ 慢层 8%", dict(slow_frac=0.08, slow_tau=200.0, slow_bias=0.05)))
+    res.append(
+        ctx.run_case("+ 池项+按池τ", dict(pown=0.4, pfat=0.3, pcross=0.25, pool_tau_kappa=0.5))
+    )
+    res.append(
+        ctx.run_case(
+            "+ 底噪",
+            dict(noise_sigma=0.10),
+            noise=np.random.default_rng(0).standard_normal(TS + 1).astype(np.float32),
+        )
+    )
+    print(f"\n{sum(res)}/{len(res)} 例逐位一致")
+    return 0 if all(res) else 1
 
 
 if __name__ == "__main__":
