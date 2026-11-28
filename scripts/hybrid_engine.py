@@ -364,13 +364,10 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     _noise_all = None
     if _sigma != 0.0:
         _steps_all = int(hist_np.shape[-1]) + int(cfg["t_spont"])
-        _g = torch.Generator().manual_seed(int(cfg["seed"]) + 977)
-        _noise_all = (
-            torch.stack([torch.randn((b, n), generator=_g) for _ in range(_steps_all)])
-            .numpy()
-            .astype(np.float32)
-            .reshape(_steps_all, bn)
-        )
+        # **整条噪声序列只由 (seed, b, n, steps) 决定 ⇒ 跨纪元缓存**（v21）。
+        # 她的一生是同一个种子反复跑同一个 `t_spont`，原来每个纪元都重抽 1025 次
+        # `torch.randn((b,n))`，摊到 7.8 µs/步，和内核本身一个量级。
+        _noise_all = _noise_seq(int(cfg["seed"]), b, n, _steps_all)
     # **v6 卷积场**：`run_spont` 里 conv 在 cur 的末尾；这里把核算好传进去
     _c_gain = float(cfg.get("conv_gain", 0.0))
     _c_r = int(cfg.get("conv_radius", 0))
@@ -512,6 +509,30 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
     if state.get("f_i") is not None:
         f_i = torch.from_numpy(np.ascontiguousarray(state["f_i"], np.float32))
     return {"snaps_in": snaps_in_a, "snaps_sp": snaps_sp_a, "state": state, "f_i": f_i}
+
+
+#: 噪声序列缓存：`(seed, b, n, steps) -> (steps, b*n) 的 f32`。
+#: **必须按 `(b, n)` 逐步抽**——一次抽 `(steps, b, n)` 会走 torch 另一条向量化路径、值不一样
+#: （`run_spont` 就是这么逐步抽的，对拍靠它）。
+#: 序列只由这四个量决定，所以同一次生命周期里每个纪元都是同一份，直接复用。
+_NOISE_CACHE: dict = {}
+
+
+def _noise_seq(seed: int, b: int, n: int, steps: int):
+    key = (int(seed), int(b), int(n), int(steps))
+    v = _NOISE_CACHE.get(key)
+    if v is None:
+        g = torch.Generator().manual_seed(int(seed) + 977)
+        v = (
+            torch.stack([torch.randn((b, n), generator=g) for _ in range(int(steps))])
+            .numpy()
+            .astype(np.float32)
+            .reshape(int(steps), b * n)
+        )
+        if len(_NOISE_CACHE) >= 4:  # 一段几 MB；醒/睡两种段长各占一格，留点余量
+            _NOISE_CACHE.clear()
+        _NOISE_CACHE[key] = v
+    return v
 
 
 def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL) -> dict:
