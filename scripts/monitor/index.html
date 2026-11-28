@@ -180,7 +180,9 @@ function renderForm() {
         inp = document.createElement("input");
         inp.type = f.kind === "text" ? "text" : "number";
         if (f.kind === "float") inp.step = "any";
-        inp.placeholder = f.default === null ? "（不覆盖）" : String(f.default);
+        inp.placeholder = f.default === null
+          ? "（不覆盖 → " + (f.src || "CLI 默认") + "）"
+          : String(f.default);
         inp.value = f.default === null ? "" : String(f.default);
         inp.oninput = () => {
           const v = inp.value.trim();
@@ -193,10 +195,10 @@ function renderForm() {
       const col = document.createElement("div");
       col.className = "fldcol";
       col.appendChild(wrap);
-      if (f.help) {
+      if (f.help || f.src) {
         const hint = document.createElement("div");
         hint.className = "hint";
-        hint.textContent = f.help;
+        hint.textContent = (f.default === null && f.src ? "留空 = " + f.src + "。" : "") + (f.help || "");
         col.appendChild(hint);
       }
       g.appendChild(col);

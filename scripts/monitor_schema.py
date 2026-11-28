@@ -66,6 +66,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--slow-frac",
             "kind": "float",
             "default": None,
+            "src": "基因组（SiG8 器 slow_fraction）",
             "help": "慢层比例（0–1）：前 ⌊比例×N⌋ 个神经元用慢时间常数，且**不进共模**。",
         },
         {
@@ -73,6 +74,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--slow-tau",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 slow_tau）",
             "help": "慢层的膜时间常数（步）。越大越慢。只有 slow_frac>0 时有意义。",
         },
         {
@@ -80,6 +82,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--slow-bias",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 slow_bias）",
             "help": "慢层的常数偏置：把积分器推到阈值附近。正 = 更容易发。",
         },
         {
@@ -87,6 +90,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--hetero-tau",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 hetero_tau）",
             "help": "膜时间常数的异质性（τ=20·exp(k·N(0,1))）：越大，神经元之间越不一样。",
         },
         {
@@ -94,6 +98,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--conv-radius",
             "kind": "int",
             "default": None,
+            "src": "基因组（器 conv_radius）",
             "help": "卷积场半径（0=关）：在环面上对发放做高斯平滑，得到**局部**活动场。",
         },
         {
@@ -101,6 +106,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--conv-gain",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 conv_gain）",
             "help": "卷积场强度。**负数 = 空间高通**（只压局部同步，保留全局驱动）。",
         },
         {
@@ -108,6 +114,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--basin-depth",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 basin_depth / 形状器）",
             "help": "多井深度：cur -= 深度·sin(π·井数·v)，把膜电位推向若干井。",
         },
         {
@@ -115,6 +122,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--aniso",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 aniso / 形状器）",
             "help": "局部场的各向异性：x 方向被压窄（0 = 各向同性）。",
         },
         {
@@ -122,6 +130,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--pool-cross",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 entity_cross）",
             "help": "池间相互抑制（winner-take-all 强度）：别的池越疲劳，你的输入越被压。",
         },
         {
@@ -129,6 +138,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--pool-fat",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 entity_fatigue）",
             "help": "自己池的疲劳：当前主导的池会衰减——防止一个池永远赢。",
         },
         {
@@ -136,6 +146,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--pool-own",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 entity_own）",
             "help": "每个池自己的负反馈：让池能独立呼吸、不被共模绑死。**很压发放**。",
         },
         {
@@ -143,6 +154,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--pool-tau-kappa",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 pool_tau_kappa；0 = 关）",
             "help": "按池自适应 τ 的强度 κ（0=关）：发得多的池变快、发得少的变慢；实测合格率 6/30→28/30。",
         },
         {
@@ -150,6 +162,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--pool-tau-target",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 pool_tau_target；默认 0.06）",
             "help": "按池 τ 的目标发放（默认 0.06）。",
         },
         {
@@ -157,6 +170,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--counter-gain",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 counter_gain；CLI 默认 0.3）",
             "help": "逆元场强度：减共模 / 频域陷波 / 慢态回拉（看 --counter-field 的模式）。",
         },
         {
@@ -164,6 +178,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--counter-lag",
             "kind": "int",
             "default": None,
+            "src": "基因组（器 counter_lag；CLI 默认 1）",
             "help": "陷波对准的周期（步）：1 = 周期 2（旧行为）。",
         },
         {
@@ -171,6 +186,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--phase-gain",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 phase_gain），但需 --inverse-device 才生效",
             "help": "相位分支的反向旋转幅度（1=全额）。逆元装置开着时才有意义。",
         },
     ],
@@ -233,6 +249,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--inverse-beta",
             "kind": "float",
             "default": None,
+            "src": "基因组（器 inverse_beta），但需 --inverse-device 才生效",
             "help": "I-1 主模态去相关强度（0=关）：只压偏离里最强的几个方向，不碰共模。",
         },
         {
@@ -240,6 +257,7 @@ SCHEMA: dict[str, list[dict]] = {
             "flag": "--inverse-modes",
             "kind": "int",
             "default": None,
+            "src": "基因组（器 inverse_modes），但需 --inverse-device 才生效",
             "help": "I-1 收缩几个主方向（默认 8）。",
         },
     ],
