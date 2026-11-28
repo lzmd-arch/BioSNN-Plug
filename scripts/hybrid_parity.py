@@ -580,6 +580,32 @@ CASES = [
         dict(scale=0.7, TI=64, gf=0.333, g_local=2.857, hetero_tau=0.011, eta_gain=2.0, ref_mode=0),
     ),
     (
+        # **v20 快路守卫**：`ref_mode=0` 且各类机制全开 ⇒ 走 AVX2 run 快路
+        # （其余 `ref_mode=0` 的用例都落进 `simple` 分支，测不到快路）
+        "C15 ref_mode=0 + 全机制（AVX2 快路）",
+        dict(
+            ref_mode=0,
+            seed=7,
+            pown=0.4,
+            pfat=0.3,
+            pcross=0.25,
+            g_inh=0.3,
+            conv_radius=1,
+            conv_gain=-0.27,
+            basin_depth=0.10,
+            basins=3.0,
+            noise_sigma=0.10,
+            glia_gain=0.2,
+            glia_target=0.06,
+            glia_mode=3,
+            slow_frac=0.08,
+            slow_tau=200.0,
+            slow_bias=0.05,
+            pool_tau_kappa=0.5,
+            eta_gain=2.0,
+        ),
+    ),
+    (
         "C14 同上 B=4",
         dict(
             scale=0.7,

@@ -135,6 +135,294 @@ fn have_avx2() -> bool {
     }
 }
 
+/// 神经元循环的一行参数（`Copy`，避免长参数表）。
+#[derive(Clone, Copy)]
+struct RowP {
+    is_in: bool,
+    gain_spont: bool,
+    scope_pool: bool,
+    s_field: f32,
+    s_local: f32,
+    phi_g: f32,
+    gf32: f32,
+    rr: f32,
+    rho: f32,
+    reset: f32,
+    theta: f32,
+    g_inh: f32,
+    pfat: f32,
+    pcross: f32,
+    pown: f32,
+    liq_k: f32,
+    liq_t: f32,
+    conv_on: bool,
+    conv_gain: f32,
+    basin_on: bool,
+    noise_on: bool,
+    noise_sigma: f32,
+    n_slow: usize,
+    slow_bias: f32,
+    fsum: f32,
+    pmean: f32,
+}
+
+/// 把 `pid` 的**分段常量结构**压成 run 表（`(start, end, pool_k)` 三元组展平）。
+///
+/// 神经元循环里每元素要按池号查 6 张表；AVX2 的 gather 比标量查表还慢，
+/// 所以先让内层「没有池号」——按 run 推进，run 内池号是常量。
+/// 在 `n_slow` 处也要断开（慢层偏置按 `i < n_slow` 取值，断开后 run 内是常量）。
+fn build_runs(pid: &[u32], n_slow: usize) -> Vec<u32> {
+    let n = pid.len();
+    let mut out: Vec<u32> = Vec::new();
+    if n == 0 {
+        return out;
+    }
+    let mut s = 0usize;
+    let mut cur = pid[0];
+    for i in 1..=n {
+        let boundary = i == n || pid[i] != cur || (n_slow > 0 && s < n_slow && i == n_slow);
+        if boundary {
+            out.push(s as u32);
+            out.push(i as u32);
+            out.push(cur);
+            s = i;
+            if i < n {
+                cur = pid[i];
+            }
+        }
+    }
+    out
+}
+
+/// 一行的神经元更新（**AVX2 快路**）。
+///
+/// 与逐元素标量版**逐位相同**：同一条算式、同一串乘加顺序；全程先乘后加、不用 FMA；
+/// `(nv-theta)/theta > 0` 用 `_CMP_GT_OQ`（NaN 时为假，与标量一致）。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn neuron_row_avx2(
+    vv: &mut [f32],
+    rc: &mut [f32],
+    zz: &mut [u8],
+    wrow: &[f32],
+    gain: &[f32],
+    leak: &[f32],
+    pace: &[f32],
+    rec_e: &[f32],
+    cur_e: &[f32],
+    basin_e: &[f32],
+    conv_e: &[f32],
+    zf_e: &[f32],
+    noise_e: &[f32],
+    phk_bb: &[f32],
+    fat_bb: &[f32],
+    runs: &[u32],
+    p: &RowP,
+) {
+    use std::arch::x86_64::*;
+    let nk = phk_bb.len().min(16);
+    let mut th = [0.0f32; 16];
+    let mut tf = [0.0f32; 16];
+    let mut tc = [0.0f32; 16];
+    let mut to = [0.0f32; 16];
+    let mut sc = [1.0f32; 16];
+    let mut fl = [0.0f32; 16];
+    for k in 0..nk {
+        fl[k] = if p.scope_pool { phk_bb[k] } else { p.phi_g };
+        if p.g_inh != 0.0 {
+            th[k] = p.g_inh * (phk_bb[k] - p.pmean);
+        }
+        if p.pfat > 0.0 {
+            tf[k] = p.pfat * fat_bb[k];
+        }
+        if p.pcross > 0.0 {
+            tc[k] = p.pcross * (p.fsum - fat_bb[k]);
+        }
+        if p.pown > 0.0 {
+            to[k] = p.pown * phk_bb[k];
+        }
+        if p.liq_k != 0.0 {
+            let tgt = if p.liq_t != 0.0 { p.liq_t } else { 1e-6 };
+            sc[k] = (1.0f32 - p.liq_k * (phk_bb[k] - tgt) / tgt).clamp(0.5, 2.0);
+        }
+    }
+    let zero = _mm256_setzero_ps();
+    let one = _mm256_set1_ps(1.0f32);
+    let thv = _mm256_set1_ps(p.theta);
+    let resv = _mm256_set1_ps(p.reset);
+    let rrv = _mm256_set1_ps(p.rr);
+    let rhov = _mm256_set1_ps(p.rho);
+    let c999 = _mm256_set1_ps(0.999f32);
+    let cgh = _mm256_set1_ps(p.conv_gain);
+    let sigv = _mm256_set1_ps(p.noise_sigma);
+    let mut ri = 0usize;
+    while ri + 2 < runs.len() {
+        let s0 = *runs.get_unchecked(ri) as usize;
+        let s1 = *runs.get_unchecked(ri + 1) as usize;
+        let k = *runs.get_unchecked(ri + 2) as usize;
+        ri += 3;
+        let fld = *fl.get_unchecked(k);
+        let sbs = if p.n_slow > 0 && s0 < p.n_slow {
+            p.slow_bias
+        } else {
+            0.0f32
+        };
+        let sfi = _mm256_set1_ps(p.s_field * fld);
+        let sli = _mm256_set1_ps(p.s_local * p.phi_g);
+        let sbi = _mm256_set1_ps(sbs);
+        let sfs = if p.is_in {
+            sfi
+        } else {
+            _mm256_set1_ps(p.gf32 * fld)
+        };
+        let thk = _mm256_set1_ps(*th.get_unchecked(k));
+        let tfk = _mm256_set1_ps(*tf.get_unchecked(k));
+        let tck = _mm256_set1_ps(*tc.get_unchecked(k));
+        let tok = _mm256_set1_ps(*to.get_unchecked(k));
+        let sck = _mm256_set1_ps(*sc.get_unchecked(k));
+        let mut i = s0;
+        while i + 8 <= s1 {
+            let wv = _mm256_loadu_ps(wrow.as_ptr().add(i));
+            let gv = _mm256_loadu_ps(gain.as_ptr().add(i));
+            let mut c = if p.is_in {
+                let t = _mm256_sub_ps(_mm256_mul_ps(wv, gv), sfi);
+                _mm256_add_ps(_mm256_sub_ps(t, sli), sbi)
+            } else {
+                let pv = _mm256_loadu_ps(pace.as_ptr().add(i));
+                let t = _mm256_add_ps(_mm256_sub_ps(_mm256_sub_ps(pv, sfs), sli), sbi);
+                if p.gain_spont {
+                    _mm256_mul_ps(t, gv)
+                } else {
+                    t
+                }
+            };
+            if p.g_inh != 0.0 {
+                c = _mm256_add_ps(c, thk);
+            }
+            if p.pfat > 0.0 {
+                c = _mm256_sub_ps(c, tfk);
+            }
+            if p.pcross > 0.0 {
+                c = _mm256_sub_ps(c, tck);
+            }
+            if p.pown > 0.0 {
+                c = _mm256_sub_ps(c, tok);
+            }
+            if !cur_e.is_empty() {
+                c = _mm256_add_ps(c, _mm256_loadu_ps(cur_e.as_ptr().add(i)));
+            }
+            if p.basin_on {
+                c = _mm256_sub_ps(c, _mm256_loadu_ps(basin_e.as_ptr().add(i)));
+            }
+            if p.conv_on {
+                let d = _mm256_sub_ps(
+                    _mm256_loadu_ps(zf_e.as_ptr().add(i)),
+                    _mm256_loadu_ps(conv_e.as_ptr().add(i)),
+                );
+                c = _mm256_add_ps(c, _mm256_mul_ps(cgh, d));
+            }
+            let lk = if p.liq_k != 0.0 {
+                _mm256_min_ps(
+                    _mm256_mul_ps(_mm256_loadu_ps(leak.as_ptr().add(i)), sck),
+                    c999,
+                )
+            } else {
+                _mm256_loadu_ps(leak.as_ptr().add(i))
+            };
+            let zb = _mm_loadl_epi64(zz.as_ptr().add(i) as *const __m128i);
+            let zi = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(zb));
+            let mut nv = _mm256_add_ps(_mm256_mul_ps(lk, _mm256_loadu_ps(vv.as_ptr().add(i))), c);
+            nv = _mm256_add_ps(nv, _mm256_loadu_ps(rec_e.as_ptr().add(i)));
+            nv = _mm256_sub_ps(nv, _mm256_mul_ps(zi, resv));
+            if p.noise_on {
+                nv = _mm256_add_ps(
+                    nv,
+                    _mm256_mul_ps(sigv, _mm256_loadu_ps(noise_e.as_ptr().add(i))),
+                );
+            }
+            let dd = _mm256_div_ps(_mm256_sub_ps(nv, thv), thv);
+            let fresh = _mm256_and_ps(_mm256_cmp_ps::<_CMP_GT_OQ>(dd, zero), one);
+            let rcv = _mm256_loadu_ps(rc.as_ptr().add(i));
+            let nz = _mm256_blendv_ps(fresh, zero, _mm256_cmp_ps::<_CMP_GT_OQ>(rcv, zero));
+            let rcn = _mm256_min_ps(
+                _mm256_max_ps(
+                    _mm256_sub_ps(_mm256_add_ps(rcv, _mm256_mul_ps(rrv, nz)), rhov),
+                    zero,
+                ),
+                rrv,
+            );
+            _mm256_storeu_ps(rc.as_mut_ptr().add(i), rcn);
+            _mm256_storeu_ps(vv.as_mut_ptr().add(i), nv);
+            let m = _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_NEQ_OQ>(nz, zero)) as u32;
+            for j in 0..8 {
+                *zz.get_unchecked_mut(i + j) = ((m >> j) & 1) as u8;
+            }
+            i += 8;
+        }
+        while i < s1 {
+            let c0 = if p.is_in {
+                *wrow.get_unchecked(i) * *gain.get_unchecked(i)
+            } else {
+                *pace.get_unchecked(i)
+            };
+            let mut c = if p.is_in {
+                c0 - p.s_field * fld - p.s_local * p.phi_g + sbs
+            } else {
+                let b0 = c0 - p.gf32 * fld - p.s_local * p.phi_g + sbs;
+                if p.gain_spont {
+                    b0 * *gain.get_unchecked(i)
+                } else {
+                    b0
+                }
+            };
+            if p.g_inh != 0.0 {
+                c += *th.get_unchecked(k);
+            }
+            if p.pfat > 0.0 {
+                c -= *tf.get_unchecked(k);
+            }
+            if p.pcross > 0.0 {
+                c -= *tc.get_unchecked(k);
+            }
+            if p.pown > 0.0 {
+                c -= *to.get_unchecked(k);
+            }
+            if !cur_e.is_empty() {
+                c += *cur_e.get_unchecked(i);
+            }
+            if p.basin_on {
+                c -= *basin_e.get_unchecked(i);
+            }
+            if p.conv_on {
+                c += p.conv_gain * (*zf_e.get_unchecked(i) - *conv_e.get_unchecked(i));
+            }
+            let lk = if p.liq_k != 0.0 {
+                (*leak.get_unchecked(i) * *sc.get_unchecked(k)).min(0.999)
+            } else {
+                *leak.get_unchecked(i)
+            };
+            let mut nv = lk * *vv.get_unchecked(i) + c;
+            nv += *rec_e.get_unchecked(i);
+            nv -= *zz.get_unchecked(i) as f32 * p.reset;
+            if p.noise_on {
+                nv += p.noise_sigma * *noise_e.get_unchecked(i);
+            }
+            let fresh = if (nv - p.theta) / p.theta > 0.0f32 {
+                1.0f32
+            } else {
+                0.0f32
+            };
+            let rcx = *rc.get_unchecked(i);
+            let nz = if rcx > 0.0f32 { 0.0f32 } else { fresh };
+            *rc.get_unchecked_mut(i) = (rcx + p.rr * nz - p.rho).clamp(0.0, p.rr);
+            *vv.get_unchecked_mut(i) = nv;
+            *zz.get_unchecked_mut(i) = if nz != 0.0 { 1 } else { 0 };
+            i += 1;
+        }
+    }
+}
+
 /// 一整行的环面卷积（**标量孪生版**，与 `conv_row_avx2` 逐位同序）。
 ///
 /// `dst[yy*side+xx] = Σ_{ky,kx} padded(yy+ky-r, xx+kx-r) · k[ky][kx]`
@@ -295,6 +583,9 @@ struct Session {
     /// **v19**：增益的更新内率（`eta_hist`）。搬进内核后增益每 4 步在这里更新一次，
     /// Python 每段只看结果 ⇒ `SEG` 可以拉长而**动力学不变**。
     eta_hist: f32,
+    /// **`pid` 的分段常量结构**（v20）：`(start, end, pool_k)` 三元组展平，
+    /// 让神经元循环内层不必按池号查表（AVX2 的 gather 比标量查表还慢）。
+    runs: Vec<u32>,
     /// 相位内的步计数（增益每 4 步一次；输入期与自发期的守卫不同）
     t_in: usize,
     t_sp: usize,
@@ -570,6 +861,7 @@ impl Session {
             gain_spont,
             f_i: vec![f_target as f32; n],
             eta_hist,
+            runs: build_runs(&pid, n_slow),
             t_in: 0,
             t_sp: 0,
             nidx_k,
@@ -658,6 +950,7 @@ impl Session {
             gain_spont,
             f_i,
             eta_hist,
+            runs,
             t_in,
             t_sp,
             nidx_k,
@@ -960,6 +1253,13 @@ impl Session {
                 }
             }
 
+            // **v20 快路条件**：AVX2 可用、非复值、`ref_mode=0`（无适应阈值）、
+            // 无索引局部场（那要按邻居 gather）、胶质不在 mode 1（mode 1 要逐元素取 gfac）。
+            let fast_ok = avx2
+                && !*complex_on
+                && ref_mode == 0
+                && nidx_k == 0
+                && !(use_glia && glia_mode == 1);
             let simple = pown == 0.0
                 && pfat == 0.0
                 && pcross == 0.0
@@ -1021,6 +1321,81 @@ impl Session {
                     }
                     oo.copy_from_slice(zz);
                 });
+            } else if fast_ok {
+                // **v20 快路**：按 `pid` 的 run 推进（run 内池号是常量），内层没有查表，
+                // 整段 AVX2 8 宽。与下面的标量路径**逐位相同**（同算式、同乘加顺序、无 FMA）。
+                v.par_chunks_mut(n)
+                    .zip(refc.par_chunks_mut(n))
+                    .zip(z.par_chunks_mut(n))
+                    .zip(zstep.par_chunks_mut(n))
+                    .enumerate()
+                    .for_each(|(bb, (((vv, rc), zz), oo))| {
+                        let base = bb * n;
+                        let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
+                        let wrow = &w_in[tok * n..tok * n + n];
+                        let phk_bb = &phk[bb * nk..bb * nk + nk];
+                        let fat_bb = &fat[bb * nk..bb * nk + nk];
+                        let rp = RowP {
+                            is_in,
+                            gain_spont,
+                            scope_pool,
+                            s_field,
+                            s_local,
+                            phi_g,
+                            gf32: *gf as f32,
+                            rr,
+                            rho,
+                            reset,
+                            theta,
+                            g_inh: *g_inh,
+                            pfat,
+                            pcross,
+                            pown,
+                            liq_k: *liquid_kappa,
+                            liq_t: *liquid_target,
+                            conv_on,
+                            conv_gain,
+                            basin_on: *basin_depth > 0.0,
+                            noise_on: use_noise,
+                            noise_sigma,
+                            n_slow: *n_slow,
+                            slow_bias: *slow_bias,
+                            fsum: fsum[bb],
+                            pmean: pmean[bb],
+                        };
+                        let cur_e: &[f32] = if cur_add.is_empty() {
+                            &[]
+                        } else {
+                            &cur_add[base..base + n]
+                        };
+                        let basin_e: &[f32] = if rp.basin_on {
+                            &basin_buf[base..base + n]
+                        } else {
+                            &[]
+                        };
+                        let conv_e: &[f32] = if conv_on {
+                            &conv_sm[base..base + n]
+                        } else {
+                            &[]
+                        };
+                        let zf_e: &[f32] = if conv_on { &zf[base..base + n] } else { &[] };
+                        let noise_e: &[f32] = if use_noise {
+                            let o = t * bn + base;
+                            &noise[o..o + n]
+                        } else {
+                            &[]
+                        };
+                        #[cfg(target_arch = "x86_64")]
+                        // SAFETY: `avx2` 在会话启动时探过；切片长度都是 `n`。
+                        unsafe {
+                            neuron_row_avx2(
+                                vv, rc, zz, wrow, &gain[..], &leak[..], &pace[..],
+                                &rec[base..base + n], cur_e, basin_e, conv_e, zf_e, noise_e,
+                                phk_bb, fat_bb, &runs[..], &rp,
+                            );
+                        }
+                        oo.copy_from_slice(zz);
+                    });
             } else {
             // **v17 并行**：每一行切 `cs` 一段的块；块内 `bb`/`i0` 恒定，
             // 每个元素只由自己的一串算式决定（跨元素无共享累加）⇒ 切块不改数值。
