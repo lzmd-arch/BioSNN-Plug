@@ -8,3 +8,6 @@ description = "千岁步进内核 v4：run_spont 的前向子集（输入期 + �
 opt-level = 3
 lto = true
 codegen-units = 1
+
+[dependencies]
+rayon = "1.12"

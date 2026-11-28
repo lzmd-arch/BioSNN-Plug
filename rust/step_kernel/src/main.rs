@@ -9,6 +9,8 @@
 //   2. 关联顺序逐字照抄：`nv = ((leak*v + cur) + rec) - z*reset`；
 //   3. 不复用 FMA；`phk` 用 `sum * recip`（池大小为 2 的幂时与 matmul 逐位相同）；
 //   4. 状态跨段传递（`fat`、`f_run`、`gain` 都是状态）。
+use rayon::prelude::*;
+
 const MAGIC: u32 = 0x5153_3338; // "Q338"
 
 //: **与 `m6_pools.sinf_poly` 同一串运算**（2026-11-28）：只由乘/加/取整组成，
@@ -230,7 +232,18 @@ impl Session {
             o += bn * 4;
             (cwx, swx, w, px, py)
         } else {
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            // **必须是全长零数组，不能是 `Vec::new()`**（2026-11-28 踩到）：
+            // 并行分支把 `w/px/py` 也放进了 `zip` 链，而 `Zip` 取**最短长度**——
+            // 空 vec ⇒ 0 块 ⇒ 整个神经元循环一次都不跑，`z` 原地不动，
+            // 而 `v/ref/thr` 却停在初值上。症状极像"某个机制算错了"，
+            // 实际是"整步被跳过"。复值关着时它们只被引用、不被读写，长度取 `bn` 即可。
+            (
+                vec![0.0f32; n],
+                vec![0.0f32; n],
+                vec![0.0f32; bn],
+                vec![0.0f32; bn],
+                vec![0.0f32; bn],
+            )
         };
 
         let leak = rv_f32(a, o, n);
@@ -482,7 +495,6 @@ impl Session {
             let side = (n as f64).sqrt().round() as usize;
             side * side == n
         };
-        let conv_side = (n as f64).sqrt().round() as usize;
         let (conv_gain, conv_r) = (*conv_gain, *conv_r);
         if use_glia && glia_mode == 2 {
             // mode 2 在 torch 里会把 (N,) 的 leak 广播成 (B,N) 再永久改写——
@@ -493,7 +505,35 @@ impl Session {
         let inv_bk = 1.0f32 / ((b * nk) as f32);
         let mut zf = vec![0.0f32; bn];
         let mut f_run = self.f_run;
+        // **行内并行（v17，2026-11-28）**：把每个时刻「按神经元」的工作切成 `cs` 一段的块。
+        // `cs` 整除 `n` ⇒ 每块**落在同一行内**，块内 `bb`/`i0` 恒定。
+        // 每个元素仍只由它自己的一串算式决定（跨元素没有共享累加），
+        // 所以**切块不改变任何浮点累加顺序** ⇒ 逐位不变（由 42/42 对拍守）。
+        // 块长：**必须整除 `n`**（每块落在同一行内）。`bn` 太小的时候退回一整块 =
+        // 单块 = 事实上的串行（rayon 一个区域的固定开销 ~18 µs，小批量上并行是净亏）。
+        let cs = if bn < 4096 {
+            n
+        } else if n % 256 == 0 {
+            256
+        } else if n % 128 == 0 {
+            128
+        } else if n % 64 == 0 {
+            64
+        } else {
+            n
+        };
+        //: 本步的输出缓冲（**不预先扩 `out`**：块写这一块，步末一次 append）
+        let mut zstep = vec![0u8; bn];
+        // **卷积索引表**（v17）：把 `% side` 提到最热循环之外。
+        // 原来每个抽头、每个元素都算两次取模 ⇒ 每元素 18 次整数除法，B=8 一步实测 172 µs，
+        // 而真正的乘加只有 9 次。表只依赖（`side`, `conv_r`），是**会话常量**。
+        let conv_k2 = 2 * conv_r + 1;
+        let conv_side = (n as f64).sqrt().round() as usize;
+        let conv_ix: Vec<usize> = (0..conv_k2 * conv_side)
+            .map(|t| (t % conv_side + t / conv_side + conv_side - conv_r) % conv_side)
+            .collect();
 
+        let _tm = std::time::Instant::now();
         for t in 0..steps {
             let is_in = t < steps_in;
             // `_loc_k`：输入期带 (f_run/f_target)，自发期不带（run_spont 的两个循环不同）
@@ -512,67 +552,79 @@ impl Session {
             } else {
                 *gf as f32
             };
+            // 逐元素、纯拷贝：串行比开一个并行区便宜（rayon 在 Windows 上一个区域约 18 µs，
+            // 而这一步串行只要 4 µs —— 实测，见 `KN_PAR_PROBE`）。
             for j in 0..bn {
                 zf[j] = z[j] as f32;
             }
             if conv_on {
-                // 环面卷积：`pad(circular, r)` + 互相关，累加序按 (ky,kx) 行主序
-                let k2 = 2 * conv_r + 1;
+                // 环面卷积：`pad(circular, r)` + 互相关，累加序按 (ky,kx) 行主序（查表替代取模）
                 let side = conv_side;
-                for bb in 0..b {
-                    for yy in 0..side {
-                        for xx in 0..side {
-                            let mut acc = 0.0f32;
-                            for ky in 0..k2 {
-                                let sy = (yy + ky + side - conv_r) % side;
-                                for kx in 0..k2 {
-                                    let sx = (xx + kx + side - conv_r) % side;
-                                    acc += zf[bb * n + sy * side + sx] * conv_k[ky * k2 + kx];
+                let k2 = conv_k2;
+                conv_sm
+                    .par_chunks_mut(n)
+                    .enumerate()
+                    .for_each(|(bb, csm)| {
+                        let base = bb * n;
+                        for yy in 0..side {
+                            for xx in 0..side {
+                                let mut acc = 0.0f32;
+                                for ky in 0..k2 {
+                                    let rowoff = base + conv_ix[ky * side + yy] * side;
+                                    let kv = ky * k2;
+                                    for kx in 0..k2 {
+                                        acc += zf[rowoff + conv_ix[kx * side + xx]] * conv_k[kv + kx];
+                                    }
                                 }
+                                csm[yy * side + xx] = acc;
                             }
-                            conv_sm[bb * n + yy * side + xx] = acc;
                         }
-                    }
-                }
+                    });
             }
 
-            for x in rec.iter_mut() {
-                *x = 0.0;
-            }
-            for j in 0..fan {
-                let wj = &wrec_t[j * n..j * n + n];
-                let pj = &pre_t[j * n..j * n + n];
-                for bb in 0..b {
-                    let base = bb * n;
-                    for i in 0..n {
-                        rec[base + i] += wj[i] * zf[base + pj[i] as usize];
+            // **递推输入**（v17 并行）：每个元素是 `acc = 0; for j { acc += w·z }`——
+            // 和「先清零再逐个 `+=`」逐字同序（`0.0 + x` 是精确的），所以切块不改数值。
+            rec.par_chunks_mut(cs).enumerate().for_each(|(ci, rc)| {
+                let idx0 = ci * cs;
+                let bb = idx0 / n;
+                let i0 = idx0 - bb * n;
+                let base = bb * n;
+                for (li, r) in rc.iter_mut().enumerate() {
+                    let i = i0 + li;
+                    let mut a = 0.0f32;
+                    for j in 0..fan {
+                        a += wrec_t[j * n + i] * zf[base + pre_t[j * n + i] as usize];
                     }
+                    *r = a;
                 }
-            }
+            });
             // **复值引擎的虚部递推**（v10）：`rec_y` 与 `rec` 同序，只是源换成 `py`
             if *complex_on {
-                for x in rec_y.iter_mut() {
+                rec_y.par_chunks_mut(cs).enumerate().for_each(|(ci, rc)| {
+                    let idx0 = ci * cs;
+                    let bb = idx0 / n;
+                    let i0 = idx0 - bb * n;
+                    let base = bb * n;
+                    for (li, r) in rc.iter_mut().enumerate() {
+                        let i = i0 + li;
+                        let mut a = 0.0f32;
+                        for j in 0..fan {
+                            a += wrec_t[j * n + i] * py[base + pre_t[j * n + i] as usize];
+                        }
+                        *r = a;
+                    }
+                });
+            }
+            // **逐池发放**（v17）：池号连续的 `+=` 保持 i 的原始顺序 ⇒ 逐位不变
+            psum.par_chunks_mut(nk).enumerate().for_each(|(bb, ps)| {
+                for x in ps.iter_mut() {
                     *x = 0.0;
                 }
-                for j in 0..fan {
-                    let wj = &wrec_t[j * n..j * n + n];
-                    let pj = &pre_t[j * n..j * n + n];
-                    for bb in 0..b {
-                        let base = bb * n;
-                        for i in 0..n {
-                            rec_y[base + i] += wj[i] * py[base + pj[i] as usize];
-                        }
-                    }
-                }
-            }
-            for x in psum.iter_mut() {
-                *x = 0.0;
-            }
-            for bb in 0..b {
+                let base = bb * n;
                 for i in 0..n {
-                    psum[bb * nk + pid[i] as usize] += zf[bb * n + i];
+                    ps[pid[i] as usize] += zf[base + i];
                 }
-            }
+            });
             for j in 0..b * nk {
                 phk[j] = psum[j] * recip[j % nk];
             }
@@ -618,16 +670,25 @@ impl Session {
             // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
             if use_glia {
                 let tau = if glia_tau > 1.0 { glia_tau } else { 1.0 };
-                for j in 0..bn {
-                    g_slow[j] += (zf[j] - g_slow[j]) / tau;
-                    let gi = g_slow[j];
-                    gfac[j] = if glia_target > 0.0 {
-                        let ratio = (gi / glia_target).clamp(0.0, 20.0);
-                        (1.0 - glia_gain * (ratio - 1.0)).clamp(0.05, 2.0)
-                    } else {
-                        (1.0 - glia_gain * gi.clamp(0.0, 1.0)).clamp(0.05, 2.0)
-                    };
-                }
+                // 逐元素、无共享 ⇒ 并行不改数值
+                g_slow
+                    .par_chunks_mut(cs)
+                    .zip(gfac.par_chunks_mut(cs))
+                    .enumerate()
+                    .for_each(|(ci, (gs, gf))| {
+                        let idx0 = ci * cs;
+                        for (li, g) in gs.iter_mut().enumerate() {
+                            let j = idx0 + li;
+                            *g += (zf[j] - *g) / tau;
+                            let gi = *g;
+                            gf[li] = if glia_target > 0.0 {
+                                let ratio = (gi / glia_target).clamp(0.0, 20.0);
+                                (1.0 - glia_gain * (ratio - 1.0)).clamp(0.05, 2.0)
+                            } else {
+                                (1.0 - glia_gain * gi.clamp(0.0, 1.0)).clamp(0.05, 2.0)
+                            };
+                        }
+                    });
                 if glia_mode == 3 {
                     for j in 0..bn {
                         rec[j] *= gfac[j];
@@ -642,75 +703,41 @@ impl Session {
                 && !scope_pool
                 && !use_bio
                 && !conv_on;  // v5/v6：胶质/噪声/卷积走通用路径
-            // **最快路径**（2026-11-25 第三层）：`simple` 且 `ref_mode=0`（life_run 默认）时，
-            // 状态数组的索引全部在 `0..n` 内（由 `n` 与切片长度保证），用裸指针去掉边界检查。
-            // 算术与安全路径**逐字同形**；逐位对拍（14/16 + 3/3）是这条 unsafe 的守卫。
-            let simplest = pown == 0.0
-                && pfat == 0.0
-                && pcross == 0.0
-                && nidx_k == 0
-                && !scope_pool
-                && ref_mode == 0
-                && !use_bio
-                && !conv_on;  // v5/v6
-            if simplest {
-                for bb in 0..b {
-                    let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
-                    let wrow = &w_in[tok * n..tok * n + n];
-                    let base = bb * n;
-                    // SAFETY: `base + n <= bn`（bb < b），所有下标 < n ⇒ 全部在切片内。
-                    unsafe {
-                        let vp = v.as_mut_ptr().add(base);
-                        let rp = refc.as_mut_ptr().add(base);
-                        let zp = z.as_mut_ptr().add(base);
-                        let cp = rec.as_ptr().add(base);
-                        for i in 0..n {
-                            let c = if is_in {
-                                wrow[i] * gain[i] - s_field * phi_g - s_local * phi_g
-                            } else {
-                                let b0 = pace[i] - *gf as f32 * phi_g - s_local * phi_g;
-                                if gain_spont {
-                                    b0 * gain[i]
-                                } else {
-                                    b0
-                                }
-                            };
-                            let zi = *zp.add(i);
-                            let nv = leak[i] * *vp.add(i) + c + *cp.add(i) - zi as f32 * reset;
-                            let fresh = if (nv - theta) / theta > 0.0f32 {
-                                1.0f32
-                            } else {
-                                0.0f32
-                            };
-                            let nz = if *rp.add(i) > 0.0f32 { 0.0f32 } else { fresh };
-                            *rp.add(i) = (*rp.add(i) + rr * nz - rho).clamp(0.0, rr);
-                            *vp.add(i) = nv;
-                            *zp.add(i) = if nz != 0.0 { 1 } else { 0 };
-                        }
-                    }
-                    out.extend_from_slice(&z[base..base + n]);
-                }
-            } else if simple {
+            if simple {
                 // `fld` 与 `loc` 都退化成 `phi_g`，逐神经元不再查 `pid`/`nidx`；
                 // 算术与慢路径**逐字同形**（仍是两次减法），只去掉查表。
-                for bb in 0..b {
+                // **v17 并行**：原来还有一条 `ref_mode=0` 的裸指针「最快路径」——它和这条
+                // 逐字同形、42/42 对拍早已证明二者一致，所以合并掉：一条路径更好维护，
+                // 也少一处要跟并行化同步的地方。
+                v.par_chunks_mut(cs)
+                    .zip(refc.par_chunks_mut(cs))
+                    .zip(z.par_chunks_mut(cs))
+                    .zip(thr.par_chunks_mut(cs))
+                    .zip(zstep.par_chunks_mut(cs))
+                    .enumerate()
+                    .for_each(|(ci, ((((vv, rc), zz), tt), oo))| {
+                    let idx0 = ci * cs;
+                    let bb = idx0 / n;
+                    let i0 = idx0 - bb * n;
+                    let base = bb * n;
                     let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
                     let wrow = &w_in[tok * n..tok * n + n];
-                    let mut idx = bb * n;
-                    for i in 0..n {
+                    for li in 0..vv.len() {
+                        let i = i0 + li;
+                        let idx = base + i;
                         let c = if is_in {
                             wrow[i] * gain[i] - s_field * phi_g - s_local * phi_g
                         } else {
-                            let base = pace[i] - (*gf as f32) * phi_g - s_local * phi_g;
+                            let b0 = pace[i] - (*gf as f32) * phi_g - s_local * phi_g;
                             if gain_spont {
-                                base * gain[i]
+                                b0 * gain[i]
                             } else {
-                                base
+                                b0
                             }
                         };
-                        let nv = leak[i] * v[idx] + c + rec[idx] - z[idx] as f32 * reset;
+                        let nv = leak[i] * vv[li] + c + rec[idx] - zz[li] as f32 * reset;
                         let fresh = if ref_mode == 1 {
-                            if nv > (theta + thr[idx]) {
+                            if nv > (theta + tt[li]) {
                                 1.0f32
                             } else {
                                 0.0f32
@@ -720,137 +747,164 @@ impl Session {
                         } else {
                             0.0f32
                         };
-                        let nz = if refc[idx] > 0.0f32 { 0.0f32 } else { fresh };
+                        let nz = if rc[li] > 0.0f32 { 0.0f32 } else { fresh };
                         if ref_mode == 1 {
-                            thr[idx] = decay * thr[idx] + tgain * nz;
+                            tt[li] = decay * tt[li] + tgain * nz;
                         }
-                        refc[idx] = (refc[idx] + rr * nz - rho).clamp(0.0, rr);
-                        v[idx] = nv;
-                        z[idx] = if nz != 0.0 { 1 } else { 0 };
-                        idx += 1;
+                        rc[li] = (rc[li] + rr * nz - rho).clamp(0.0, rr);
+                        vv[li] = nv;
+                        zz[li] = if nz != 0.0 { 1 } else { 0 };
                     }
-                    out.extend_from_slice(&z[bb * n..bb * n + n]);
-                }
+                    oo.copy_from_slice(zz);
+                });
             } else {
-            for bb in 0..b {
-                let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
-                let wrow = &w_in[tok * n..tok * n + n];
-                let mut idx = bb * n;
-                for i in 0..n {
-                    let k = pid[i] as usize;
-                    let fld = if scope_pool { phk[bb * nk + k] } else { phi_g };
-                    let loc = if nidx_k > 0 {
-                        let mut acc_i = 0.0f32;
-                        let row = &nidx[i * nidx_k..i * nidx_k + nidx_k];
-                        for &src in row {
-                            acc_i += zf[bb * n + src as usize];
-                        }
-                        acc_i / (nidx_k as f32)
-                    } else {
-                        phi_g
-                    };
-                    let g1 = if use_glia && glia_mode == 1 {
-                        gfac[idx]
-                    } else {
-                        1.0f32
-                    };
-                    // **慢层偏置的位置分阶段**（2026-11-28）：输入期在 `cur` 成形之后、
-                    // 全局抑制之前；自发期在 `cur * gain` **之前**（`run_spont` 1209 vs 1213）。
-                    let _sb = if *n_slow > 0 && i < *n_slow { *slow_bias } else { 0.0f32 };
-                    let mut c = if is_in {
-                        wrow[i] * gain[i] * g1 - s_field * fld - s_local * loc + _sb
-                    } else {
-                        // mode 1 的胶质因子也乘自发期的常数电流（`_syn = pace * _gf`）
-                        let base = pace[i] * g1 - (*gf as f32) * fld - s_local * loc + _sb;
-                        if gain_spont {
-                            base * gain[i]
+            // **v17 并行**：每一行切 `cs` 一段的块；块内 `bb`/`i0` 恒定，
+            // 每个元素只由自己的一串算式决定（跨元素无共享累加）⇒ 切块不改数值。
+            let n_slow_v = *n_slow;
+            let slow_bias_v = *slow_bias;
+            let basin_depth_v = *basin_depth;
+            let basin_pi_v = *basin_pi;
+            let g_inh_v = *g_inh;
+            let liq_k = *liquid_kappa;
+            let liq_t = *liquid_target;
+            let cplx = *complex_on;
+            v.par_chunks_mut(cs)
+                .zip(refc.par_chunks_mut(cs))
+                .zip(z.par_chunks_mut(cs))
+                .zip(thr.par_chunks_mut(cs))
+                .zip(px.par_chunks_mut(cs))
+                .zip(py.par_chunks_mut(cs))
+                .zip(w.par_chunks_mut(cs))
+                .zip(zstep.par_chunks_mut(cs))
+                .enumerate()
+                .for_each(|(ci, (((((((vv, rc), zz), tt), pxx), pyy), ww), oo))| {
+                    let idx0 = ci * cs;
+                    let bb = idx0 / n;
+                    let i0 = idx0 - bb * n;
+                    let base = bb * n;
+                    let tok = if is_in { hist[bb * steps_in + t] as usize } else { 0 };
+                    let wrow = &w_in[tok * n..tok * n + n];
+                    let phk_bb = &phk[bb * nk..bb * nk + nk];
+                    let fat_bb = &fat[bb * nk..bb * nk + nk];
+                    let pmean_bb = pmean[bb];
+                    let fsum_bb = fsum[bb];
+                    for li in 0..vv.len() {
+                        let i = i0 + li;
+                        let idx = base + i;
+                        let k = pid[i] as usize;
+                        let fld = if scope_pool { phk_bb[k] } else { phi_g };
+                        let loc = if nidx_k > 0 {
+                            let mut acc_i = 0.0f32;
+                            let row = &nidx[i * nidx_k..i * nidx_k + nidx_k];
+                            for &src in row {
+                                acc_i += zf[base + src as usize];
+                            }
+                            acc_i / (nidx_k as f32)
                         } else {
-                            base
+                            phi_g
+                        };
+                        let g1 = if use_glia && glia_mode == 1 {
+                            gfac[idx]
+                        } else {
+                            1.0f32
+                        };
+                        // **慢层偏置的位置分阶段**（2026-11-28）：输入期在 `cur` 成形之后、
+                        // 全局抑制之前；自发期在 `cur * gain` **之前**（`run_spont` 1209 vs 1213）。
+                        let _sb = if n_slow_v > 0 && i < n_slow_v { slow_bias_v } else { 0.0f32 };
+                        let mut c = if is_in {
+                            wrow[i] * gain[i] * g1 - s_field * fld - s_local * loc + _sb
+                        } else {
+                            // mode 1 的胶质因子也乘自发期的常数电流（`_syn = pace * _gf`）
+                            let b0 = pace[i] * g1 - (*gf as f32) * fld - s_local * loc + _sb;
+                            if gain_spont {
+                                b0 * gain[i]
+                            } else {
+                                b0
+                            }
+                        };
+                        // **全局抑制**（v13）：在慢层偏置之后
+                        if g_inh_v != 0.0 {
+                            c = c + g_inh_v * (phk_bb[k] - pmean_bb);
                         }
-                    };
-                    // **全局抑制**（v13）：在慢层偏置之后
-                    if *g_inh != 0.0 {
-                        c = c + *g_inh * (phk[bb * nk + k] - pmean[bb]);
-                    }
-                    if pfat > 0.0 {
-                        c = c - pfat * fat[bb * nk + k];
-                    }
-                    if pcross > 0.0 {
-                        c = c - pcross * (fsum[bb] - fat[bb * nk + k]);
-                    }
-                    if pown > 0.0 {
-                        c = c - pown * phk[bb * nk + k];
-                    }
-                    // **顺序照抄 `run_spont`**（2026-11-28）：池项 → cur_add → 多井 → 卷积。
-                    // 浮点加法不满足结合律，顺序错了就不是逐位。
-                    if !cur_add.is_empty() {
-                        c = c + cur_add[idx];
-                    }
-                    if *basin_depth > 0.0 {
-                        // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
-                        // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
-                        c = c - *basin_depth * sinf_poly(*basin_pi * v[idx]);
-                    }
-                    if conv_on {
-                        c = c + conv_gain * (zf[idx] - conv_sm[idx]);
-                    }
-                    // **复值步进**（v10）：与 `run_spont` 的 complex 分支逐项同序
-                    // **按池 τ（v16）**：`_lk = clamp(leak·(1−κ·(phk_k−target)/target), ≤0.999)`
-                    let lk_i = if *liquid_kappa != 0.0 {
-                        let tgt = if *liquid_target != 0.0 { *liquid_target } else { 1e-6 };
-                        let ratio = (phk[bb * nk + k] - tgt) / tgt;
-                        let sc = (1.0f32 - *liquid_kappa * ratio).clamp(0.5, 2.0);
-                        (leak[i] * sc).min(0.999)
-                    } else {
-                        leak[i]
-                    };
-                    let (nv_raw, nw) = if *complex_on {
-                        let nwv = lk_i * (swx[i] * v[idx] + cwx[i] * w[idx]) + rec_y[idx]
-                            - py[idx] * reset;
-                        let nvv = lk_i * (cwx[i] * v[idx] - swx[i] * w[idx]) + c + rec[idx]
-                            - px[idx] * reset;
-                        (nvv, nwv)
-                    } else {
-                        (lk_i * v[idx] + c + rec[idx] - z[idx] as f32 * reset, 0.0)
-                    };
-                    // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
-                    let nv = if use_noise {
-                        nv_raw + noise_sigma * noise[t * bn + idx]
-                    } else {
-                        nv_raw
-                    };
-                    let fresh = if ref_mode == 1 {
-                        if nv > (theta + thr[idx]) {
+                        if pfat > 0.0 {
+                            c = c - pfat * fat_bb[k];
+                        }
+                        if pcross > 0.0 {
+                            c = c - pcross * (fsum_bb - fat_bb[k]);
+                        }
+                        if pown > 0.0 {
+                            c = c - pown * phk_bb[k];
+                        }
+                        // **顺序照抄 `run_spont`**（2026-11-28）：池项 → cur_add → 多井 → 卷积。
+                        // 浮点加法不满足结合律，顺序错了就不是逐位。
+                        if !cur_add.is_empty() {
+                            c = c + cur_add[idx];
+                        }
+                        if basin_depth_v > 0.0 {
+                            // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
+                            // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
+                            c = c - basin_depth_v * sinf_poly(basin_pi_v * vv[li]);
+                        }
+                        if conv_on {
+                            c = c + conv_gain * (zf[idx] - conv_sm[idx]);
+                        }
+                        // **复值步进**（v10）：与 `run_spont` 的 complex 分支逐项同序
+                        // **按池 τ（v16）**：`_lk = clamp(leak·(1−κ·(phk_k−target)/target), ≤0.999)`
+                        let lk_i = if liq_k != 0.0 {
+                            let tgt = if liq_t != 0.0 { liq_t } else { 1e-6 };
+                            let ratio = (phk_bb[k] - tgt) / tgt;
+                            let sc = (1.0f32 - liq_k * ratio).clamp(0.5, 2.0);
+                            (leak[i] * sc).min(0.999)
+                        } else {
+                            leak[i]
+                        };
+                        let (nv_raw, nw) = if cplx {
+                            let nwv = lk_i * (swx[i] * vv[li] + cwx[i] * ww[li]) + rec_y[idx]
+                                - pyy[li] * reset;
+                            let nvv = lk_i * (cwx[i] * vv[li] - swx[i] * ww[li]) + c + rec[idx]
+                                - pxx[li] * reset;
+                            (nvv, nwv)
+                        } else {
+                            (lk_i * vv[li] + c + rec[idx] - zz[li] as f32 * reset, 0.0)
+                        };
+                        // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
+                        let nv = if use_noise {
+                            nv_raw + noise_sigma * noise[t * bn + idx]
+                        } else {
+                            nv_raw
+                        };
+                        let fresh = if ref_mode == 1 {
+                            if nv > (theta + tt[li]) {
+                                1.0f32
+                            } else {
+                                0.0f32
+                            }
+                        } else if (nv - theta) / theta > 0.0f32 {
                             1.0f32
                         } else {
                             0.0f32
+                        };
+                        let nz = if rc[li] > 0.0f32 { 0.0f32 } else { fresh };
+                        if ref_mode == 1 {
+                            tt[li] = decay * tt[li] + tgain * nz;
                         }
-                    } else if (nv - theta) / theta > 0.0f32 {
-                        1.0f32
-                    } else {
-                        0.0f32
-                    };
-                    let nz = if refc[idx] > 0.0f32 { 0.0f32 } else { fresh };
-                    if ref_mode == 1 {
-                        thr[idx] = decay * thr[idx] + tgain * nz;
+                        rc[li] = (rc[li] + rr * nz - rho).clamp(0.0, rr);
+                        if cplx {
+                            // `pxs = nv/|v+iw|·nz`、`pys = nw/|v+iw|·nz`（未发放时归零）
+                            let mag = (nv * nv + nw * nw).sqrt().max(1e-9);
+                            pxx[li] = if nz != 0.0 { nv / mag } else { 0.0 };
+                            pyy[li] = if nz != 0.0 { nw / mag } else { 0.0 };
+                            ww[li] = nw;
+                        }
+                        vv[li] = nv;
+                        zz[li] = if nz != 0.0 { 1 } else { 0 };
                     }
-                    refc[idx] = (refc[idx] + rr * nz - rho).clamp(0.0, rr);
-                    if *complex_on {
-                        // `pxs = nv/|v+iw|·nz`、`pys = nw/|v+iw|·nz`（未发放时归零）
-                        let mag = (nv * nv + nw * nw).sqrt().max(1e-9);
-                        px[idx] = if nz != 0.0 { nv / mag } else { 0.0 };
-                        py[idx] = if nz != 0.0 { nw / mag } else { 0.0 };
-                        w[idx] = nw;
-                    }
-                    v[idx] = nv;
-                    z[idx] = if nz != 0.0 { 1 } else { 0 };
-                    idx += 1;
-                }
-                // 整批一次写入（避免逐元素 push 的容量检查）
-                out.extend_from_slice(&z[bb * n..bb * n + n]);
+                    oo.copy_from_slice(zz);
+                });
             }
-            }
+            out.extend_from_slice(&zstep);
             // **计数必须在更新之后**（f_run 用的是本步的新发放，不是上一步的）
+            // 整数求和满足结合律 ⇒ 并行分段求和与逐个累加逐位相同
             let mut zc: u32 = 0;
             for j in 0..bn {
                 zc += z[j] as u32;
@@ -859,6 +913,49 @@ impl Session {
             f_run = 0.9f64 * f_run + 0.1f64 * (m as f64);
         }
         self.f_run = f_run;
+        // **并行区域开销探针**（只在 `KN_PAR_PROBE` 设了的时候跑一次）：量「开一个并行区域」
+        // 本身要多少 µs，以及 `bn` 个元素的串行/并行求和各要多少。用来判断
+        // 步进时间到底花在算上还是花在屏障上。
+        if let Ok(path) = std::env::var("KN_PAR_PROBE") {
+            use std::io::Write as _;
+            let t0 = std::time::Instant::now();
+            for _ in 0..50 {
+                let s: f32 = v.par_chunks(256).map(|c| c.iter().sum::<f32>()).sum();
+                std::hint::black_box(s);
+            }
+            let par = t0.elapsed().as_secs_f64() * 1e6 / 50.0;
+            let t1 = std::time::Instant::now();
+            for _ in 0..50 {
+                let mut s = 0.0f32;
+                for i in 0..bn {
+                    s += v[i];
+                }
+                std::hint::black_box(s);
+            }
+            let ser = t1.elapsed().as_secs_f64() * 1e6 / 50.0;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(
+                    f,
+                    "PROBE bn={bn} threads={} par_region_us={par:.1} serial_sum_us={ser:.1}",
+                    rayon::current_num_threads()
+                );
+            }
+        }
+        if let Ok(path) = std::env::var("KN_STEP_TIMING") {
+            use std::io::Write as _;
+            let us = _tm.elapsed().as_secs_f64() * 1e6 / steps as f64;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(f, "b={b} n={n} steps={steps} us_step={us:.2}");
+            }
+        }
     }
 
     fn push_state(&self, out: &mut Vec<u8>) {
