@@ -42,12 +42,18 @@ struct K {
 };
 
 
+// **卷积核权重放常量内存**：`conv_k` 原来是全局指针 ⇒ 每线程每步要发 49 条**权重加载**指令
+// （地址整条 warp 相同，硬件会合并成一次事务，但**指令还在**，占的是 LSU 的发射槽）。
+// 放进 `__constant__` 之后，下标在全展开后是编译期常量 ⇒ 走常量缓存广播，**零 LSU 指令**。
+// 宿主侧用 `cuModuleGetGlobal_v2` + `cuMemcpyHtoD` 写（见 `scripts/gpu_step.py`）。
+// r ≤ 4 ⇒ k2 ≤ 9 ⇒ **最多 81 个权重**（k2²，不是 k2！）；更大的半径走下面那条通用循环。
+__constant__ float g_ck[81];
+
 // 环面卷积的一个输出：`acc = Σ_ky Σ_kx zf[wrapped]·k[ky][kx]`，**累加顺序 ky→kx、
 // 从 0.0 起**（与 Rust / `run_spont` 逐位相同）。`K2` 是编译期常量 ⇒ 内层能全展开，
 // 去掉 49 次循环开销；下标各自独立算（不串成依赖链），越界只需修正一次。
 template <int K2>
 __device__ __forceinline__ float conv_taps(const float* __restrict__ zf,
-                                           const float* __restrict__ ck,
                                            int side, int n, int r, int yy, int xx) {
     float acc = 0.0f;
 #pragma unroll
@@ -56,13 +62,12 @@ __device__ __forceinline__ float conv_taps(const float* __restrict__ zf,
         if (ry < 0) ry += side;
         if (ry >= side) ry -= side;
         const float* prow = zf + ry * side;
-        const float* krow = ck + ky * K2;
 #pragma unroll
         for (int kx = 0; kx < K2; ++kx) {
             int sx = xx + kx - r;
             if (sx < 0) sx += side;
             if (sx >= side) sx -= side;
-            acc = __fadd_rn(acc, __fmul_rn(prow[sx], krow[kx]));
+            acc = __fadd_rn(acc, __fmul_rn(prow[sx], g_ck[ky * K2 + kx]));
         }
     }
     return acc;
@@ -170,10 +175,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 const int xx = i - yy * side;
                 float acc;
                 switch (k.k2) {  // 常见半径走全展开版；其余退回通用循环
-                    case 3:  acc = conv_taps<3>(szf, conv_k, side, n, k.r, yy, xx); break;
-                    case 5:  acc = conv_taps<5>(szf, conv_k, side, n, k.r, yy, xx); break;
-                    case 7:  acc = conv_taps<7>(szf, conv_k, side, n, k.r, yy, xx); break;
-                    case 9:  acc = conv_taps<9>(szf, conv_k, side, n, k.r, yy, xx); break;
+                    case 3:  acc = conv_taps<3>(szf, side, n, k.r, yy, xx); break;
+                    case 5:  acc = conv_taps<5>(szf, side, n, k.r, yy, xx); break;
+                    case 7:  acc = conv_taps<7>(szf, side, n, k.r, yy, xx); break;
+                    case 9:  acc = conv_taps<9>(szf, side, n, k.r, yy, xx); break;
                     default: {
                         // **半径 > 4（k2 > 9）走这条通用循环**，别用模板——模板只认编译期 K2。
                         float aa = 0.0f;
@@ -222,12 +227,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
 
         // ── 胶质 + 神经元 + f_i/增益 + 计数：**全是逐元素**，同相位内不需要屏障 ──
         if (i < n) {
+            // 本步的 z（上一步写进共享的）。**全局 `zf` 不再逐线程读写**——
+            // 卷积只读 `szf`，神经元只读自己这一个元素 ⇒ 直接取共享里那一格。
+            const float zcur = szf[i];
             // 胶质（v5）：慢 EMA + 乘性因子。与 torch 同式同序：
             // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
             float g1 = 1.0f;
             if (k.glia_gain > 0.0f) {
                 const float tau = k.glia_tau > 1.0f ? k.glia_tau : 1.0f;
-                g_slow[i] = __fadd_rn(g_slow[i], __fdiv_rn(__fsub_rn(zf[i], g_slow[i]), tau));
+                g_slow[i] = __fadd_rn(g_slow[i], __fdiv_rn(__fsub_rn(zcur, g_slow[i]), tau));
                 const float gv = g_slow[i];
                 float fac;
                 if (k.glia_target > 0.0f) {
@@ -268,7 +276,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             if (k.has_cur) c = __fadd_rn(c, cur_add[i]);
             if (k.basin_depth > 0.0f) c = __fsub_rn(c, basin_buf[i]);
             if (k.conv_gain != 0.0f && k.r > 0)
-                c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zf[i], conv_sm[i])));
+                c = __fadd_rn(c, __fmul_rn(k.conv_gain, __fsub_rn(zcur, conv_sm[i])));
             float lk = leak[i];
             if (k.liquid_kappa != 0.0f) {
                 const float tgt = (k.liquid_target != 0.0f) ? k.liquid_target : 1e-6f;
@@ -279,7 +287,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             }
             float nv = __fadd_rn(__fmul_rn(lk, v[i]), c);
             nv = __fadd_rn(nv, rec[i]);
-            nv = __fsub_rn(nv, __fmul_rn(zf[i], k.reset));
+            nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
             if (k.noise_sigma != 0.0f)
                 nv = __fadd_rn(nv, __fmul_rn(k.noise_sigma, noise[t * n + i]));
             const float fresh = (__fdiv_rn(__fsub_rn(nv, k.theta), k.theta) > 0.0f) ? 1.0f : 0.0f;
@@ -287,7 +295,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float rcn = __fsub_rn(__fadd_rn(refc[i], __fmul_rn(k.rr, nz)), k.rho);
             refc[i] = fminf(fmaxf(rcn, 0.0f), k.rr);
             v[i] = nv;
-            zf[i] = nz;  // **下一步的 zf 就在这里定**，不再单独拷一遍
+            // `zf`（全局）是给 `rec` 的随机索引用的；`szf`（共享）是给卷积的。
+            // **两个都要写**——上面那次"只写共享"让 `rec` 读到旧值，对拍立刻红了。
+            zf[i] = nz;
             szf[i] = nz;
             z[i] = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
             snaps[t * n + i] = z[i];

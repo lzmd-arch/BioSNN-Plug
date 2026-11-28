@@ -101,6 +101,28 @@ class K(ctypes.Structure):
     ]
 
 
+def upload_ck(cu, mod, ck_np) -> None:
+    """把卷积核权重写进 `__constant__ float g_ck[16]`（零 LSU 指令的广播读）。"""
+    cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
+    dptr = ctypes.c_void_p()
+    nb = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_ck")
+    if rc != 0:
+        raise RuntimeError(f"找不到 g_ck 符号（rc={rc}）")
+    a = np.zeros(81, np.float32)
+    k = np.ascontiguousarray(ck_np, np.float32).reshape(-1)
+    if k.size > 81:
+        return  # r > 4 走通用循环（读指针），用不到常量内存
+    a[: k.size] = k
+    # **驱动 API 的拷贝函数带版本后缀**：`cuMemcpyHtoD` 在驱动里叫 `_v2`
+    cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
+    cp.restype = ctypes.c_int
+    cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    rc = cp(dptr, a.ctypes.data_as(ctypes.c_void_p), 81 * 4)
+    if rc != 0:
+        raise RuntimeError(f"g_ck 上传失败（rc={rc}）")
+
+
 def build_ptx() -> pathlib.Path:
     ROOT.mkdir(parents=True, exist_ok=True)
     (ROOT / "life.cu").write_text(
@@ -328,6 +350,7 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     assert cu.cuModuleLoadData(ctypes.byref(mod), ptx.read_bytes()) == 0
     fn = ctypes.c_void_p()
     assert cu.cuModuleGetFunction(ctypes.byref(fn), mod, b"life_step") == 0
+    upload_ck(cu, mod, conv_k_np)
 
     args = [
         v,
@@ -385,7 +408,7 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
 
     # ── 计时（状态已跑过一遍，只看量级）──
     us = []
-    for _ in range(5):
+    for _ in range(int(os.environ.get("QS_GPU_REPS", "9"))):
         e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
         e0.record()
         rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, None, arr, None)
@@ -393,11 +416,12 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         torch.cuda.synchronize()
         assert rc == 0, f"cuLaunchKernel rc={rc}"
         us.append(e0.elapsed_time(e1) * 1e3 / (steps_in + ts))
+    # **取 min**：这台机器有背景负载，中位数会被偶发慢批次带偏（实测摆动 ±25%）
     us.sort()
 
     return dict(
         name=name,
-        us=us[len(us) // 2],
+        us=us[0],
         same_sp=same_sp,
         same_v=same_v,
         same_gain=same_gain,
@@ -480,7 +504,7 @@ def main(argv: list[str]) -> int:
     for name, over, sin in cases:
         try:
             r = run_case(name, over, steps_in=sin)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             print(f"[{name}] 抛异常：{type(e).__name__}: {e}")
             bad += 1
             rows.append((name, "异常", 0.0))

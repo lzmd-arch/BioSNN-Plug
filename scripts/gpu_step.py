@@ -7,14 +7,15 @@
     底噪 / 全局抑制 / 外置驱动 / 多步输入 / 全开
 
 **不覆盖**（⇒ 回落）：`b > 1`、复值引擎（`omega`）、`ref_mode == 1`、`nidx_k > 0`、
-`glia_mode == 2`、`n > 1024` 或 `n` 不是 32 的倍数、`side² != n`、`nk > 32`、`conv_r > 7`。
+`glia_mode == 2`、`n > 1024` 或 `n` 不是 32 的倍数、`side² != n`、`nk > 32`、`conv_r > 4`。
 
 开关：环境变量 `QS_STEP_BACKEND` = `cpu`（**默认**）/ `auto` / `gpu`。
 `auto` = 覆盖内走 GPU、其余回落；`gpu` = 不回落（调试用，覆盖外会抛异常）。
-**默认关着**：实测端到端 ~1.9×，没到"相对 CPU 内核 3×"的门槛（见 README）。
+**默认关着**：实测端到端 2.20×（内核 1.63×），没到"相对 CPU 内核 3×"的门槛；
+而且跨 block 屏障实测 0.7–0.9 µs/次 ⇒ 单 block 下这条门槛够不着（见 README）。
 
-**为什么值这个风险**：整条 `run_epoch` 的实测端到端 25.0 µs/步（Rust 内核 + Python），
-GPU 6.5 µs/步 ⇒ 约 3.9×。单看内核只有 1.3×——但她的实际步进走的是前者。
+**性能现状**：内核 5.08 µs/步 对 Rust 8.27 µs（1.63×）；整条 `run_epoch` 端到端
+22.7 → 10.3 µs/步（2.20×）。剩下 ~1 ms/纪元的固定开销已经和内核同量级。
 """
 
 # ruff: noqa: N812, C408
@@ -42,7 +43,7 @@ _VCVARS = (
 def backend() -> str:
     """`auto` / `cpu` / `gpu`。**每次现读环境变量**，便于同一进程里做对照。
 
-    **默认是 `cpu`**（2026-11-28）：实测端到端只有 ~1.9×，没到"相对 CPU 内核 3×"那条门槛。
+    **默认是 `cpu`**（2026-11-28）：实测端到端 2.20×，没到"相对 CPU 内核 3×"那条门槛（单 block 下证明达不到）。
     要开就 `QS_STEP_BACKEND=auto`（覆盖内走 GPU、其余回落），`gpu` 是不回落（调试用）。
     """
     return os.environ.get("QS_STEP_BACKEND", "cpu").lower()
@@ -98,6 +99,28 @@ class K(ctypes.Structure):
 
 
 _FN: dict = {}
+
+
+def upload_ck(cu, mod, ck_np) -> None:
+    """把卷积核权重写进 `__constant__ float g_ck[16]`（零 LSU 指令的广播读）。"""
+    cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
+    dptr = ctypes.c_void_p()
+    nb = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_ck")
+    if rc != 0:
+        raise RuntimeError(f"找不到 g_ck 符号（rc={rc}）")
+    a = np.zeros(81, np.float32)
+    k = np.ascontiguousarray(ck_np, np.float32).reshape(-1)
+    if k.size > 81:
+        return  # r > 4 走通用循环（读指针），用不到常量内存
+    a[: k.size] = k
+    # **驱动 API 的拷贝函数带版本后缀**：`cuMemcpyHtoD` 在驱动里叫 `_v2`
+    cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
+    cp.restype = ctypes.c_int
+    cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    rc = cp(dptr, a.ctypes.data_as(ctypes.c_void_p), 81 * 4)
+    if rc != 0:
+        raise RuntimeError(f"g_ck 上传失败（rc={rc}）")
 
 
 def _build() -> pathlib.Path:
@@ -206,6 +229,8 @@ def _f32(x) -> float:
 #: 工作缓冲只建一次。第一版每纪元重建 20 多个张量 + 把 1 MB 噪声重新拷上显存，
 #: 摊到每步 10 µs，把 3.9× 吃成 1.6×（实测）。
 _SESS: dict = {}
+#: `make_leak` 的缓存（结果是静态量，每纪元重算是白花）
+_LEAK_CACHE: dict = {}
 
 
 def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig) -> tuple:
@@ -308,11 +333,17 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     eta_gain = float(cfg.get("eta_gain", -1.0))
     eta_hist = 2.0 if eta_gain < 0.0 else eta_gain
     n_slow = round(float(cfg.get("slow_frac", 0.0)) * n)
-    leak = (
-        np.ascontiguousarray(cfg["leak"], np.float32)
-        if "leak" in cfg
-        else HE.make_leak(seed, n, cfg.get("hetero_tau", 0.0), n_slow, cfg.get("slow_tau", 500.0))
-    )
+    if "leak" in cfg:
+        leak = np.ascontiguousarray(cfg["leak"], np.float32)
+    else:
+        # `make_leak` 是一串 torch 张量运算（randn/exp/clamp），每纪元重算是白花 ~0.2 ms
+        _lk = (seed, float(cfg.get("hetero_tau", 0.0)), n_slow, float(cfg.get("slow_tau", 500.0)))
+        leak = _LEAK_CACHE.get(_lk)
+        if leak is None:
+            leak = HE.make_leak(seed, n, _lk[1], n_slow, _lk[3])
+            if len(_LEAK_CACHE) >= 4:
+                _LEAK_CACHE.clear()
+            _LEAK_CACHE[_lk] = leak
 
     def t32(a):
         return torch.as_tensor(np.ascontiguousarray(a, np.float32), device=dev)
@@ -340,6 +371,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
             if conv_on
             else np.zeros(1, np.float32)
         )
+        cu_, _ = _load()
+        upload_ck(cu_, _FN["mod"], conv_k)  # 常量内存的卷积核（r ≤ 4 才走它）
         sess = _build_session(
             net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
         )
