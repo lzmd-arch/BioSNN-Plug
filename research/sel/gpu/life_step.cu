@@ -267,11 +267,16 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                         int ry = yy + ky - k.r;
                         if (ry < 0) ry += side;
                         if (ry >= side) ry -= side;
-                        const unsigned m = rmask[cur][ry];
+                        // **每行只做一次窗口提取**：把这一行的 7 位窗口旋转到低位，
+                        // 之后 7 个抽头都是对同一个 `w7` 取固定位（编译期常量掩码）。
+                        // 原来每个抽头各算一次 `(xx+kx-r)&msk` 与一次右移 ⇒ 每行 7 次；
+                        // SASS 里整数/地址运算占 30%，这一步就是来砍它的。
+                        const unsigned w7 =
+                            __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
+                                            (unsigned)((xx - k.r) & msk)) & 0x7Fu;
 #pragma unroll
                         for (int kx = 0; kx < 7; ++kx) {
-                            const int sx = (xx + kx - k.r) & msk;
-                            if (((m >> sx) & 1u) != 0u)
+                            if ((w7 >> kx) & 1u)
                                 acc = __fadd_rn(acc, g_ck[ky * 7 + kx]);
                         }
                     }
@@ -305,6 +310,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // **从共享内存取数**：`pre_t` 是静态的随机索引，走全局是**非合并 gather**
             // （实测 8 次约 0.85 µs，占一步的 17%）；共享内存即使有 bank 冲突也只是
             // 几路串行，远好过 8 次全局分散事务。取到的值与原全局缓冲**完全相同**。
+            // **`rec` 改读掩码没赚（实测 3.82 → 3.84）**：32 个 u32 的随机索引仍有冲突，
+            // 而多出来的移位/与比省下的那次 `FMUL` 更贵。已回退，留此注记。
             float a = 0.0f;
             for (int j = 0; j < k.fan; ++j)
                 a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
