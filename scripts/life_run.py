@@ -1945,6 +1945,13 @@ def main() -> int:
     )
     ap.add_argument("--timing", type=int, default=0, help="1 = 每纪元打印墙钟秒数")
     ap.add_argument(
+        "--birth-calibrate",
+        type=int,
+        default=0,
+        help="1 = **出生标定**（prereg-birth-calibration-v1.md）：纪元 0 测 f0，"
+        "此后输入尺度固定乘 sqrt(target/f0)（夹到 [0.05, 20]）。默认 0 ⇒ 逐位不变。",
+    )
+    ap.add_argument(
         "--device",
         choices=("auto", "cpu", "cuda"),
         default="auto",
@@ -3486,6 +3493,9 @@ def main() -> int:
     _resize_want_prev = 0
     _resize_cooldown = 10
     _resize_hist: list[tuple[int, int]] = []
+    # **出生标定**（BC-1）：一次性的启动修正，此后固定；默认 m=1 ⇒ 逐位不变
+    _cal_mult = 1.0
+    _cal_rec = None
     resize_log: list = []
     _last_wall_s = 10.0
     _t_epoch = None
@@ -4592,6 +4602,8 @@ def main() -> int:
             # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
             # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
             "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **出生标定**（BC-1，2026-11-28）：f0 / target / 固定倍数；没开就是 None
+            "calibrated": _cal_rec,
             # **她带着、但开关不在基因里**（逆元装置族）：值记下来，等 `--inverse-device 1`
             "genome_gated": dict(getattr(args, "_genome_gated", {}) or {}),
             # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
@@ -5287,6 +5299,9 @@ def main() -> int:
         # 与按池 τ（调均匀性）互补：这一条调**整体水平**。
         if int(getattr(args, "fire_homeostat", 0)):
             scale_eff = scale_eff * float(_fire_hs)
+        if _cal_mult != 1.0:
+            # 出生标定给的固定倍数（不参与恒温器）
+            scale_eff = scale_eff * float(_cal_mult)
         # **L-5 代理读数**：自模型增益在总驱动尺度里的占比。
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
@@ -6107,6 +6122,24 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        if (
+            int(getattr(args, "birth_calibrate", 0))
+            and absep == 0
+            and _cal_rec is None
+            and not _sleeping
+        ):
+            _tgt_c = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-6)
+            _m = min(20.0, max(0.05, (_tgt_c / max(last_firing, 1e-9)) ** 0.5))
+            _cal_mult = float(_m)
+            _cal_rec = {
+                "epoch": 0,
+                "f0": round(last_firing, 6),
+                "target": round(_tgt_c, 6),
+                "m": round(float(_m), 4),
+            }
+            print(
+                f"  出生标定：f0={last_firing:.4f} 目标={_tgt_c:.3f} ⇒ 输入尺度 ×{_m:.2f}（此后固定）"
+            )
         # **有偿救援的状态机**：触发 → 升档 → 记账；不改变任何动力学常数
         if int(getattr(args, "rescue", 0)):
             _rescue_noise_left = max(0, _rescue_noise_left - 1)
@@ -8980,6 +9013,8 @@ def main() -> int:
             # **基因组建模值**（2026-11-28）：SiG8 层接进引擎的那一组（优先级见出生处注释）。
             # 与 `resolved_full` 分开记：一个是"我们的全开默认"，一个是"她的基因组"。
             "resolved_genome": dict(getattr(args, "_resolved_genome", {}) or {}),
+            # **出生标定**（BC-1，2026-11-28）：f0 / target / 固定倍数；没开就是 None
+            "calibrated": _cal_rec,
             # **她带着、但开关不在基因里**（逆元装置族）：值记下来，等 `--inverse-device 1`
             "genome_gated": dict(getattr(args, "_genome_gated", {}) or {}),
             # **世界之声的来路**（2026-11-28）：探到了没有、用的是哪个服务与模型。
