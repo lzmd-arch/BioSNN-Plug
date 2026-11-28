@@ -202,7 +202,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     float rg = (i < n) ? gain[i] : 1.0f;
     float rfi = (i < n) ? f_i[i] : 0.0f;
     float rgs = (i < n) ? g_slow[i] : 0.0f;
-    unsigned char rz = (i < n) ? z[i] : (unsigned char)0;
+    float rzf = (i < n) ? __int2float_rn((int)z[i]) : 0.0f;  // 本线程的 z（f32，常驻）
     int cur = 0;
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
@@ -258,7 +258,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
 
         // ── 一个大相位：卷积 + 递推 + 多井 + 胶质 + 神经元 + f_i + 计数 ──
         if (i < n) {
-            const float zcur = szc[i];
+            const float zcur = rzf;  // 不再读共享（省一次 LDS）
             // **三个"每线程"临时量不再走数组**：`conv_sm[i]` / `basin_buf[i]` / `rec[i]`
             // 都是同一个线程写、同一个线程读，放寄存器即可 —— 每步省 3 次写 + 3 次读。
             float v_conv = 0.0f, v_basin = 0.0f, v_rec = 0.0f;
@@ -431,8 +431,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             rv = nv;
             // **下一层**的 z 只写共享（卷积用）；`rec` 也从共享取数 ⇒ 全局 `zf` 不必再写。
             szn[i] = nz;
-            rz = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
-            snaps[t * n + i] = rz;
+            rzf = nz;
+            snaps[t * n + i] = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
 
             // ── f_i 的 EMA + 相位内每 4 步的增益（门不同，照 Rust） ──
             // **用本步的新 z（`nz`）**：Rust 的 `hist_gain_*` 拿的是神经元循环**之后**的 `z`。
@@ -492,6 +492,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         gain[i] = rg;
         f_i[i] = rfi;
         g_slow[i] = rgs;
-        z[i] = rz;
+        z[i] = (rzf != 0.0f) ? (unsigned char)1 : (unsigned char)0;
     }
 }
