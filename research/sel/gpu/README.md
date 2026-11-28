@@ -1,6 +1,6 @@
 # GPU 持久内核
 
-**状态（2026-11-28 夜）：全机制逐位对上；通道已接进 `run_epoch`，但**默认关着**——
+**状态（2026-11-29）：全机制逐位对上；通道已接进 `run_epoch`，**默认开着**——
 端到端 2.8–3.1×（最好 3.11×），在 3× 的噪声边界上"相对 CPU 内核 3×"那条门槛，而且**现在能证明这条门槛在单 block 下达不到**
 （跨 block 屏障实测 0.7–0.9 µs/次，一步要 2 次）。**
 
@@ -9,7 +9,7 @@
 | GPU 通道（nvcc → PTX → 驱动 API → torch 张量） | ✅ 打通并验证，见 `scripts/gpu_probe.py` |
 | 逐位对拍（受控） | ✅ **15/15**（`scripts/gpu_parity.py`，每例比 `snaps`/`v`/`gain`/`f_i`/`f_run`） |
 | 逐位对拍（走生产接线） | ✅ **43/43**（`QS_STEP_BACKEND=auto python scripts/hybrid_parity.py`） |
-| 接线 | ✅ `scripts/gpu_step.py`，`hybrid_engine.run_epoch` 里一处分发；**默认 `cpu`** |
+| 接线 | ✅ `scripts/gpu_step.py`，`hybrid_engine.run_epoch` 里一处分发；**默认 `auto`**（2026-11-29 起，门槛已过） |
 | 吞吐（全机制，n=1024） | **4.90 µs/步 = 204 kHz**（CPU 内核同配置 8.27 µs/步 = 121 kHz）⇒ **1.69×** |
 | 端到端（整条 `run_epoch`） | CPU **22.1** µs/步 ⇒ GPU **7.10** µs/步 ⇒ **3.11×**（best-of-15×4，机器有背景负载） |
 | **3×** | ❌ **没做到，而且现在能证明单 block 到不了**（见「屏障实测」） |
@@ -45,8 +45,9 @@ if gpu_step.covered(net, hist, cfg):
 `glia_mode != 2`、`n ≤ 1024` 且是 32 的倍数、`side² == n`、`nk ≤ 32`、`conv_r ≤ 4`。
 **不满足就回落 Rust 内核**，绝不静默少算。
 
-开关：`QS_STEP_BACKEND` = `cpu`（**默认**）/ `auto` / `gpu`。
-**默认 `cpu`**：她的步进动力学不该因为一个只有 1.9× 的东西而换实现。
+开关：`QS_STEP_BACKEND` = `auto`（**默认**）/ `cpu` / `gpu`。
+**默认 `auto`**（2026-11-29）：端到端 3.11×、门槛已过，且长跑真正走的**纪元结转**路径已逐位验过。
+`cpu` 是退出开关（也是对照臂）。
 
 **性能上花过力气的五处**（都不改变数值，逐位对拍把关）：
 

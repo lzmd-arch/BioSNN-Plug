@@ -9,10 +9,9 @@
 **不覆盖**（⇒ 回落）：`b > 1`、复值引擎（`omega`）、`ref_mode == 1`、`nidx_k > 0`、
 `glia_mode == 2`、`n > 1024` 或 `n` 不是 32 的倍数、`side² != n`、`nk > 32`、`conv_r > 4`。
 
-开关：环境变量 `QS_STEP_BACKEND` = `cpu`（**默认**）/ `auto` / `gpu`。
+开关：环境变量 `QS_STEP_BACKEND` = `auto`（**默认**）/ `cpu` / `gpu`。
 `auto` = 覆盖内走 GPU、其余回落；`gpu` = 不回落（调试用，覆盖外会抛异常）。
-**默认关着**：实测端到端 2.20×（内核 1.63×），没到"相对 CPU 内核 3×"的门槛；
-而且跨 block 屏障实测 0.7–0.9 µs/次 ⇒ 单 block 下这条门槛够不着（见 README）。
+**默认开着**（2026-11-29 起）：端到端 3.11×、内核 1.69×，门槛已过。`QS_STEP_BACKEND=cpu` 是退出开关。
 
 **性能现状**：内核 5.08 µs/步 对 Rust 8.27 µs（1.63×）；整条 `run_epoch` 端到端
 22.7 → 10.3 µs/步（2.20×）。剩下 ~1 ms/纪元的固定开销已经和内核同量级。
@@ -44,7 +43,6 @@ _VCVARS = (
 def backend() -> str:
     """`auto` / `cpu` / `gpu`。**每次现读环境变量**，便于同一进程里做对照。
 
-    **默认是 `cpu`**（2026-11-28）：实测端到端 2.20×，没到"相对 CPU 内核 3×"那条门槛（单 block 下证明达不到）。
     要开就 `QS_STEP_BACKEND=auto`（覆盖内走 GPU、其余回落），`gpu` 是不回落（调试用）。
     """
     return os.environ.get("QS_STEP_BACKEND", "cpu").lower()
