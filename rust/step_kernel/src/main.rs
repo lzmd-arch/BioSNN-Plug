@@ -49,6 +49,66 @@ fn expf_poly(x: f32) -> f32 {
     p4 * p4
 }
 
+/// `dst[i] = depth · sinf_poly(pi · v[i])`（标量版）。
+///
+/// 多井项在 B=1 上占一步的 ~16%（7.3 / 45 µs）。它是**逐元素、无依赖**的，
+/// 只是 `sinf_poly` 太长、混在神经元循环里挡住了向量化。这里把它提成独立一遍，
+/// 主循环里只剩一次查表 `c -= basin_buf[idx]`——**值与加法顺序都和原来一样**：
+/// 原来算的是 `c − (depth·S)`，现在是 `c − basin_buf[idx]`，`basin_buf[idx] = depth·S`。
+fn basin_fill_scalar(dst: &mut [f32], v: &[f32], depth: f32, pi: f32) {
+    for (d, &x) in dst.iter_mut().zip(v.iter()) {
+        *d = depth * sinf_poly(pi * x);
+    }
+}
+
+/// 同上，AVX2 版。与标量版**逐位相同**：同一条多项式、同一串乘加顺序，
+/// `round_ps(TO_NEAREST)` 对应 `round_ties_even`、`floor_ps` 对应 `floor`；
+/// 全程先乘后加，**不用 FMA**。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn basin_fill_avx2(dst: &mut [f32], v: &[f32], depth: f32, pi: f32) {
+    use std::arch::x86_64::*;
+    let len = dst.len().min(v.len());
+    let ivp = _mm256_set1_ps(SIN_INV_PI);
+    let a = _mm256_set1_ps(SIN_PI_A);
+    let bb = _mm256_set1_ps(SIN_PI_B);
+    let c3 = _mm256_set1_ps(SIN_C3);
+    let c5 = _mm256_set1_ps(SIN_C5);
+    let c7 = _mm256_set1_ps(SIN_C7);
+    let c9 = _mm256_set1_ps(SIN_C9);
+    let one = _mm256_set1_ps(1.0f32);
+    let two = _mm256_set1_ps(2.0f32);
+    let half = _mm256_set1_ps(0.5f32);
+    let dv = _mm256_set1_ps(depth);
+    let piv = _mm256_set1_ps(pi);
+    let mut i = 0usize;
+    while i + 8 <= len {
+        let x = _mm256_mul_ps(_mm256_loadu_ps(v.as_ptr().add(i)), piv);
+        let k = _mm256_round_ps(_mm256_mul_ps(x, ivp), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+        let r = _mm256_sub_ps(
+            _mm256_sub_ps(x, _mm256_mul_ps(k, a)),
+            _mm256_mul_ps(k, bb),
+        );
+        let r2 = _mm256_mul_ps(r, r);
+        // p = 1 + r2*(c3 + r2*(c5 + r2*(c7 + r2*c9)))
+        let mut t = _mm256_add_ps(c7, _mm256_mul_ps(r2, c9));
+        t = _mm256_add_ps(c5, _mm256_mul_ps(r2, t));
+        t = _mm256_add_ps(c3, _mm256_mul_ps(r2, t));
+        let p = _mm256_add_ps(one, _mm256_mul_ps(r2, t));
+        let sn = _mm256_mul_ps(r, p);
+        // m = k − floor(k·0.5)·2（`rem_euclid(2)` 的等价、无 fmod 形式）
+        let m = _mm256_sub_ps(k, _mm256_mul_ps(_mm256_floor_ps(_mm256_mul_ps(k, half)), two));
+        let sgn = _mm256_sub_ps(one, _mm256_mul_ps(two, m));
+        let out = _mm256_mul_ps(_mm256_mul_ps(sn, sgn), dv);
+        _mm256_storeu_ps(dst.as_mut_ptr().add(i), out);
+        i += 8;
+    }
+    while i < len {
+        *dst.get_unchecked_mut(i) = depth * sinf_poly(pi * *v.get_unchecked(i));
+        i += 1;
+    }
+}
+
 /// `dst[i] += src[i] * w`（逐元素）。
 ///
 /// **为什么能保证逐位**：AVX2 版本用的是 `_mm256_mul_ps` **再** `_mm256_add_ps`，
@@ -700,6 +760,7 @@ impl Session {
         };
         //: 本步的输出缓冲（**不预先扩 `out`**：块写这一块，步末一次 append）
         let mut zstep = vec![0u8; bn];
+        let mut basin_buf = vec![0.0f32; bn];
         let avx2 = have_avx2();
         // **卷积索引表**（v17）：把 `% side` 提到最热循环之外。
         // 原来每个抽头、每个元素都算两次取模 ⇒ 每元素 18 次整数除法，B=8 一步实测 172 µs，
@@ -733,6 +794,20 @@ impl Session {
             // 而这一步串行只要 4 µs —— 实测，见 `KN_PAR_PROBE`）。
             for j in 0..bn {
                 zf[j] = z[j] as f32;
+            }
+            if *basin_depth > 0.0 {
+                // 多井项提成独立一遍（见 `basin_fill_scalar` 的注释）
+                #[cfg(target_arch = "x86_64")]
+                if avx2 {
+                    // SAFETY: 会话启动时探过 avx2
+                    unsafe {
+                        basin_fill_avx2(&mut basin_buf, v, *basin_depth, *basin_pi);
+                    }
+                } else {
+                    basin_fill_scalar(&mut basin_buf, v, *basin_depth, *basin_pi);
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                basin_fill_scalar(&mut basin_buf, v, *basin_depth, *basin_pi);
             }
             if conv_on {
                 // 环面卷积：`pad(circular, r)` + 互相关。
@@ -939,7 +1014,6 @@ impl Session {
             let n_slow_v = *n_slow;
             let slow_bias_v = *slow_bias;
             let basin_depth_v = *basin_depth;
-            let basin_pi_v = *basin_pi;
             let g_inh_v = *g_inh;
             let liq_k = *liquid_kappa;
             let liq_t = *liquid_target;
@@ -1047,9 +1121,9 @@ impl Session {
                             c = c + cur_add[idx];
                         }
                         if basin_depth_v > 0.0 {
-                            // `torch.sin` 在 f32 张量上走的是 libm 的实现；先用 f64 算再降型
-                            // 试试能不能逐位对齐（若不行，basin 就留在拒绝表里）
-                            c = c - basin_depth_v * sinf_poly(basin_pi_v * vv[li]);
+                            // 值已在这一步开头算好（`basin_fill_*`）：`c − (depth·S)` 与
+                            // `c − basin_buf[idx]` 逐位相同
+                            c = c - basin_buf[idx];
                         }
                         if conv_on {
                             c = c + conv_gain * (zf[idx] - conv_sm[idx]);
