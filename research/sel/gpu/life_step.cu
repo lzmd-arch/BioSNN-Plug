@@ -125,6 +125,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 在同一抽头上读的是 32 个**连续且互不同余**的地址 ⇒ 无 bank 冲突，且不再挤 L1。
     // **双缓冲**：卷积读 `cur`、神经元写 `nxt` ⇒ 两个相位可以并成一个（见下面的注释）
     __shared__ float szf[2][1024];
+    // **行掩码**：一个 warp 正好是一行 32 个神经元 ⇒ `__ballot_sync` 直接给出这一行的
+    // 32 位掩码。卷积的输入因此只剩 **32 个 u32**：每行读一次（全 warp 同址 ⇒ 广播、
+    // 无冲突），而不是每个神经元读 49 次浮点。依据：SASS 里 240/293 条 `LDS` 是**孤立**的
+    //（按行批量被编译器拆回去了）⇒ 49 次共享读每次都在白等一整个 LDS 延迟。
+    __shared__ unsigned rmask[2][32];
     int t_in = 0, t_sp = 0;
 
     // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
@@ -144,6 +149,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // `zf` 初值。**之后由神经元阶段自己维护**（不再每步单独拷一遍）——
     // 原来那遍拷贝要多一道屏障，而屏障是这个内核最贵的东西。
     if (i < n) { zf[i] = __int2float_rn((int)z[i]); szf[0][i] = zf[i]; }
+    {
+        const unsigned am0 = __activemask();
+        const unsigned a0 = __ballot_sync(am0, (i < n) && (z[i] != 0));
+        if ((i & 31) == 0) rmask[0][i >> 5] = a0;
+    }
     if (i == 0) {
         for (int q = 0; q < k.nk; ++q) sp[q] = 0;
         sp_phi = 0;
@@ -244,34 +254,50 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         if (i < n) {
             const float zcur = szc[i];
             if (k.conv_gain != 0.0f && k.r > 0) {
-                // 环面回绕**只用加减**：`%` 在 GPU 上是软除法，原来每线程 98 次 ⇒
-                // 单这一项就让一步多花 ~7 µs。累加顺序仍是 ky→kx、从 0.0 起 ⇒ **逐位不变**。
+                // 环面回绕只用加减（`%` 在 GPU 上是软除法）；累加顺序仍是 ky→kx、从 0.0 起
+                // ⇒ **逐位不变**（`z=0` 时加 0 是精确的，跳过与加上完全等价）。
                 const int yy = i / side;
                 const int xx = i - yy * side;
-                float acc;
-                switch (k.k2) {
-                    case 3:  acc = conv_taps<3>(szc, side, n, k.r, yy, xx); break;
-                    case 5:  acc = conv_taps<5>(szc, side, n, k.r, yy, xx); break;
-                    case 7:  acc = conv_taps<7>(szc, side, n, k.r, yy, xx); break;
-                    case 9:  acc = conv_taps<9>(szc, side, n, k.r, yy, xx); break;
-                    default: {
-                        // **半径 > 4（k2 > 9）走这条通用循环**，别用模板——模板只认编译期 K2。
-                        float aa = 0.0f;
-                        for (int ky = 0; ky < k.k2; ++ky) {
-                            int ry = yy + ky - k.r;
-                            while (ry < 0) ry += side;
-                            while (ry >= side) ry -= side;
-                            const float* prow = szc + ry * side;
-                            const float* krow = conv_k + ky * k.k2;
-                            for (int kx = 0; kx < k.k2; ++kx) {
-                                int sx = xx + kx - k.r;
-                                while (sx < 0) sx += side;
-                                while (sx >= side) sx -= side;
-                                aa = __fadd_rn(aa, __fmul_rn(prow[sx], krow[kx]));
-                            }
+                float acc = 0.0f;
+                if (k.k2 == 7 && (side & (side - 1)) == 0) {
+                    // 常见路径（r=3、side 是 2 的幂）：每行一次掩码广播 + 7 条谓词加。
+                    const int msk = side - 1;
+#pragma unroll
+                    for (int ky = 0; ky < 7; ++ky) {
+                        int ry = yy + ky - k.r;
+                        if (ry < 0) ry += side;
+                        if (ry >= side) ry -= side;
+                        const unsigned m = rmask[cur][ry];
+#pragma unroll
+                        for (int kx = 0; kx < 7; ++kx) {
+                            const int sx = (xx + kx - k.r) & msk;
+                            if (((m >> sx) & 1u) != 0u)
+                                acc = __fadd_rn(acc, g_ck[ky * 7 + kx]);
                         }
-                        acc = aa;
-                        break;
+                    }
+                } else {
+                    switch (k.k2) {
+                        case 3:  acc = conv_taps<3>(szc, side, n, k.r, yy, xx); break;
+                        case 5:  acc = conv_taps<5>(szc, side, n, k.r, yy, xx); break;
+                        case 9:  acc = conv_taps<9>(szc, side, n, k.r, yy, xx); break;
+                        default: {
+                            float aa = 0.0f;
+                            for (int ky = 0; ky < k.k2; ++ky) {
+                                int ry = yy + ky - k.r;
+                                while (ry < 0) ry += side;
+                                while (ry >= side) ry -= side;
+                                const float* prow = szc + ry * side;
+                                const float* krow = conv_k + ky * k.k2;
+                                for (int kx = 0; kx < k.k2; ++kx) {
+                                    int sx = xx + kx - k.r;
+                                    while (sx < 0) sx += side;
+                                    while (sx >= side) sx -= side;
+                                    aa = __fadd_rn(aa, __fmul_rn(prow[sx], krow[kx]));
+                                }
+                            }
+                            acc = aa;
+                            break;
+                        }
                     }
                 }
                 conv_sm[i] = acc;
@@ -424,6 +450,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const int p0 = pid[i & ~31];
             const bool same = __all_sync(am, pid[i] == p0) != 0;
             if (lane == 0) {
+                rmask[nxt][i >> 5] = act;  // 下一层的行掩码
                 if (same) atomicAdd(&sp[p0], __popc(act));
                 atomicAdd(&sp_zc, __popc(act));
                 atomicAdd(&sp_phi, __popc(act_phi));
