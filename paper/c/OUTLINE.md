@@ -174,7 +174,7 @@ A3 自己的阶梯支持这一条——sMNIST 上 `k = 1/7/28` 是 0.759/0.895/0
 补上读出之后加神经元也不再额外给什么。详见 §4.2.10 与
 [`sweep_results/brainregions_a4`](../../sweep_results/brainregions_a4/README.md)。
 
-## 5. SEL：脉冲表达层的尝试与技术路径反思（不是"实现"）
+## 5. SEL：脉冲表达层的尝试与技术路径反思（不是"实现"）——**正文草稿：[`sec5-sel-expression.md`](sec5-sel-expression.md)**
 
 **要回答的问题**：能不能把"换后端模型时语气不变"从 prompt 下沉到脉冲动力学？
 
