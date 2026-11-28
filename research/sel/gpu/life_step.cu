@@ -50,6 +50,12 @@ extern "C" __global__ void life_step(
     const int n = k.n;
     const int i = (int)threadIdx.x;
     const int side = k.side;
+    // **并行归约**：三处跨元素归约都是整数计数（`z` 只有 0/1 ⇒ 加法可结合），
+    // 所以用共享内存上的 `atomicAdd` 做，顺序无关、逐位不变。
+    // 原来是第 0 号线程串行扫 1024 个元素，1023 个线程在屏障上干等。
+    __shared__ int sp[32];      // 逐池计数
+    __shared__ int sp_phi;      // 慢层之外的计数
+    __shared__ int sp_zc;       // 全量计数
     int t_in = 0, t_sp = 0;
 
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
@@ -106,10 +112,19 @@ extern "C" __global__ void life_step(
         }
         __syncthreads();
 
-        // ── 3. 逐池发放（整数计数）+ 池量（nk 很小，第 0 号线程串行） ──
+        // ── 3. 逐池发放（**并行**整数计数）+ 池量（nk 很小，第 0 号线程） ──
         if (i == 0) {
-            for (int q = 0; q < k.nk; ++q) psum[q] = 0.0f;
-            for (int q = 0; q < n; ++q) psum[pid[q]] += zf[q];
+            for (int q = 0; q < k.nk; ++q) sp[q] = 0;
+            sp_phi = 0;
+        }
+        __syncthreads();
+        if (i < n) {
+            atomicAdd(&sp[pid[i]], (int)z[i]);
+            if (k.n_slow > 0 && i >= k.n_slow) atomicAdd(&sp_phi, (int)z[i]);
+        }
+        __syncthreads();
+        if (i == 0) {
+            for (int q = 0; q < k.nk; ++q) psum[q] = __int2float_rn(sp[q]);
             float acc = 0.0f;
             for (int q = 0; q < k.nk; ++q) {
                 phk[q] = __fmul_rn(psum[q], recip[q]);
@@ -127,9 +142,7 @@ extern "C" __global__ void life_step(
             fsum[0] = s3;
             float pg;
             if (k.n_slow > 0) {
-                unsigned int cnt = 0;
-                for (int q = k.n_slow; q < n; ++q) cnt += z[q];
-                pg = __fdiv_rn(__int2float_rn((int)cnt), (float)(n - k.n_slow));
+                pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
             } else {
                 pg = __fmul_rn(acc, 1.0f / (float)k.nk);
             }
@@ -232,12 +245,14 @@ extern "C" __global__ void life_step(
         }
         if (is_in) ++t_in; else ++t_sp;
 
-        // ── 7. zc → f_run（整数计数 ⇒ 顺序无关） ──
+        // ── 7. zc → f_run（**并行**整数计数，顺序无关） ──
+        __syncthreads();
+        if (i == 0) sp_zc = 0;
+        __syncthreads();
+        if (i < n) atomicAdd(&sp_zc, (int)z[i]);
         __syncthreads();
         if (i == 0) {
-            unsigned int zc = 0;
-            for (int q = 0; q < n; ++q) zc += z[q];
-            const float m = __fdiv_rn(__int2float_rn((int)zc), (float)n);
+            const float m = __fdiv_rn(__int2float_rn(sp_zc), (float)n);
             *f_run = __fadd_rn(__fmul_rn(0.9f, *f_run), __fmul_rn(0.1f, m));
         }
         __syncthreads();
