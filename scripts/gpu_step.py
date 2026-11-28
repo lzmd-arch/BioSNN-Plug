@@ -296,7 +296,7 @@ def _build_session(
         f_i=f_,
         fat=stbuf[5 * n : 5 * n + nk],
         f_run=torch.zeros(1, dtype=torch.float64, device=dev),
-        zf=torch.zeros(n, dtype=torch.float32, device=dev),
+        zf=torch.zeros(2 * n, dtype=torch.float32, device=dev),  # 双缓冲（见 .cu）
         conv_sm=torch.zeros(n, dtype=torch.float32, device=dev),
         rec=torch.zeros(n, dtype=torch.float32, device=dev),
         psum=torch.zeros(nk + 1, dtype=torch.float32, device=dev),
@@ -405,6 +405,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     # **初值必须是 f64 的 `cfg["f_target"]`**：`_run_epoch_proc` 里是
     # `np.float64(cfg["f_target"])`。差这 1.8e-9，跑 16 步 f_run 末尾就对不上。
     sess["f_run"].fill_(float(np.float64(cfg["f_target"])))
+    # **`f_i` 不结转**：Rust 内核的 `Session` 每纪元都把它重建成 `f_target`
+    # （`f_i: vec![f_target as f32; n]`），而且**它不在 `pack_p337` 的状态块里**。
+    # 把 `state["f_i"]` 拷进去，从第 1 个纪元起就和 Rust 分叉（实测：纪元 0 一致、纪元 1 起全错）。
+    sess["f_i"].fill_(f_target)
     if state is not None:
         for _k, _nk, _dt in (
             ("v", n, np.float32),
@@ -412,7 +416,6 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
             ("z", n, np.uint8),
             ("gain", n, np.float32),
             ("g_slow", n, np.float32),
-            ("f_i", n, np.float32),
         ):
             if _k in state:
                 a = np.ascontiguousarray(np.asarray(state[_k]).reshape(-1))
@@ -530,6 +533,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         # `holders` 一被回收，下一次启动就是野指针（实测直接段错误）。
         sess["kp"], sess["arr"], sess["holders"] = kp, arr, holders
 
+    # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
+    # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
+    kp.do_reset = do_reset
+
     cu, fn = _load()
     # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
     # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。
@@ -615,18 +622,33 @@ def main(argv: list[str]) -> int:
     if why:
         return 1
     os.environ["QS_STEP_BACKEND"] = "cpu"
-    a = HE.run_epoch(net, hist, cfg)  # 走 Rust（显式，别让默认值把它也转给 GPU）
-    os.environ["QS_STEP_BACKEND"] = "gpu"
-    b = run_epoch(net, hist, cfg)  # 走 GPU
-    os.environ.pop("QS_STEP_BACKEND", None)
-    ok_sp = np.array_equal(a["snaps_sp"].view(np.uint8), b["snaps_sp"].view(np.uint8))
-    ok_v = np.array_equal(
-        np.array(a["state"]["v"], np.float32).view(np.uint32),
-        np.array(b["state"]["v"], np.float32).view(np.uint32),
-    )
-    print("自发期 snaps 逐位:", "一致" if ok_sp else "**不一致**")
-    print("末态 v 逐位:", "一致" if ok_v else "**不一致**")
-    return 0 if (ok_sp and ok_v) else 1
+
+    def _bits(x):
+        return np.asarray(x).view(np.uint32)
+
+    ok = True
+    # **1) 冷启动** + **2) 纪元结转**（`state` 传回去）。结转这一路抓到过两个真 bug：
+    #    Rust 每纪元重建 `f_i`（不结转）、`K` 缓存导致 `do_reset` 不刷新、
+    #    续跑时逐池计数要从结转的 `z` 补数一遍。**只测冷启动是测不出来的。**
+    for tag, n_ep in (("冷启动", 1), ("结转 1", 2), ("结转 2", 3)):
+        sps, vs = [], []
+        for be in ("cpu", "gpu"):
+            os.environ["QS_STEP_BACKEND"] = be
+            st, out = None, None
+            for _ in range(n_ep):
+                out = HE.run_epoch(net, hist, cfg, st)
+                st = dict(out["state"])
+            sps.append(out["snaps_sp"])
+            vs.append(np.array(out["state"]["v"], np.float32))
+        os.environ.pop("QS_STEP_BACKEND", None)
+        ok_sp = np.array_equal(sps[0].view(np.uint8), sps[1].view(np.uint8))
+        ok_v = np.array_equal(_bits(vs[0]), _bits(vs[1]))
+        ok = ok and ok_sp and ok_v
+        print(
+            f"{tag}：自发期 snaps {'一致' if ok_sp else '**不一致**'}，"
+            f"末态 v {'一致' if ok_v else '**不一致**'}"
+        )
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -109,7 +109,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     __shared__ float s_local_sh;
     // 卷积的源（z 的 f32 版）搬到共享内存：32 宽的环面上，同一条 warp 的 32 条 lane
     // 在同一抽头上读的是 32 个**连续且互不同余**的地址 ⇒ 无 bank 冲突，且不再挤 L1。
-    __shared__ float szf[1024];
+    // **双缓冲**：卷积读 `cur`、神经元写 `nxt` ⇒ 两个相位可以并成一个（见下面的注释）
+    __shared__ float szf[2][1024];
     int t_in = 0, t_sp = 0;
 
     // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
@@ -128,18 +129,44 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     }
     // `zf` 初值。**之后由神经元阶段自己维护**（不再每步单独拷一遍）——
     // 原来那遍拷贝要多一道屏障，而屏障是这个内核最贵的东西。
-    if (i < n) { zf[i] = __int2float_rn((int)z[i]); szf[i] = zf[i]; }
+    if (i < n) { zf[i] = __int2float_rn((int)z[i]); szf[0][i] = zf[i]; }
     if (i == 0) {
         for (int q = 0; q < k.nk; ++q) sp[q] = 0;
         sp_phi = 0;
         sp_zc = 0;
     }
+    // **续跑（`do_reset == 0`）时先把结转的 z 数一遍**：Rust 是**每一步开头**用当前的 `z`
+    // 算逐池量，而这里是在**上一步末尾**数的。新纪元第一帧的 `z` 是上个纪元留下的非零值
+    // ⇒ 不补这一遍，第一帧的 `phi_g`/`phk` 就是 0（实测：纪元 0 一致、纪元 1 起全错）。
+    if (!k.do_reset) {
+        __syncthreads();
+        if (i < n) {
+            const unsigned am0 = __activemask();
+            const bool on0 = (z[i] != 0);
+            const unsigned a0 = __ballot_sync(am0, on0);
+            const unsigned a0p = __ballot_sync(am0, on0 && (k.n_slow > 0) && (i >= k.n_slow));
+            const int q0 = pid[i & ~31];
+            const bool s0 = __all_sync(am0, pid[i] == q0) != 0;
+            if ((i & 31) == 0) {
+                if (s0) atomicAdd(&sp[q0], __popc(a0));
+                atomicAdd(&sp_phi, __popc(a0p));
+            }
+            if (!s0) atomicAdd(&sp[pid[i]], on0 ? 1 : 0);
+        }
+        __syncthreads();
+    }
 
-    // **一步只有 4 道屏障**（原来是 13 道）。相位只按真实依赖划分：
-    //   A 拿到 zf / 计数 / f_run；B 逐池量算完；C 卷积+递推+多井（只读 zf）；
-    //   D 之后回到 A。**胶质、神经元、f_i/增益、计数全是逐元素的，中间不需要屏障。**
+    // **相位划分（合并后只剩 3 道屏障）**：
+    //   A 拿到 zf / 计数 / f_run；B 逐池量算完；然后**一个大相位**里做完
+    //   卷积 + 递推 + 多井 + 胶质 + 神经元 + f_i/增益 + 计数（全是逐元素）。
+    // 合并的**目的不是省屏障**（块内屏障实测只要 0.03 µs），而是让编译器把 49 抽头的
+    // 长累加链和神经元那一段独立工作**交错发射**：实测第二条独立卷积的边际成本只有
+    // 第一遍的 60% ⇒ 一步里约 40% 的卷积时间是可以被填掉的空转槽。
+    // 卷积读上一层的 z、神经元写下一层的 z ⇒ `zf`（全局）与 `szf`（共享）都双缓冲。
+    int cur = 0;
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
+        const int nxt = cur ^ 1;
         __syncthreads();  // ── A ──
         if (i == 0) {
             const double fr = *f_run;  // 线程 0 在上一步末尾写，屏障后可见
@@ -149,7 +176,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
             s_local_sh = (k.glocal_d == 0.0) ? 0.0f
                        : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
-            // **先消费、后清零**：`sp` 里装的是上一步末尾数出来的 z(t-1)，
+            // **先消费、后清零**：`sp` 装的是上一步末尾数出来的 z(t-1)，
             // 与 Rust 在这一步开头用旧 `z` 算逐池量是同一步。
             for (int q = 0; q < k.nk; ++q) psum[q] = __int2float_rn(sp[q]);
             float acc = 0.0f;
@@ -181,21 +208,24 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         __syncthreads();  // ── B ──
         const float s_field = s_field_sh;
         const float s_local = s_local_sh;
+        const float* __restrict__ szc = szf[cur];
+        float* __restrict__ szn = szf[nxt];
+        const float* __restrict__ zgc = zf + cur * n;
 
-        // ── 卷积 / 递推输入 / 多井（都只读 zf） ──
+        // ── 一个大相位：卷积 + 递推 + 多井 + 胶质 + 神经元 + f_i + 计数 ──
         if (i < n) {
+            const float zcur = szc[i];
             if (k.conv_gain != 0.0f && k.r > 0) {
                 // 环面回绕**只用加减**：`%` 在 GPU 上是软除法，原来每线程 98 次 ⇒
-                // 单这一项就让一步多花 ~7 µs（10.4 vs 3.3）。累加顺序仍是 ky→kx、
-                // 从 0.0 起 ⇒ **逐位不变**（只换了下标的算法，没动乘加顺序）。
+                // 单这一项就让一步多花 ~7 µs。累加顺序仍是 ky→kx、从 0.0 起 ⇒ **逐位不变**。
                 const int yy = i / side;
                 const int xx = i - yy * side;
                 float acc;
-                switch (k.k2) {  // 常见半径走全展开版；其余退回通用循环
-                    case 3:  acc = conv_taps<3>(szf, side, n, k.r, yy, xx); break;
-                    case 5:  acc = conv_taps<5>(szf, side, n, k.r, yy, xx); break;
-                    case 7:  acc = conv_taps<7>(szf, side, n, k.r, yy, xx); break;
-                    case 9:  acc = conv_taps<9>(szf, side, n, k.r, yy, xx); break;
+                switch (k.k2) {
+                    case 3:  acc = conv_taps<3>(szc, side, n, k.r, yy, xx); break;
+                    case 5:  acc = conv_taps<5>(szc, side, n, k.r, yy, xx); break;
+                    case 7:  acc = conv_taps<7>(szc, side, n, k.r, yy, xx); break;
+                    case 9:  acc = conv_taps<9>(szc, side, n, k.r, yy, xx); break;
                     default: {
                         // **半径 > 4（k2 > 9）走这条通用循环**，别用模板——模板只认编译期 K2。
                         float aa = 0.0f;
@@ -203,7 +233,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                             int ry = yy + ky - k.r;
                             while (ry < 0) ry += side;
                             while (ry >= side) ry -= side;
-                            const float* prow = szf + ry * side;
+                            const float* prow = szc + ry * side;
                             const float* krow = conv_k + ky * k.k2;
                             for (int kx = 0; kx < k.k2; ++kx) {
                                 int sx = xx + kx - k.r;
@@ -220,7 +250,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             }
             float a = 0.0f;
             for (int j = 0; j < k.fan; ++j)
-                a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], zf[pre_t[j * n + i]]));
+                a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], zgc[pre_t[j * n + i]]));
             rec[i] = a;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
@@ -239,14 +269,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 basin_buf[i] = __fmul_rn(k.basin_depth,
                                          __fmul_rn(sn, __fsub_rn(1.0f, __fmul_rn(2.0f, m))));
             }
-        }
-        __syncthreads();  // ── C ──
-
-        // ── 胶质 + 神经元 + f_i/增益 + 计数：**全是逐元素**，同相位内不需要屏障 ──
-        if (i < n) {
-            // 本步的 z（上一步写进共享的）。**全局 `zf` 不再逐线程读写**——
-            // 卷积只读 `szf`，神经元只读自己这一个元素 ⇒ 直接取共享里那一格。
-            const float zcur = szf[i];
             // 胶质（v5）：慢 EMA + 乘性因子。与 torch 同式同序：
             // `g += (z - g)/max(tau,1)`；目标>0 时按 (g/target - 1) 回拉，否则只压。
             float g1 = 1.0f;
@@ -265,7 +287,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 }
                 gfac[i] = fac;
                 // **mode 3（复发回路增益）**：Rust 在胶质之后做 `rec[j] *= gfac[j]`。
-                // 之前这里漏了 ⇒ mode 3 的胶质等于没接。
                 if (k.glia_mode == 3) rec[i] = __fmul_rn(rec[i], fac);
                 if (k.glia_mode == 1) g1 = fac;
             }
@@ -312,16 +333,14 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float rcn = __fsub_rn(__fadd_rn(refc[i], __fmul_rn(k.rr, nz)), k.rho);
             refc[i] = fminf(fmaxf(rcn, 0.0f), k.rr);
             v[i] = nv;
-            // `zf`（全局）是给 `rec` 的随机索引用的；`szf`（共享）是给卷积的。
-            // **两个都要写**——上面那次"只写共享"让 `rec` 读到旧值，对拍立刻红了。
-            zf[i] = nz;
-            szf[i] = nz;
+            // **下一层**的 z：全局（给 rec 的随机索引）与共享（给卷积）各一份
+            zf[nxt * n + i] = nz;
+            szn[i] = nz;
             z[i] = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
             snaps[t * n + i] = z[i];
 
             // ── f_i 的 EMA + 相位内每 4 步的增益（门不同，照 Rust） ──
             // **用本步的新 z（`nz`）**：Rust 的 `hist_gain_*` 拿的是神经元循环**之后**的 `z`。
-            // 这条错一次就只在 `gain_spont`（`eta_gain >= 0`）下显形——`eta2` 用例专治它。
             if (is_in || k.gain_spont) {
                 f_i[i] = __fadd_rn(__fmul_rn(0.9f, f_i[i]), __fmul_rn(0.1f, nz));
                 const int tph = is_in ? t_in : t_sp;
@@ -361,13 +380,13 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             if (!same) atomicAdd(&sp[pid[i]], on ? 1 : 0);
         }
         if (is_in) ++t_in; else ++t_sp;
-        __syncthreads();  // ── D ──
+        __syncthreads();  // ── C ──
         if (i == 0) {
             // `m` 是 f32 除法（照 Rust：`(zc as f32) / (bn as f32)`），
             // 但 EMA 本身在 **f64** 里算——Rust 是 `0.9f64 * f_run + 0.1f64 * (m as f64)`。
             const float m = __fdiv_rn(__int2float_rn(sp_zc), (float)n);
             *f_run = 0.9 * *f_run + 0.1 * (double)m;
         }
-        // 回到 A：那一道屏障覆盖 `*f_run` 的可见性
+        cur = nxt;  // 全线程一致地翻转双缓冲
     }
 }

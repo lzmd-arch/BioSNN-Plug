@@ -282,7 +282,7 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
         if _cur is None
         else t32(np.asarray(_cur, np.float32).reshape(-1))
     )
-    zf = torch.zeros(n, dtype=torch.float32, device=dev)
+    zf = torch.zeros(2 * n, dtype=torch.float32, device=dev)  # 双缓冲（见 .cu）
     conv_sm = torch.zeros(n, dtype=torch.float32, device=dev)
     rec = torch.zeros(n, dtype=torch.float32, device=dev)
     psum = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
