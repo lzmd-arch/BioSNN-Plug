@@ -191,6 +191,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 依据：这些数组**每一步都被写**，写就作废 L1 行 ⇒ 下一步的读要回 L2（~350 周期）。
     // 一步 ~20 次这样的访问 × 350 ≈ 7000 周期，**正好等于实测的"固定 2.56 µs"**，
     // 也解释了为什么一步耗时对 n 完全不敏感（不是 SM 不够，是每个线程在自己的链上排队）。
+    // **只提两个**：`leak[i]`/`pace[i]` 是循环里每步都读一次的孤立 `LDG`（各要等一整个
+    // 访存延迟）。全提五个（含 yy/xx/pid）会撑爆 64 个寄存器 —— 实测溢出 248 字节、
+    // `all` 反而 3.72 → 3.95。**寄存器预算是硬约束，一次只能挪一两个。**
+    const float leakk = leak[i];
+    const float pacek = pace[i];
     float rv = (i < n) ? v[i] : 0.0f;
     float rrc = (i < n) ? refc[i] : 0.0f;
     float rg = (i < n) ? gain[i] : 1.0f;
@@ -276,7 +281,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                                             (unsigned)((xx - k.r) & msk)) & 0x7Fu;
 #pragma unroll
                         for (int kx = 0; kx < 7; ++kx) {
-                            if ((w7 >> kx) & 1u)
+                            // **用 `& (1u<<kx)` 而不是 `>> kx & 1`**：`kx` 是编译期常量，
+                            // 前者是一条带立即数的 `ISETP`，后者要先移位再测（两条）。
+                            if ((w7 & (1u << kx)) != 0u)
                                 acc = __fadd_rn(acc, g_ck[ky * 7 + kx]);
                         }
                     }
@@ -362,7 +369,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lv = rv;
             const float lrc = rrc;
             const float lgain = rg;
-            const float lpace = pace[i];
+            const float lpace = pacek;
             const float lphk = s_phk[kk];
             const float lpg = s_phk[k.nk];  // phi_g（loc；本内核只支持 nidx_k == 0）
             const float lpm = s_pmean;
@@ -370,7 +377,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lfat = s_fat[kk];
             const float lcs = conv_sm[i];
             const float lbs = basin_buf[i];
-            const float lk0 = leak[i];
+            const float lk0 = leakk;
             const float lrec = rec[i];
             const float lw = w_in[hist[t] * n + i];
             const float lnoise = (k.noise_sigma != 0.0f) ? noise[t * n + i] : 0.0f;
