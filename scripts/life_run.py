@@ -708,6 +708,7 @@ def _hybrid_epoch(
     v_start,
     record_len,
     return_state,
+    law=None,
     law_prog=None,
     refuse: dict,
 ):
@@ -796,8 +797,10 @@ def _hybrid_epoch(
     # **v16 按池 τ**
     cfg["pool_tau_kappa"] = float(pool_tau_kappa)
     cfg["pool_tau_target"] = float(pool_tau_target)
-    # **她的更新律**（2026-11-30）：编译好的字节码；None ⇒ 内核整段不跑律，
-    # 与旧路径**逐位相同**（放行与否由 `refuse["law_expr"]` 决定）。
+    # **她的更新律**（2026-11-30）：字典式律项与编译好的字节码。
+    # 两者都是"空 ⇒ 内核整段不跑律"，与旧路径**逐位相同**
+    # （放行与否由 `refuse["law"]` / `refuse["law_expr"]` 决定）。
+    cfg["law"] = dict(law) if law else {}
     cfg["law_prog"] = law_prog
     # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
     if omega is not None:
@@ -5823,6 +5826,12 @@ def main() -> int:
             # 且要过 `kernel_ready()`。默认关（`QS_GPU_LAW=1` 才开）——
             # 判据见 `scripts/gpu_law_parity.py`：恒零律 18 条、函数逐位 54 点、
             # 以及 10 条真实律与 CUDA 上 `run_spont` 的发放逐位相同。
+            # 字典式律项能不能进内核（五个固定项，顺序敏感 ⇒ 按 dict 次序传）
+            _law_dict_ok = (
+                bool(law)
+                and all(k in ("tanh", "sq", "cub", "drive2", "bias") for k in law)
+                and len(law) <= 8
+            )
             _law_prog = None
             if law_expr_fn is not None and __import__("os").environ.get("QS_GPU_LAW") == "1":
                 try:
@@ -5907,10 +5916,12 @@ def main() -> int:
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
+                    law=dict(law),
                     law_prog=_law_prog,
                     refuse={
                         "stdp": float(stdp_eff) != 0.0,
-                        "law": bool(law),
+                        # 字典式律项：**五个固定项都能进内核**，只有未知项或超过 8 格才回落。
+                        "law": bool(law) and not _law_dict_ok,
                         # 表达式式律项：**只有编成内核能执行的字节码才放行**，
                         # 否则照旧回落 py（`_law_prog is None` ⇒ 拒绝）。
                         "law_expr": law_expr_fn is not None and _law_prog is None,

@@ -59,6 +59,13 @@ struct K {
     const unsigned int* law_code;
     const float* law_consts;
     const float* law_slots;
+    // ── **字典式更新律**（`law = {项: 系数}`，2026-11-30）──
+    // 五个固定项，**按 dict 的插入顺序**累加（浮点加法不满足结合律，顺序不对就不逐位）。
+    // `ldict_n == 0` ⇒ 整段不执行（与没有律时逐位相同）。
+    // 项编码：0=tanh 1=sq 2=cub 3=drive2 4=bias（与 `run_spont` 的分支同序）
+    int ldict_n;
+    unsigned char ldict_ty[8];
+    float ldict_co[8];
 };
 
 
@@ -684,6 +691,29 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float nv = __fadd_rn(__fmul_rn(lk, lv), c);
             nv = __fadd_rn(nv, lrec);
             nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
+            // **字典式更新律**（`law={项: 系数}`）：位置与 `run_spont` 逐字对位 —— 在
+            // `nv` 更新之后、表达式律之前。**按 dict 的插入顺序**累加，最后整条进 clamp。
+            if (k.ldict_n > 0) {
+                float lt = 0.0f;
+                for (int q = 0; q < k.ldict_n; ++q) {
+                    const int ty = (int)k.ldict_ty[q];
+                    const float a = k.ldict_co[q];
+                    float term;
+                    if (ty == 0) term = tanhf(nv);
+                    else if (ty == 1) term = __fmul_rn(__fmul_rn(0.1f, nv), nv);
+                    else if (ty == 2) term = __fmul_rn(__fmul_rn(__fmul_rn(-0.1f, nv), nv), nv);
+                    else if (ty == 3) {
+                        const float th = tanhf(c);
+                        term = __fmul_rn(th, th);  // `torch.tanh(cur) ** 2` 走标量快路 ⇒ t*t
+                    } else term = 1.0f;
+                    const float at = __fmul_rn(a, term);
+                    lt = (q == 0) ? at : __fadd_rn(lt, at);
+                }
+                float q2 = __fadd_rn(nv, lt);
+                q2 = (q2 < -50.0f) ? -50.0f : q2;
+                q2 = (q2 > 50.0f) ? 50.0f : q2;
+                nv = q2;
+            }
             // **她的更新律**：位置与 `run_spont` 逐字对位 —— 在 `nv` 更新之后、
             // 底噪之前；参考侧拿到律值后整条 `nv` 进 `clamp(-50, 50)`。
             // `t` 在参考侧的两个循环里**都从 0 起**，所以按局部步号 `tl` 取标量槽。

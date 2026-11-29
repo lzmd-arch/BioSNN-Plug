@@ -105,6 +105,10 @@ class K(ctypes.Structure):
         ("law_code", ctypes.c_void_p),
         ("law_consts", ctypes.c_void_p),
         ("law_slots", ctypes.c_void_p),
+        # **字典式律**：五个固定项，按 dict 顺序累加（顺序不对就不逐位）
+        ("ldict_n", ctypes.c_int),
+        ("ldict_ty", ctypes.c_ubyte * 8),
+        ("ldict_co", ctypes.c_float * 8),
     ]
 
 
@@ -190,6 +194,11 @@ def available() -> bool:
         return False
 
 
+#: 字典式律的五个项 → 内核编码（与 `life_step.cu` 的 `ldict_ty` 同序，
+#: 也与 `run_spont` 里那条 `if/elif` 链同序）
+LAW_DICT_TERMS = {"tanh": 0, "sq": 1, "cub": 2, "drive2": 3, "bias": 4}
+
+
 def _reject(net, hist, cfg) -> str:
     """返回拒绝理由；空串表示覆盖。**判据只在这里**，别在别处重复。"""
     if backend() == "cpu":
@@ -212,10 +221,14 @@ def _reject(net, hist, cfg) -> str:
         return f"b={b}（内核只支持 1）"
     if int(cfg.get("ref_mode", 0)) != 0:
         return "ref_mode != 0"
-    # **她的更新律**：字典式律项还没进内核；表达式式（`law_expr`）只有编成字节码、
-    # 且指令全在 `KERNEL_OPS` 里才放行。放行判据只有 `Program.kernel_ready()` 一处。
-    if cfg.get("law"):
-        return "law（字典式律项还没进内核）"
+    # **她的更新律**：字典式（`law`）与表达式式（`law_expr`）都能进内核，
+    # 但都有明确边界——越界就回落 py，不猜、不近似。
+    _ld = cfg.get("law") or {}
+    _known = [k for k in _ld if k in LAW_DICT_TERMS]
+    if len(_known) != len(_ld):
+        return "law 里有内核不认识的项"
+    if len(_known) > 8:
+        return f"law 项数 {len(_known)} > 8（K 里只有 8 格）"
     _lp = cfg.get("law_prog")
     if _lp is not None:
         # **内核侧的解释器已写好，但还没有对拍仪器**（参考侧只能用 `run_spont`：
@@ -594,6 +607,20 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         kp.law_code = int(_lw[0].data_ptr())
         kp.law_consts = int(_lw[1].data_ptr())
         kp.law_slots = int(_lw[2].data_ptr())
+
+    # **字典式律**（`law={项: 系数}`）：五个固定项，**按 dict 的插入顺序**填进 K。
+    # 浮点加法不满足结合律 ⇒ 顺序不对就不逐位；`run_spont` 里未知项是 `continue`，
+    # 所以这里也跳过未知项、保留已知项的相对次序。
+    _ld = cfg.get("law") or {}
+    _n_ld = 0
+    for _lk_, _lv_ in _ld.items():
+        _ty_ = LAW_DICT_TERMS.get(_lk_)
+        if _ty_ is None or _n_ld >= 8:
+            continue
+        kp.ldict_ty[_n_ld] = _ty_
+        kp.ldict_co[_n_ld] = _f32(_lv_)
+        _n_ld += 1
+    kp.ldict_n = _n_ld
 
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。

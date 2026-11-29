@@ -109,6 +109,10 @@ class K(ctypes.Structure):
         ("law_code", ctypes.c_void_p),
         ("law_consts", ctypes.c_void_p),
         ("law_slots", ctypes.c_void_p),
+        # **字典式律**：五个固定项，按 dict 顺序累加（顺序不对就不逐位）
+        ("ldict_n", ctypes.c_int),
+        ("ldict_ty", ctypes.c_ubyte * 8),
+        ("ldict_co", ctypes.c_float * 8),
     ]
 
 

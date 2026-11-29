@@ -169,6 +169,94 @@ def _runspont_section() -> int:
     return bad
 
 
+#: 字典式律项：五个固定项 + 两组**顺序相反**的对照
+#: （浮点加法不满足结合律 ⇒ 顺序不同结果不一定相同，这正是要验的）
+LAWDICT_CASES = [
+    {"tanh": 0.2},
+    {"sq": 0.1},
+    {"cub": -0.05},
+    {"drive2": 0.1},
+    {"bias": 0.02},
+    {"tanh": 0.1, "sq": 0.05},
+    {"sq": 0.05, "tanh": 0.1},
+    {"bias": 0.01, "cub": -0.02},
+    {"drive2": 0.2, "tanh": -0.1},
+]
+
+
+def _lawdict_section() -> int:
+    """字典式律（`law={项: 系数}`）对 **CUDA 上的 `run_spont`**。
+
+    这个比表达式律更值得验：她的长跑里 711/874 次回落都是它。
+    累加**必须按 dict 的插入顺序**（浮点加法不满足结合律），所以用例里特意放了两组
+    顺序相反的对照。
+    """
+    import scripts.m6_pools as M  # noqa: N812
+    from scripts import gpu_step
+
+    seed = int(G.BASE_CFG["seed"])
+    net = G.M.build_pools(seed, "cpu", 4)
+    hist = torch.randint(0, net[0].shape[0], (1, SI), generator=torch.Generator().manual_seed(7))
+    cfg = dict(G.BASE_CFG)
+    cfg["t_spont"] = TS
+    net_cuda = tuple(t.to("cuda") for t in net)
+    hist_cuda = hist.to("cuda")
+
+    def ref(law_dict):
+        _r, _s, _e = M.run_spont(
+            seed,
+            0.5,
+            0,
+            float(cfg["scale"]),
+            0.02,
+            "cuda",
+            4,
+            "all",
+            0.0,
+            0.0,
+            -1.0,
+            t_spont=TS,
+            record_len=TS,
+            hist_in=hist_cuda,
+            net=net_cuda,
+            theta=float(cfg["theta"]),
+            refractory=float(cfg["r"]),
+            ref_rho=float(cfg["rho"]),
+            thr_gain=float(cfg["tgain"]),
+            thr_decay=float(cfg["decay"]),
+            g_field=float(cfg["gf"]),
+            reset_coupling=float(cfg["reset"]),
+            pool_own=float(cfg["pown"]),
+            pool_fat=float(cfg["pfat"]),
+            pool_cross=float(cfg["pcross"]),
+            g_local=float(cfg["g_local"]),
+            hetero_tau=float(cfg["hetero_tau"]),
+            f_target=float(cfg["f_target"]),
+            i_pace=float(cfg["i_pace"]),
+            ref_mode=int(cfg["ref_mode"]),
+            law=dict(law_dict),
+        )
+        return _s.detach().cpu().numpy().reshape(-1, TS).astype(np.uint8)
+
+    def gpu(law_dict):
+        c = dict(cfg)
+        c["law"] = dict(law_dict)
+        return np.ascontiguousarray(gpu_step.run_epoch(net, hist, c)["snaps_sp"]).astype(np.uint8)
+
+    print()
+    print("── 字典式律（law={项:系数}）：与 CUDA 的 run_spont 比发放 ──")
+    bad = 0
+    for d in LAWDICT_CASES:
+        a, b = ref(d), gpu(d)
+        tag = ",".join(f"{k}={v}" for k, v in d.items())
+        if np.array_equal(a, b):
+            print(f"✅ {tag:<26} 逐位相同（{int(a.sum())} 个脉冲）")
+        else:
+            bad += 1
+            print(f"❌ {tag:<26} {int((a != b).sum())}/{a.size} 不同")
+    return bad
+
+
 def _ref_val(fn: str, x: float) -> float:
     """torch CUDA 上的 f32 取值（就是参考侧真正会算出来的那个数）。"""
     t = torch.tensor(x, dtype=torch.float32, device="cuda")
@@ -275,6 +363,7 @@ def main() -> int:
     bad += _fn_bitwise()
 
     bad += _runspont_section()
+    bad += _lawdict_section()
 
     print("\n── 可判定的律：必须精确推到边界 ──")
     # +50 那一档只查"每个神经元至少发一次"：不应期（r=2）会把某些步压掉，那不是律的问题。
