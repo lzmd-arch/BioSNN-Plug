@@ -355,6 +355,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         # **v16 按池 τ**
         "liquid_kappa": float(cfg.get("pool_tau_kappa", 0.0)),
         "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
+        # **她的更新律**（2026-11-30）：空 dict ⇒ 内核整段不跑律
+        "law": dict(cfg.get("law") or {}),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     # **噪声由 Python 生成**（v5）：内核里没有 RNG，也不需要。
@@ -556,7 +558,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
             return gpu_step.run_epoch(net, hist, cfg, state)
     except ImportError:  # pragma: no cover - 没有 CUDA/脚本不在时静默回落
         pass
-    except Exception as _e:  # noqa: BLE001
+    except Exception as _e:
         # **不许静默**：以前这里的异常被上层 `except` 吞掉，表现成"GPU 没提速"却查不出原因。
         if os.environ.get("QS_GPU_DEBUG"):
             import traceback
@@ -629,6 +631,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         # **v16 按池 τ**
         "liquid_kappa": float(cfg.get("pool_tau_kappa", 0.0)),
         "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
+        # **她的更新律**（2026-11-30）：空 dict ⇒ 内核整段不跑律
+        "law": dict(cfg.get("law") or {}),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     snaps_in: list[np.ndarray] = []

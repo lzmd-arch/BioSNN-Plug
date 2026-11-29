@@ -12,6 +12,10 @@ import numpy as np
 
 MAGIC_P35 = 0x5153_5435
 
+#: 字典式律的五个项 → 内核编码（与 `rust/step_kernel` 的 `law_ty` 同序，
+#: 也与 `run_spont` 那条 `if/elif` 链同序）
+LAW_TERM_ID = {"tanh": 0, "sq": 1, "cub": 2, "drive2": 3, "bias": 4}
+
 
 def pack_p35(v, ref, z, drive, gf, nslow, slowb, thr=None) -> bytes:
     v = np.ascontiguousarray(v, dtype=np.float32)
@@ -264,6 +268,17 @@ def pack_p337(
         float(np.float32(scal.get("liquid_kappa", 0.0))),
         float(np.float32(scal.get("liquid_target", 0.06))),
     )
+    # **她的更新律**（2026-11-30）：五个固定项，**按 dict 插入顺序**逐个传
+    # （累加是浮点加法，不满足结合律，顺序不同末位就可能不同）。
+    _terms = []
+    for _k, _v in (scal.get("law") or {}).items():
+        _ty = LAW_TERM_ID.get(_k)
+        if _ty is None or len(_terms) >= 8:
+            continue
+        _terms.append((_ty, float(np.float32(_v))))
+    blob += struct.pack("<I", len(_terms))
+    for _ty, _co in _terms:
+        blob += struct.pack("<If", _ty, _co)
     blob += struct.pack("<I", 1 if complex_cfg is not None else 0)
     if complex_cfg is not None:
         _cwx, _swx = complex_cfg

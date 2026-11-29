@@ -960,6 +960,10 @@ struct Session {
     // **v16：按池 τ**
     liquid_kappa: f32,
     liquid_target: f32,
+    // **v23：她的更新律**（2026-11-30）：law_n == 0 时整段不执行
+    law_n: usize,
+    law_ty: [u32; 8],
+    law_co: [f32; 8],
     // **v10：复值引擎**
     complex_on: bool,
     cwx: Vec<f32>,
@@ -1064,6 +1068,18 @@ impl Session {
         o += 4;
         let liquid_target = rd_f32(a, o);
         o += 4;
+        // **她的更新律**（2026-11-30）：五个固定项，按 dict 顺序累加。
+        // `law_n == 0` 时整段不执行 ⇒ 与没有律时逐位相同。
+        let law_n = rd_u32(a, o) as usize;
+        o += 4;
+        let mut law_ty = [0u32; 8];
+        let mut law_co = [0.0f32; 8];
+        for q in 0..law_n.min(8) {
+            law_ty[q] = rd_u32(a, o);
+            o += 4;
+            law_co[q] = rd_f32(a, o);
+            o += 4;
+        }
         // **v10**：复值引擎（ω 的 cos/sin 由 Python 预计算）
         let complex_on = rd_u32(a, o) != 0;
         o += 4;
@@ -1234,6 +1250,9 @@ impl Session {
             w,
             px,
             py,
+            law_n,
+            law_ty,
+            law_co,
             rec_y: vec![0.0; bn],
             gfac: vec![0.0; bn],
             pmean: vec![0.0; b],
@@ -1323,6 +1342,9 @@ impl Session {
             w,
             px,
             py,
+            law_n,
+            law_ty,
+            law_co,
             rec_y,
             gfac,
             pmean,
@@ -1618,14 +1640,16 @@ impl Session {
                 && !*complex_on
                 && ref_mode == 0
                 && nidx_k == 0
-                && !(use_glia && glia_mode == 1);
+                && !(use_glia && glia_mode == 1)
+                && *law_n == 0;  // 律只在通用路径里实现（2026-11-30）
             let simple = pown == 0.0
                 && pfat == 0.0
                 && pcross == 0.0
                 && nidx_k == 0
                 && !scope_pool
                 && !use_bio
-                && !conv_on;  // v5/v6：胶质/噪声/卷积走通用路径
+                && !conv_on
+                && *law_n == 0;  // 同上：有律就走通用路径  // v5/v6：胶质/噪声/卷积走通用路径
             if simple {
                 // `fld` 与 `loc` 都退化成 `phi_g`，逐神经元不再查 `pid`/`nidx`；
                 // 算术与慢路径**逐字同形**（仍是两次减法），只去掉查表。
@@ -1891,6 +1915,29 @@ impl Session {
                         } else {
                             (lk_i * vv[li] + c + rec[idx] - zz[li] as f32 * reset, 0.0)
                         };
+                        // **她的更新律**（2026-11-30）：位置与 `run_spont` 逐字对位 ——
+                        // `nv` 更新之后、底噪之前；拿到律值后整条 `nv` 进 `clamp(-50, 50)`。
+                        // 五项公式与累加顺序都必须与 `run_spont` 一致（含左结合）。
+                        let nv_raw = if *law_n > 0 {
+                            let mut lt = 0.0f32;
+                            for q in 0..(*law_n) {
+                                let term = match law_ty[q] {
+                                    0 => nv_raw.tanh(),
+                                    1 => 0.1f32 * nv_raw * nv_raw,
+                                    2 => -0.1f32 * nv_raw * nv_raw * nv_raw,
+                                    3 => {
+                                        let th = c.tanh();
+                                        th * th
+                                    }
+                                    _ => 1.0f32,
+                                };
+                                let at = law_co[q] * term;
+                                lt = if q == 0 { at } else { lt + at };
+                            }
+                            (nv_raw + lt).clamp(-50.0, 50.0)
+                        } else {
+                            nv_raw
+                        };
                         // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
                         let nv = if use_noise {
                             nv_raw + noise_sigma * noise[t * bn + idx]
@@ -2087,7 +2134,10 @@ fn hist_offset(a: &[u8]) -> usize {
     let ca_len = rd_u32(a, 156 + k2 * k2 * 4) as usize;
     // v10：复值引擎 —— complex_on(4) + cwx(n) + swx(n) + w(bn) + px(bn) + py(bn)
     // v12/13/16：慢层 n_slow(u32) + slow_bias(f32) + g_inh(f32) + liquid κ/target(2×f32)
-    let cx_off = 180 + k2 * k2 * 4 + ca_len * 4;
+    // **v23**：律项（`law_n` + `law_n`×(u32,f32)）插在 `complex_on` 之前
+    let law_base = 180 + k2 * k2 * 4 + ca_len * 4;
+    let law_n = rd_u32(a, law_base) as usize;
+    let cx_off = law_base + 4 + law_n * 8;
     let cx_on = rd_u32(a, cx_off) != 0;
     let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
     cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + 4 + vocab * n * 4

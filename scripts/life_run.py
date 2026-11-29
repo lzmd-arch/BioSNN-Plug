@@ -815,16 +815,16 @@ def _hybrid_epoch(
             "（GPU 需 QS_STEP_BACKEND=auto）",
             flush=True,
         )
-    # **Rust 内核不认律**（`law` / `law_expr`）：只有 GPU 通道**真的会接手**时才允许往下走。
-    # 否则 `hybrid_engine.run_epoch` 会落到 Rust 内核，把她的律**静默丢掉**——
-    # 而 `gpu_step.backend()` 的默认是 `"cpu"`，所以这条不是假设，是**默认路径**。
-    # （2026-11-30：v58 把 `refuse["law"]` 放开之后，这个洞才变得可走。）
-    if cfg["law"] or cfg["law_prog"] is not None:
+    # **Rust 内核不认表达式律**（`law_prog`）：只有 GPU 通道**真的会接手**时才允许往下走。
+    # 否则 `hybrid_engine.run_epoch` 会落到 Rust 内核，把她的律**静默丢掉**。
+    # **字典式律（`law`）不在此列**：2026-11-30 起 Rust 内核也认它（`law_n/law_ty/law_co`），
+    # 与 `run_spont` 逐位相同 —— 那条路任意 N 都能走，比 GPU 还宽。
+    if cfg["law_prog"] is not None:
         from scripts import gpu_step as _gs
 
         if not _gs.covered(net, hist_in, cfg):
             print(
-                "[engine-impl hybrid] 本纪元回落 py 引擎（内核没覆盖，而 Rust 内核不认律）",
+                "[engine-impl hybrid] 本纪元回落 py 引擎（内核没覆盖，而 Rust 内核不认表达式律）",
                 flush=True,
             )
             return None
