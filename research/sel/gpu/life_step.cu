@@ -398,7 +398,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lbs = v_basin;
             const float lk0 = leakk;
             const float lrec = v_rec;
-            const float lw = w_in[hist[t] * n + i];
+
             const float lnoise = (k.noise_sigma != 0.0f) ? noise[t * n + i] : 0.0f;
             const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
 
@@ -407,7 +407,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float sb = (k.n_slow > 0 && i < k.n_slow) ? k.slow_bias : 0.0f;
             float c;
             if (is_in) {
-                c = __fmul_rn(__fmul_rn(lw, lgain), g1);
+                // **只在输入期读**：这条 load 原来是无条件的，而 264 步里只有 8 步用得上。
+                c = __fmul_rn(__fmul_rn(w_in[hist[t] * n + i], lgain), g1);
                 c = __fsub_rn(c, __fmul_rn(s_field, fld));
                 c = __fadd_rn(__fsub_rn(c, __fmul_rn(s_local, loc)), sb);
             } else {
