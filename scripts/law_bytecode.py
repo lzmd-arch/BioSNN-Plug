@@ -93,6 +93,7 @@ OP_HALT = 20
 OP_JZ = 21  # arg = 目标 pc（绝对）；弹出条件，假则跳。三元要**惰性**求值，所以用跳转
 OP_JMP = 22  # arg = 目标 pc（绝对）
 OP_PUSH_S = 23  # arg = 标量槽下标（纯标量子树，主机按 Python 语义先算好）
+OP_POW_K = 24  # arg = 常量池下标（**常量指数**，要走 torch 的专用快路）
 
 OP_NAME = {
     OP_PUSH_C: "PUSH_C",
@@ -119,6 +120,7 @@ OP_NAME = {
     OP_JZ: "JZ",
     OP_JMP: "JMP",
     OP_PUSH_S: "PUSH_S",
+    OP_POW_K: "POW_K",
 }
 
 #: 内核 v1 能逐位复现的指令。`POW`/`MOD` 先不开：torch 对 `x**2` 有专用快路
@@ -147,6 +149,9 @@ KERNEL_OPS = frozenset(
         OP_JZ,
         OP_JMP,
         OP_PUSH_S,
+        OP_POW,
+        OP_POW_K,
+        OP_MOD,
     )
 )
 
@@ -354,14 +359,17 @@ class _Emitter:
         self.code[pc] = op | (target << 8)
 
     # -- 常量池 -----------------------------------------------------------
-    def _const(self, x: float) -> str:
+    def _intern(self, x: float) -> int:
         v = _f32(x)
         i = self._cmap.get(v)
         if i is None:
             i = len(self.consts)
             self.consts.append(v)
             self._cmap[v] = i
-        self._ins(OP_PUSH_C, i)
+        return i
+
+    def _const(self, x: float) -> str:
+        self._ins(OP_PUSH_C, self._intern(x))
         self._push()
         return _T_S
 
@@ -404,6 +412,16 @@ class _Emitter:
         if isinstance(n, ast.BinOp):
             if type(n.op) not in _BINOP:
                 raise UnsupportedError(f"不支持的二元运算：{type(n.op).__name__}")
+            # **常量指数**：torch 走 `pow_tensor_scalar` 的专用快路（`x**2` 就是 `x*x`），
+            # 核心里必须对上，否则差 1 ulp。指数按 **f32** 比较（torch 先降型）。
+            if isinstance(n.op, ast.Pow):
+                _e = _const_of(n.right)
+                if _e is not None:
+                    t1 = self.node(n.left)
+                    if t1 in (_T_B, _T_P):
+                        raise UnsupportedError("布尔值参与四则运算")
+                    self._ins(OP_POW_K, self._intern(_e))
+                    return _T_T if t1 == _T_T else _T_S
             t1 = self.node(n.left)
             t2 = self.node(n.right)
             if t1 in (_T_B, _T_P) or t2 in (_T_B, _T_P):
@@ -647,6 +665,8 @@ class Program:
                 b = st.pop()
                 a = st.pop()
                 st.append(a**b)
+            elif op == OP_POW_K:
+                st.append(st.pop() ** self.consts[arg])
             elif op == OP_MOD:
                 b = st.pop()
                 a = st.pop()
@@ -754,6 +774,9 @@ class Program:
                 else:
                     with np.errstate(divide="ignore", invalid="ignore"):
                         st.append(a % b)
+            elif op == OP_POW_K:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    st.append(st.pop() ** np.float32(self.consts[arg]))
             elif op == OP_NEG:
                 st.append(-st.pop())
             elif op <= OP_GE:

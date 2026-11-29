@@ -136,6 +136,7 @@ enum {
     LAW_JZ = 21,
     LAW_JMP = 22,
     LAW_PUSH_S = 23,
+    LAW_POW_K = 24,
 };
 
 //: 与 `ast_sandbox.default_funcs()` 对位：tanh abs relu sigmoid exp sign clip min max
@@ -232,6 +233,39 @@ __device__ __forceinline__ float law_eval(
             case LAW_NEG:
                 st[sp - 1] = -st[sp - 1];
                 break;
+            case LAW_POW: {
+                // 一般指数：torch 走 `::pow` ⇒ 与 `powf` 同源
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = powf(a, b);
+                break;
+            }
+            case LAW_MOD: {
+                // `torch.remainder` = `fmod` 之后把符号掰到与**除数**一致
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                float m = fmodf(a, b);
+                if (m != 0.0f && ((b < 0.0f) != (m < 0.0f))) m = __fadd_rn(m, b);
+                st[sp++] = m;
+                break;
+            }
+            case LAW_POW_K: {
+                // **常量指数**：torch 的 `pow_tensor_scalar` 对这几个指数有专用快路，
+                // 走的**不是** `powf`。指数按 f32 比较（torch 先把标量降到张量 dtype）。
+                const float a = st[sp - 1];
+                sp -= 1;
+                const float e = cs[arg];
+                float r;
+                if (e == 2.0f) r = __fmul_rn(a, a);
+                else if (e == 3.0f) r = __fmul_rn(__fmul_rn(a, a), a);
+                else if (e == 0.5f) r = sqrtf(a);
+                else if (e == -0.5f) r = __fdiv_rn(1.0f, sqrtf(a));
+                else if (e == -1.0f) r = __fdiv_rn(1.0f, a);
+                else if (e == -2.0f) r = __fdiv_rn(1.0f, __fmul_rn(a, a));
+                else r = powf(a, e);
+                st[sp++] = r;
+                break;
+            }
             case LAW_EQ:
             case LAW_NE:
             case LAW_LT:

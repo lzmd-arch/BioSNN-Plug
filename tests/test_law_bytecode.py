@@ -14,8 +14,8 @@ import pytest
 from scripts.law_bytecode import UnsupportedError, compile_law
 from scripts.law_parity import HAND, MUST_REJECT, compare, make_env, random_exprs
 
-#: 用到内核还没开的指令（POW / MOD）—— 主机侧照样要求逐位，只是不进内核
-NON_KERNEL = ("v**2*0.1", "v**3*0.01", "(v % 1.0)*0.1")
+#: 幂与取模：内核现在也支持了（常量指数走 torch 的专用快路）
+POW_MOD = ("v**2*0.1", "v**3*0.01", "(v % 1.0)*0.1", "v**2.5*0.1", "v**-1.0*0.1")
 
 
 @pytest.mark.parametrize("text", HAND)
@@ -41,12 +41,28 @@ def test_random_bit_exact() -> None:
     assert not bad, "\n".join(bad[:10])
 
 
-def test_kernel_ready_excludes_pow_and_mod() -> None:
-    for text in NON_KERNEL:
-        ok, _ = compile_law(text).kernel_ready()
-        assert not ok, text
+def test_kernel_ready_includes_pow_and_mod() -> None:
+    for text in POW_MOD:
+        ok, why = compile_law(text).kernel_ready()
+        assert ok, f"{text}: {why}"
     ok, why = compile_law("(-0.2)*(-0.5*relu(v))").kernel_ready()
     assert ok, why
+
+
+def test_constant_exponent_uses_the_fast_path() -> None:
+    """`v**2` 必须编成 `POW_K`（内核里走 `x*x`），不能落到一般 `powf`。
+
+    torch 的 `pow_tensor_scalar` 对 2 / 3 / 0.5 / -0.5 / -1 / -2 有专用快路，
+    走的不是 `powf`；对不上就差 1 ulp。
+    """
+    from scripts.law_bytecode import OP_POW_K
+
+    prog = compile_law("v**2")
+    assert OP_POW_K in prog.ops_used()
+    assert prog.consts[-1] == 2.0
+    # 指数是运行时量时退回一般 powf
+    prog2 = compile_law("v**cur")
+    assert OP_POW_K not in prog2.ops_used()
 
 
 def test_scalar_subtree_is_hoisted_not_folded_in_f32() -> None:
