@@ -802,6 +802,19 @@ def _hybrid_epoch(
     # （放行与否由 `refuse["law"]` / `refuse["law_expr"]` 决定）。
     cfg["law"] = dict(law) if law else {}
     cfg["law_prog"] = law_prog
+    # **Rust 内核不认律**（`law` / `law_expr`）：只有 GPU 通道**真的会接手**时才允许往下走。
+    # 否则 `hybrid_engine.run_epoch` 会落到 Rust 内核，把她的律**静默丢掉**——
+    # 而 `gpu_step.backend()` 的默认是 `"cpu"`，所以这条不是假设，是**默认路径**。
+    # （2026-11-30：v58 把 `refuse["law"]` 放开之后，这个洞才变得可走。）
+    if cfg["law"] or cfg["law_prog"] is not None:
+        from scripts import gpu_step as _gs
+
+        if not _gs.covered(net, hist_in, cfg):
+            print(
+                "[engine-impl hybrid] 本纪元回落 py 引擎（内核没覆盖，而 Rust 内核不认律）",
+                flush=True,
+            )
+            return None
     # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
     if omega is not None:
         cfg["omega"] = np.asarray(omega.detach().to("cpu", torch.float32).numpy(), np.float32)
