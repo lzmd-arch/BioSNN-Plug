@@ -49,6 +49,16 @@ struct K {
     // 这样 SASS 可以把 `c[0x0][偏移]` 直接当 FADD 的操作数 ⇒ **连那条常量读都没了**；
     // 原来放 `__constant__` 时每个抽头要多一条 `LDC`（SASS 里 122 条 `LDCU`）。
     float ck[81];
+    // ── **她的更新律**（`law_expr` → 字节码，2026-11-30） ──
+    // `law_on == 0` 时整段不执行 ⇒ 与没有律时**逐位相同**。指令集与
+    // `scripts/law_bytecode.py` 一一对应，放行判据只有那边的 `kernel_ready()`。
+    // `law_slots` 是 `steps_in/steps_sp 的较大者 × law_nslot`：纯标量子树只依赖
+    // 步号 `t`，而参考侧两个循环的 `t` **都从 0 起**，所以按局部步号 `tl` 取。
+    int law_on;
+    int law_nslot;
+    const unsigned int* law_code;
+    const float* law_consts;
+    const float* law_slots;
 };
 
 
@@ -93,6 +103,201 @@ __device__ __forceinline__ float conv_taps(const float* __restrict__ zf,
 
 // `__launch_bounds__(1024, 1)`：一个 block 铺满 1024 线程 ⇒ 每线程最多 64 个寄存器。
 // 不写这条时 nvcc 会给到 70+，启动直接 `rc=701`（LAUNCH_OUT_OF_RESOURCES）。
+// ─────────────────────────────────────────────────────────────────────────────
+// **她的更新律**：定长字节码的小栈机（2026-11-30）
+//
+// 参考侧（`scripts/m6_pools.py:990`）是 `law_expr({...})` 的 Python 闭包。这里把同一棵树
+// 解释执行。**逐位契约照旧**：一律 `__f*_rn`、绝不 FMA；比较结果就是 0/1 的 f32。
+//
+// 指令编号必须与 `scripts/law_bytecode.py` 完全一致。
+// ─────────────────────────────────────────────────────────────────────────────
+enum {
+    LAW_PUSH_C = 0,
+    LAW_PUSH_A = 1,
+    LAW_ADD = 2,
+    LAW_SUB = 3,
+    LAW_MUL = 4,
+    LAW_DIV = 5,
+    LAW_POW = 6,
+    LAW_MOD = 7,
+    LAW_NEG = 8,
+    LAW_EQ = 9,
+    LAW_NE = 10,
+    LAW_LT = 11,
+    LAW_LE = 12,
+    LAW_GT = 13,
+    LAW_GE = 14,
+    LAW_AND = 15,
+    LAW_OR = 16,
+    LAW_SEL = 17,
+    LAW_CALL = 18,
+    LAW_B2F = 19,
+    LAW_HALT = 20,
+    LAW_JZ = 21,
+    LAW_JMP = 22,
+    LAW_PUSH_S = 23,
+};
+
+//: 与 `ast_sandbox.default_funcs()` 对位：tanh abs relu sigmoid exp sign clip min max
+__device__ __forceinline__ float law_fn1(int fid, float x) {
+    if (fid == 0) return tanhf(x);
+    if (fid == 1) return fabsf(x);
+    // relu = `std::max(x, 0)`：NaN 走第一支返回 NaN、`-0.0` 原样返回（与 ATen 的 clamp_min 同）
+    if (fid == 2) return (x < 0.0f) ? 0.0f : x;
+    if (fid == 3) return __fdiv_rn(1.0f, __fadd_rn(1.0f, expf(-x)));
+    if (fid == 4) return expf(x);
+    if (fid == 5) {  // sign = (0 < x) - (x < 0)，NaN 得 0（ATen 的 sgn_impl 同式）
+        const float hi = (x > 0.0f) ? 1.0f : 0.0f;
+        const float lo = (x < 0.0f) ? 1.0f : 0.0f;
+        return __fsub_rn(hi, lo);
+    }
+    return 0.0f;
+}
+
+//: min/max 用 ATen 的 minimum/maximum 口径：**NaN 传播**（`fminf` 不传播，不能用）
+__device__ __forceinline__ float law_fn2(int fid, float a, float b) {
+    if (fid == 7) {  // min
+        if (isnan(a)) return a;
+        return (a < b) ? a : b;
+    }
+    if (fid == 8) {  // max
+        if (isnan(a)) return a;
+        return (a < b) ? b : a;
+    }
+    return 0.0f;
+}
+
+__device__ __forceinline__ float law_fn3(int fid, float x, float lo, float hi) {
+    if (fid == 6) {  // clip = clamp(x, lo, hi) = min(max(x, lo), hi)
+        float q = (x < lo) ? lo : x;
+        q = (q > hi) ? hi : q;
+        return q;
+    }
+    return 0.0f;
+}
+
+__device__ __forceinline__ float law_eval(
+    const K& k, int tl, float av, float acur, float az)
+{
+    float st[16];
+    int sp = 0;
+    const unsigned int* __restrict__ code = k.law_code;
+    const float* __restrict__ cs = k.law_consts;
+    const float* __restrict__ sl = k.law_slots + (long)tl * k.law_nslot;
+    int pc = 0;
+    for (;;) {
+        const unsigned int c = code[pc++];
+        const int op = (int)(c & 0xFFu);
+        const int arg = (int)(c >> 8);
+        switch (op) {
+            case LAW_PUSH_C:
+                st[sp++] = cs[arg];
+                break;
+            case LAW_PUSH_A:
+                // 0=v 1=cur 2=drive 3=z 4=t 5=theta 6=dt（与 `ATOMS` 同序）
+                st[sp++] = (arg == 0) ? av
+                         : (arg <= 2) ? acur
+                         : (arg == 3) ? az
+                         : (arg == 4) ? (float)tl
+                         : (arg == 5) ? 0.5f
+                                      : 1.0f;
+                break;
+            case LAW_PUSH_S:
+                st[sp++] = sl[arg];
+                break;
+            case LAW_ADD: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = __fadd_rn(a, b);
+                break;
+            }
+            case LAW_SUB: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = __fsub_rn(a, b);
+                break;
+            }
+            case LAW_MUL: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = __fmul_rn(a, b);
+                break;
+            }
+            case LAW_DIV: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = __fdiv_rn(a, b);
+                break;
+            }
+            case LAW_NEG:
+                st[sp - 1] = -st[sp - 1];
+                break;
+            case LAW_EQ:
+            case LAW_NE:
+            case LAW_LT:
+            case LAW_LE:
+            case LAW_GT:
+            case LAW_GE: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                bool r;
+                if (op == LAW_EQ) r = (a == b);
+                else if (op == LAW_NE) r = (a != b);
+                else if (op == LAW_LT) r = (a < b);
+                else if (op == LAW_LE) r = (a <= b);
+                else if (op == LAW_GT) r = (a > b);
+                else r = (a >= b);
+                st[sp++] = r ? 1.0f : 0.0f;
+                break;
+            }
+            case LAW_AND: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = ((a != 0.0f) && (b != 0.0f)) ? 1.0f : 0.0f;
+                break;
+            }
+            case LAW_OR: {
+                const float b = st[sp - 1], a = st[sp - 2];
+                sp -= 2;
+                st[sp++] = ((a != 0.0f) || (b != 0.0f)) ? 1.0f : 0.0f;
+                break;
+            }
+            case LAW_SEL: {
+                const float no = st[sp - 1], yes = st[sp - 2], cd = st[sp - 3];
+                sp -= 3;
+                st[sp++] = (cd != 0.0f) ? yes : no;
+                break;
+            }
+            case LAW_CALL: {
+                const int fid = arg >> 8;
+                const int na = arg & 0xFF;
+                float r;
+                if (na == 1) {
+                    r = law_fn1(fid, st[sp - 1]);
+                } else if (na == 2) {
+                    r = law_fn2(fid, st[sp - 2], st[sp - 1]);
+                } else {
+                    r = law_fn3(fid, st[sp - 3], st[sp - 2], st[sp - 1]);
+                }
+                sp -= na;
+                st[sp++] = r;
+                break;
+            }
+            case LAW_B2F:  // 布尔在栈上本来就是 0/1 的 f32
+                break;
+            case LAW_JZ:
+                if (!(st[--sp] != 0.0f)) pc = arg;
+                break;
+            case LAW_JMP:
+                pc = arg;
+                break;
+            case LAW_HALT:
+            default:
+                return st[sp - 1];
+        }
+    }
+}
+
 extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // ── 状态（跨段续） ──
     float* v, float* refc, unsigned char* z, float* gain,
@@ -445,6 +650,17 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float nv = __fadd_rn(__fmul_rn(lk, lv), c);
             nv = __fadd_rn(nv, lrec);
             nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
+            // **她的更新律**：位置与 `run_spont` 逐字对位 —— 在 `nv` 更新之后、
+            // 底噪之前；参考侧拿到律值后整条 `nv` 进 `clamp(-50, 50)`。
+            // `t` 在参考侧的两个循环里**都从 0 起**，所以按局部步号 `tl` 取标量槽。
+            if (k.law_on) {
+                const int tl = (t < k.steps_in) ? t : (t - k.steps_in);
+                const float le = law_eval(k, tl, nv, c, zcur);
+                float q = __fadd_rn(nv, le);
+                q = (q < -50.0f) ? -50.0f : q;
+                q = (q > 50.0f) ? 50.0f : q;
+                nv = q;
+            }
             if (k.noise_sigma != 0.0f)
                 nv = __fadd_rn(nv, __fmul_rn(k.noise_sigma, lnoise));
             // **把除法的符号换成比较**：GPU 没有硬件除法，`__fdiv_rn` 是 10–20 条指令，

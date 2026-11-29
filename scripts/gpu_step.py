@@ -98,6 +98,13 @@ class K(ctypes.Structure):
         ("nidx_r", ctypes.c_int),
         ("nidx_k", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
+        # **她的更新律**（2026-11-30）：字节码 + 常量池 + 每步的标量槽。
+        # `law_on == 0` 时内核整段跳过 ⇒ 与没有律时逐位相同。
+        ("law_on", ctypes.c_int),
+        ("law_nslot", ctypes.c_int),
+        ("law_code", ctypes.c_void_p),
+        ("law_consts", ctypes.c_void_p),
+        ("law_slots", ctypes.c_void_p),
     ]
 
 
@@ -205,6 +212,19 @@ def _reject(net, hist, cfg) -> str:
         return f"b={b}（内核只支持 1）"
     if int(cfg.get("ref_mode", 0)) != 0:
         return "ref_mode != 0"
+    # **她的更新律**：字典式律项还没进内核；表达式式（`law_expr`）只有编成字节码、
+    # 且指令全在 `KERNEL_OPS` 里才放行。放行判据只有 `Program.kernel_ready()` 一处。
+    if cfg.get("law"):
+        return "law（字典式律项还没进内核）"
+    _lp = cfg.get("law_prog")
+    if _lp is not None:
+        # **内核侧的解释器已写好，但还没有对拍仪器**（参考侧只能用 `run_spont`：
+        # Rust 内核不认律），所以默认锁死。等 `scripts/gpu_law_parity.py` 绿了再摘掉这道门。
+        if os.environ.get("QS_GPU_LAW") != "1":
+            return "law_expr（内核解释器待对拍，QS_GPU_LAW=1 才放行）"
+        _ok, _why = _lp.kernel_ready()
+        if not _ok:
+            return f"law_expr 内核不支持：{_why}"
     if cfg.get("omega") is not None:
         return "复值引擎"
     # **索引式局部场**：只接受**方形邻域**（`nidx_k == (2r+1)²`，即 aniso = 0）——
@@ -539,6 +559,41 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         # **`holders` 必须一起留住**：`arr` 里存的是 `byref(holders[i])` 的裸指针，
         # `holders` 一被回收，下一次启动就是野指针（实测直接段错误）。
         sess["kp"], sess["arr"], sess["holders"] = kp, arr, holders
+
+    # **她的更新律**（2026-11-30）：字节码 / 常量池 / 每步标量槽，跟着会话走。
+    # `law_on == 0` 时内核整段跳过 ⇒ 与没有律时**逐位相同**。
+    # 槽只依赖局部步号（参考侧输入期与自发期的 `t` 都从 0 起），所以按 `max(steps_in, steps_sp)` 备好。
+    _lp = cfg.get("law_prog")
+    _lsig = None if _lp is None else _lp.text
+    if sess.get("law_sig") != _lsig:
+        sess["law_sig"] = _lsig
+        sess.pop("law", None)
+        if _lp is not None:
+            _nsl = max(1, len(_lp.scalar_srcs))
+            _ns = max(int(steps_in), int(steps_sp))
+            _slots = np.zeros((_ns, _nsl), np.float32)
+            if _lp.scalar_srcs:  # 没有标量槽时 `scalar_values` 返回空元组
+                for _tl in range(_ns):
+                    _slots[_tl] = _lp.scalar_values(float(_tl))
+            sess["law"] = (
+                torch.as_tensor(np.ascontiguousarray(_lp.code, np.uint32), device=dev),
+                torch.as_tensor(np.ascontiguousarray(_lp.consts, np.float32), device=dev),
+                torch.as_tensor(_slots, device=dev),
+                _nsl,
+            )
+    _lw = sess.get("law")
+    if _lw is None:
+        kp.law_on = 0
+        kp.law_nslot = 0
+        kp.law_code = None
+        kp.law_consts = None
+        kp.law_slots = None
+    else:
+        kp.law_on = 1
+        kp.law_nslot = int(_lw[3])
+        kp.law_code = int(_lw[0].data_ptr())
+        kp.law_consts = int(_lw[1].data_ptr())
+        kp.law_slots = int(_lw[2].data_ptr())
 
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。

@@ -102,6 +102,13 @@ class K(ctypes.Structure):
         ("nidx_r", ctypes.c_int),
         ("nidx_k", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
+        # **她的更新律**（2026-11-30）：字节码 + 常量池 + 每步的标量槽。
+        # `law_on == 0` 时内核整段跳过 ⇒ 与没有律时逐位相同。
+        ("law_on", ctypes.c_int),
+        ("law_nslot", ctypes.c_int),
+        ("law_code", ctypes.c_void_p),
+        ("law_consts", ctypes.c_void_p),
+        ("law_slots", ctypes.c_void_p),
     ]
 
 
@@ -192,7 +199,14 @@ BASE_CFG = dict(
 )
 
 
-def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int = 256) -> dict:
+def run_case(
+    name: str,
+    over: dict | None = None,
+    *,
+    steps_in: int = 1,
+    ts: int = 256,
+    law_prog=None,
+) -> dict:
     """跑一例：参考侧 `HE.run_epoch`（Rust 内核） vs GPU 持久内核，逐位比。"""
     torch.manual_seed(0)
     seed = int(BASE_CFG["seed"])
@@ -350,6 +364,27 @@ def run_case(name: str, over: dict | None = None, *, steps_in: int = 1, ts: int 
     # **仅供剖析**：`_kp_over` 可以覆盖 K 的任意字段（对拍时不要用）
     for _k, _v in (cfg.get("_kp_over") or {}).items():
         setattr(kp, _k, _v)
+
+    # **她的更新律**（2026-11-30）：字节码 / 常量池 / 每步标量槽。
+    # 给了 `law_prog` 就打开；不给时 `law_on = 0`，与旧路径逐位相同。
+    if law_prog is not None:
+        _nsl = max(1, len(law_prog.scalar_srcs))
+        _ns = max(int(steps_in), int(ts))
+        _slots = np.zeros((_ns, _nsl), np.float32)
+        if law_prog.scalar_srcs:  # 没有标量槽时 `scalar_values` 返回空元组
+            for _tl in range(_ns):
+                _slots[_tl] = law_prog.scalar_values(float(_tl))
+        _lcode = torch.as_tensor(np.ascontiguousarray(law_prog.code, np.uint32), device=dev)
+        _lcnst = torch.as_tensor(np.ascontiguousarray(law_prog.consts, np.float32), device=dev)
+        _lslot = torch.as_tensor(_slots, device=dev)
+        kp.law_on = 1
+        kp.law_nslot = _nsl
+        kp.law_code = int(_lcode.data_ptr())
+        kp.law_consts = int(_lcnst.data_ptr())
+        kp.law_slots = int(_lslot.data_ptr())
+        _law_hold = (_lcode, _lcnst, _lslot)  # 必须活到 launch 之后（别名即引用）
+    else:
+        kp.law_on = 0
 
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
