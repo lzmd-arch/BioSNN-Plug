@@ -122,7 +122,9 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=613)
     ap.add_argument("--tag", default="RSI_FULL")
     ap.add_argument("--out", default=None)
-    a = ap.parse_args()
+    # **未识别的参数原样透传给 `life_run.py`**（原来只认四个，`--seg-timing` 这类诊断开关
+    # 根本递不进去，导致"纪元里步进占多少"这种问题问不出来）。
+    a, extra = ap.parse_known_args()
     out = a.out or str(ROOT / "sweep_results" / "rsi_full" / a.tag)
     cmd = [
         sys.executable,
@@ -136,7 +138,7 @@ def main() -> int:
         "--out",
         out,
     ]
-    cmd += BASE
+    cmd += BASE + list(extra)
     print(" ".join(cmd), flush=True)
     return subprocess.call(cmd)
 

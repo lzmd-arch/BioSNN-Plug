@@ -95,6 +95,8 @@ class K(ctypes.Structure):
         ("glocal_d", ctypes.c_double),
         ("f_target_d", ctypes.c_double),
         ("do_reset", ctypes.c_int),
+        ("nidx_r", ctypes.c_int),
+        ("nidx_k", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
     ]
 
@@ -205,8 +207,13 @@ def _reject(net, hist, cfg) -> str:
         return "ref_mode != 0"
     if cfg.get("omega") is not None:
         return "复值引擎"
+    # **索引式局部场**：只接受**方形邻域**（`nidx_k == (2r+1)²`，即 aniso = 0）——
+    # 内核用行掩码 `popc` 算它（`z` 只有 0/1 ⇒ 求和是精确整数、与顺序无关、逐位相同）。
     if cfg.get("near_idx") is not None:
-        return "nidx_k > 0（局部场要按邻居 gather）"
+        _nk = int(np.asarray(cfg["near_idx"]).size // n)
+        _r = (int(round(_nk**0.5)) - 1) // 2
+        if _nk != (2 * _r + 1) ** 2 or _r < 1:
+            return f"nidx_k={_nk} 不是方形邻域（aniso≠0 时回落）"
     if int(cfg.get("glia_mode", 3)) == 2:
         return "glia_mode == 2（Rust 侧也拒绝）"
     cr = int(cfg.get("conv_radius", 0))
@@ -536,11 +543,21 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
     kp.do_reset = do_reset
+    _ni = cfg.get("near_idx")
+    if _ni is not None:
+        kp.nidx_k = int(np.asarray(_ni).size // n)
+        kp.nidx_r = (int(round(kp.nidx_k**0.5)) - 1) // 2
+    else:
+        kp.nidx_k = 0
+        kp.nidx_r = 0
     _ck = sess.get("conv_k_np")
     if _ck is not None:
         for _q in range(min(81, _ck.size)):
             kp.ck[_q] = float(_ck[_q])
 
+    if os.environ.get("QS_GPU_DEBUG") and not globals().get("_GPU_RAN"):
+        globals()["_GPU_RAN"] = True
+        print(f"[gpu-debug] 真走 GPU：n={n} steps={steps} nidx_r={kp.nidx_r}", flush=True)
     cu, fn = _load()
     # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
     # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。

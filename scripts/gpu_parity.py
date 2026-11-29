@@ -99,6 +99,8 @@ class K(ctypes.Structure):
         ("glocal_d", ctypes.c_double),
         ("f_target_d", ctypes.c_double),
         ("do_reset", ctypes.c_int),
+        ("nidx_r", ctypes.c_int),
+        ("nidx_k", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
     ]
 

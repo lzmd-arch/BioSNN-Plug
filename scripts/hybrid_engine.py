@@ -547,10 +547,22 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
     try:
         from scripts import gpu_step
 
+        if os.environ.get("QS_GPU_DEBUG") and not gpu_step.covered(net, hist, cfg):
+            _why = gpu_step._reject(net, hist, cfg)
+            if not globals().get("_GPU_WHY_SAID"):
+                globals()["_GPU_WHY_SAID"] = True
+                print(f"[gpu-debug] 回落 CPU：{_why}", flush=True)
         if gpu_step.covered(net, hist, cfg):
             return gpu_step.run_epoch(net, hist, cfg, state)
     except ImportError:  # pragma: no cover - 没有 CUDA/脚本不在时静默回落
         pass
+    except Exception as _e:  # noqa: BLE001
+        # **不许静默**：以前这里的异常被上层 `except` 吞掉，表现成"GPU 没提速"却查不出原因。
+        if os.environ.get("QS_GPU_DEBUG"):
+            import traceback
+
+            print(f"[gpu-debug] 钩子抛异常，回落 CPU：{type(_e).__name__}: {_e}", flush=True)
+            traceback.print_exc()
     if _MODE == "proc":
         return _run_epoch_proc(net, hist, cfg, state, kernel=kernel)
     w_in, pre, wrec, pid = net
