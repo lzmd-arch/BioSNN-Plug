@@ -66,6 +66,7 @@ def reference(
     g_inh=0.0,
     pool_tau_kappa=0.0,
     pool_tau_target=0.06,
+    law_expr=None,
 ):
     """照 `run_spont` 表达式顺序的手工参考（只做前向子集，支持 B>1）。"""
     w_in, pre, wrec, pid = net
@@ -192,6 +193,22 @@ def reference(
             nv = _lk * (cwx * v - swx * wv) + cur + rec - px_s * reset
         else:
             nv = _lk * v + cur + rec - z * reset
+        # **她的更新律**：位置与写法照抄 `run_spont`（`nv` 更新之后、底噪之前；
+        # 拿到律值后整条 `nv` 进 clamp(-50, 50)）。`law_expr=None` ⇒ 这段不执行。
+        if law_expr is not None:
+            _le = law_expr(
+                {
+                    "v": nv,
+                    "cur": cur,
+                    "drive": cur,
+                    "z": z,
+                    "t": float(t),
+                    "theta": 0.5,
+                    "dt": 1.0,
+                }
+            )
+            if _le is not None:
+                nv = torch.clamp(nv + _le, -50.0, 50.0)
         if noise_sigma != 0.0:
             nv = nv + noise_sigma * torch.randn(nv.shape, generator=ng)
         if nv_log is not None:

@@ -708,6 +708,7 @@ def _hybrid_epoch(
     v_start,
     record_len,
     return_state,
+    law_prog=None,
     refuse: dict,
 ):
     """`run_spont` 的 hybrid 替身（规格 §八）：只支持纯前向子集。
@@ -795,6 +796,9 @@ def _hybrid_epoch(
     # **v16 按池 τ**
     cfg["pool_tau_kappa"] = float(pool_tau_kappa)
     cfg["pool_tau_target"] = float(pool_tau_target)
+    # **她的更新律**（2026-11-30）：编译好的字节码；None ⇒ 内核整段不跑律，
+    # 与旧路径**逐位相同**（放行与否由 `refuse["law_expr"]` 决定）。
+    cfg["law_prog"] = law_prog
     # **v10 复值引擎**：ω 是常数向量（cos/sin 由引擎用 torch 预计算）
     if omega is not None:
         cfg["omega"] = np.asarray(omega.detach().to("cpu", torch.float32).numpy(), np.float32)
@@ -5805,6 +5809,20 @@ def main() -> int:
             # **hybrid 分支**（规格 §八）：只换步进，其余一律照旧；不支持的配置在
             # `_hybrid_epoch` 里按名字拒绝，不静默换一套动力学。
             _out = None
+            # **她的更新律能不能进内核**（2026-11-30）：字节码只对**表达式**这条路成立，
+            # 且要过 `kernel_ready()`。默认关（`QS_GPU_LAW=1` 才开）——
+            # 判据见 `scripts/gpu_law_parity.py`：恒零律 18 条、函数逐位 54 点、
+            # 以及 10 条真实律与 CUDA 上 `run_spont` 的发放逐位相同。
+            _law_prog = None
+            if law_expr_fn is not None and __import__("os").environ.get("QS_GPU_LAW") == "1":
+                try:
+                    from scripts.law_bytecode import compile_law as _compile_law_bc
+
+                    _law_prog = _compile_law_bc(law_expr_text)
+                    if not _law_prog.kernel_ready()[0]:
+                        _law_prog = None
+                except Exception:  # 编不出来就回落 py，不杀个体
+                    _law_prog = None
             if str(getattr(args, "engine_impl", "py")) == "hybrid":
                 _out = _hybrid_epoch(
                     net=_net_view(),
@@ -5879,10 +5897,13 @@ def main() -> int:
                     v_start=carry_v,
                     record_len=REC,
                     return_state=bool(args.carry_state),
+                    law_prog=_law_prog,
                     refuse={
                         "stdp": float(stdp_eff) != 0.0,
                         "law": bool(law),
-                        "law_expr": law_expr_fn is not None,
+                        # 表达式式律项：**只有编成内核能执行的字节码才放行**，
+                        # 否则照旧回落 py（`_law_prog is None` ⇒ 拒绝）。
+                        "law_expr": law_expr_fn is not None and _law_prog is None,
                         # **omega 已进内核**（v10）：cos/sin 预计算后随帧传入
                         "omega": False,
                         "inverse_phase": int(getattr(args, "inverse_phase", 0)) != 0,

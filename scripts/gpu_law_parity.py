@@ -56,6 +56,104 @@ IDENTICAL = [
 ]
 
 
+#: 与 `run_spont` 比对的律：都取自她真会写的那一类
+RUNSPONT_LAWS = [
+    "(-0.2)*(-0.5*relu(v))",
+    "0.2*tanh(v) + 0.01*cur*cur",
+    "0.1*(v - 0.5)",
+    "0.3*v + 0.1*cur",
+    "0.05*sign(v)",
+    "0.1*clip(v, -1.0, 1.0)",
+    "0.1*min(v, cur)",
+    "(50.0 - v)",
+    "(0.0*v > 1.0)",
+    "(v if t > 4.0 else cur)*0.1",
+]
+
+
+def _runspont_section() -> int:
+    """与 **CUDA 上的 `run_spont`** 比发放（生产里就是它在算）。
+
+    不能拿 `hybrid_parity.reference`（CPU）比：torch 的 CPU `tanh` 与 CUDA 的
+    `tanhf` 可以差 1 ulp，那会冤枉内核。先跑一条**无律对照**；对照不过就说明
+    这台仪器本身不成立，后面的结果一律不认。
+    """
+    import scripts.m6_pools as M  # noqa: N812
+    from scripts import gpu_step
+    from scripts.ast_sandbox import compile_expr
+
+    seed = int(G.BASE_CFG["seed"])
+    net = G.M.build_pools(seed, "cpu", 4)
+    hist = torch.randint(0, net[0].shape[0], (1, SI), generator=torch.Generator().manual_seed(7))
+    cfg = dict(G.BASE_CFG)
+    cfg["t_spont"] = TS
+    # `gpu_step` 要 CPU 上的 net；`run_spont` 在 cuda 上跑 ⇒ 两边各用一份
+    net_cuda = tuple(t.to("cuda") for t in net)
+    hist_cuda = hist.to("cuda")
+
+    def ref_snaps(law_text):
+        _fn = compile_expr(law_text) if law_text else None
+        _r, _s, _e = M.run_spont(
+            seed,
+            0.5,
+            0,
+            float(cfg["scale"]),
+            0.02,
+            "cuda",
+            4,
+            "all",
+            0.0,
+            0.0,
+            -1.0,
+            t_spont=TS,
+            record_len=TS,
+            hist_in=hist_cuda,
+            net=net_cuda,
+            theta=float(cfg["theta"]),
+            refractory=float(cfg["r"]),
+            ref_rho=float(cfg["rho"]),
+            thr_gain=float(cfg["tgain"]),
+            thr_decay=float(cfg["decay"]),
+            g_field=float(cfg["gf"]),
+            reset_coupling=float(cfg["reset"]),
+            pool_own=float(cfg["pown"]),
+            pool_fat=float(cfg["pfat"]),
+            pool_cross=float(cfg["pcross"]),
+            g_local=float(cfg["g_local"]),
+            hetero_tau=float(cfg["hetero_tau"]),
+            f_target=float(cfg["f_target"]),
+            i_pace=float(cfg["i_pace"]),
+            ref_mode=int(cfg["ref_mode"]),
+            law_expr=_fn,
+        )
+        return _s.detach().cpu().numpy().reshape(-1, TS).astype(np.uint8)
+
+    def gpu_snaps(law_text):
+        c = dict(cfg)
+        if law_text:
+            c["law_prog"] = compile_law(law_text)
+        return np.ascontiguousarray(gpu_step.run_epoch(net, hist, c)["snaps_sp"]).astype(np.uint8)
+
+    print()
+    print("── 与 CUDA 的 run_spont 比发放（真参考）──")
+    ctl_a, ctl_b = ref_snaps(None), gpu_snaps(None)
+    if not np.array_equal(ctl_a, ctl_b):
+        d = int((ctl_a != ctl_b).sum())
+        print(f"❌ 无律对照就不过（{d}/{ctl_a.size} 不同）⇒ 这台仪器不成立，后面的结果不认")
+        return 1
+    print("✅ 无律对照逐位相同（仪器成立）")
+
+    bad = 0
+    for text in RUNSPONT_LAWS:
+        a, b = ref_snaps(text), gpu_snaps(text)
+        if np.array_equal(a, b):
+            print(f"✅ {text:<32} 发放逐位相同（{int(a.sum())} 个脉冲）")
+        else:
+            bad += 1
+            print(f"❌ {text:<32} {int((a != b).sum())}/{a.size} 不同")
+    return bad
+
+
 def _ref_val(fn: str, x: float) -> float:
     """torch CUDA 上的 f32 取值（就是参考侧真正会算出来的那个数）。"""
     t = torch.tensor(x, dtype=torch.float32, device="cuda")
@@ -160,6 +258,8 @@ def main() -> int:
     # 这里把 **torch CUDA 上算出来的 f32 值**当常量写回表达式：内核若差 1 ulp，
     # `1e9*(f(x) − C)` 就是 ~60 而不是 0 ⇒ 被 clamp 成 50 ⇒ 立刻可判。
     bad += _fn_bitwise()
+
+    bad += _runspont_section()
 
     print("\n── 可判定的律：必须精确推到边界 ──")
     # +50 那一档只查"每个神经元至少发一次"：不应期（r=2）会把某些步压掉，那不是律的问题。
