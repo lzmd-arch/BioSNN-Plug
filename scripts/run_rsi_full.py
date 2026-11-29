@@ -9,6 +9,11 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = [
+    # **引擎选常驻内核（hybrid）**：默认的 `py` 是纯 torch `run_spont`，
+    # 实测 `step_s` 14–15 s/纪元；hybrid 是 **1.45 s（10×）**，而语义是逐位同一套
+    # （43/43，见 `scripts/hybrid_parity.py`）。不支持的配置由 `_hybrid_epoch` 按名字拒绝。
+    "--engine-impl",
+    "hybrid",
     "--metab-f-eq",
     "0",
     "--latest",
