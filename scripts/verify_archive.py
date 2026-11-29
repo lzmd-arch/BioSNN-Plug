@@ -2,7 +2,7 @@
 
 两件事：
 1. **验签**：用同一把本地密钥重算 `HMAC(chain_head|epochs_lived)`，与档案里的 `signature` 比；
-2. **WORM 连续性**：`E:/kb/chain/<个体>.worm.jsonl` 里的纪元必须单调递增，
+2. **WORM 连续性**：`<世界>/kb/chain/<个体>.worm.jsonl` 里的纪元必须单调递增，
    且档案的 `chain_head` 必须出现在其中。
 
 退出码：0 = 全过；1 = 有问题；2 = 缺东西（不能判）。
@@ -18,7 +18,9 @@ import os
 import pathlib
 import sys
 
-WORM = pathlib.Path("E:/kb/chain")
+#: **2026-11-30 修**：原来硬编码 `E:/kb/chain`，这台机器上没有 E 盘。
+#: 与其他工具同源，读 `QIANSUI_KB`（世界根，`kb/` 在它下面）。
+WORM = pathlib.Path(os.environ.get("QIANSUI_KB", "E:/")) / "kb" / "chain"
 
 
 def key() -> bytes:

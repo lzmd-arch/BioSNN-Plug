@@ -11,11 +11,12 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import statistics as st
 
 ARCH = pathlib.Path(r"C:/Users/离中梦蝶/Desktop/千岁档案馆")
-ROOT = pathlib.Path(r"E:/kb")
+ROOT = pathlib.Path(os.environ.get("QIANSUI_KB", "E:/")) / "kb"
 BIN = 20
 
 

@@ -15,11 +15,12 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import shutil
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-KB = pathlib.Path(r"E:/kb")
+KB = pathlib.Path(os.environ.get("QIANSUI_KB", "E:/")) / "kb"
 DOCS = [
     "research/sel/prereg-all-permissions-v1.md",
     "research/sel/known-issues-cuda-assert.md",

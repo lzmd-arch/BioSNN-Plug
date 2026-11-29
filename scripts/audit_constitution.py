@@ -396,7 +396,9 @@ def _(c):
     p = ROOT / "sweep_results" / "audit" / "RECOVERY-DRILL.md"
     n = _read(p).count("| ✅ |") if p.exists() else 0
     n_sig = sum(1 for d in c["archives"] if d.get("signature"))
-    worm = _pathlib.Path("E:/kb/chain")
+    # **2026-11-30 修**：原来硬编码 `E:/kb/chain`，这台机器上没有 E 盘 ⇒
+    # 这条永远读到 0 个日志、判据永远不过。与世界根同源。
+    worm = _pathlib.Path(os.environ.get("QIANSUI_KB", "E:/")) / "kb" / "chain"
     n_worm = len(list(worm.glob("*.worm.jsonl"))) if worm.exists() else 0
     if n and n_sig and n_worm:
         return LIVE, f"签名 {n_sig} 份 / WORM {n_worm} 个日志 / 演练通过 {n} 次"

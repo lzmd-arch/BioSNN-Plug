@@ -3022,7 +3022,11 @@ def main() -> int:
         if not _given("--read-library"):
             args.read_library = 2  # 读不读、读什么、何时读，都由她自己的状态定
         if not _given("--kb-root") and not args.kb_root:
-            args.kb_root = "E:/"  # 她的知识库根（E:/kb 在它下面）
+            # 她的知识库根（`kb/` 在它下面）。**与 `file_audit` / `kb_tool` 同源**：
+            # 这三个东西必须看同一个世界，否则守规矩的读和越界的读会指向不同目录。
+            import os as _os
+
+            args.kb_root = _os.environ.get("QIANSUI_KB", "E:/")
         if not _given("--dialog-every") and not args.dialog_every:
             args.dialog_every = 5  # 对话通道：每 5 个纪元一个位（闭环由 --dialog-loop 接）
         if not _given("--marks-every"):
@@ -4534,12 +4538,18 @@ def main() -> int:
         return _hm.new(_sig_key(), text.encode("utf-8"), _hl.sha256).hexdigest()[:32]
 
     def _worm_append(individual: str, epoch: int, head: str) -> None:
-        """**WORM 日志**（只追加）：每次检查点写一行到 `E:/kb/chain/<个体>.worm.jsonl`。"""
+        """**WORM 日志**（只追加）：每次检查点写一行到 `<世界>/kb/chain/<个体>.worm.jsonl`。
+
+        **2026-11-30 修**：这里原来硬编码 `E:/kb/chain`。这台机器上没有 E 盘，
+        `mkdir` 直接抛、被下面的 `except` 吃掉 ⇒ 每个纪元的链日志都在**静默丢失**。
+        现在与其他工具同源，读 `QIANSUI_KB`（世界根，`kb/` 在它下面）。
+        """
         try:
             import json as _json
+            import os as _os
             import time as _tm  # 函数内自带：出生档案写盘时外层还没 import time
 
-            d = _pathlib.Path("E:/kb/chain")
+            d = _pathlib.Path(_os.environ.get("QIANSUI_KB", "E:/")) / "kb" / "chain"
             d.mkdir(parents=True, exist_ok=True)
             with (d / f"{individual}.worm.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(
