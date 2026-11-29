@@ -819,7 +819,7 @@ def _hybrid_epoch(
     # 否则 `hybrid_engine.run_epoch` 会落到 Rust 内核，把她的律**静默丢掉**。
     # **字典式律（`law`）不在此列**：2026-11-30 起 Rust 内核也认它（`law_n/law_ty/law_co`），
     # 与 `run_spont` 逐位相同 —— 那条路任意 N 都能走，比 GPU 还宽。
-    if cfg["law_prog"] is not None:
+    if cfg["law_prog"] is not None and not cfg["law_prog"].rust_ready()[0]:
         from scripts import gpu_step as _gs
 
         if not _gs.covered(net, hist_in, cfg):
@@ -5859,13 +5859,18 @@ def main() -> int:
                 and len(law) <= 8
             )
             _law_prog = None
-            if law_expr_fn is not None and __import__("os").environ.get("QS_GPU_LAW") == "1":
+            if law_expr_fn is not None:
                 try:
                     from scripts.law_bytecode import compile_law as _compile_law_bc
 
-                    _law_prog = _compile_law_bc(law_expr_text)
-                    if not _law_prog.kernel_ready()[0]:
-                        _law_prog = None
+                    _cand = _compile_law_bc(law_expr_text)
+                    # **Rust 内核**吃"不依赖 t"的式子，任意 N 都行（2026-11-30）；
+                    # 依赖 t 的只有 GPU 那条路（`QS_GPU_LAW=1` 才开）。两条都不行 ⇒ 回落 py。
+                    if _cand.rust_ready()[0] or (
+                        __import__("os").environ.get("QS_GPU_LAW") == "1"
+                        and _cand.kernel_ready()[0]
+                    ):
+                        _law_prog = _cand
                 except Exception:  # 编不出来就回落 py，不杀个体
                     _law_prog = None
             if str(getattr(args, "engine_impl", "py")) == "hybrid":

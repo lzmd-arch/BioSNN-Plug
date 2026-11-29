@@ -537,6 +537,14 @@ class _Emitter:
         raise UnsupportedError(f"不支持的节点：{type(n).__name__}")
 
 
+def _slot_uses_t(src: str) -> bool:
+    try:
+        tree = ast.parse(src, mode="eval")
+    except SyntaxError:  # pragma: no cover
+        return True
+    return any(isinstance(n, ast.Name) and n.id == "t" for n in ast.walk(tree))
+
+
 class Program:
     """一条编译好的 `law` 表达式。"""
 
@@ -591,6 +599,26 @@ class Program:
         return tuple(out)
 
     # -- 元信息 -----------------------------------------------------------
+    def uses_t(self) -> bool:
+        """表达式是不是依赖**相位内步号** `t`。
+
+        Rust 内核是分段跑的，`t` 每段从 0 起。不依赖 `t` 的律在相位内**时不变**，
+        分段就无关紧要；依赖 `t` 的律要额外传相位内偏移，暂不放行进 Rust。
+        """
+        if any((c & 0xFF) == OP_PUSH_A and (c >> 8) == ATOM_ID["t"] for c in self.code):
+            return True
+        return any(_slot_uses_t(src) for src in self.scalar_srcs)
+
+    def rust_ready(self) -> tuple[bool, str]:
+        """能不能进 **Rust 内核**（`rust/step_kernel`）。比 `kernel_ready` 多一条：
+        不许依赖 `t`（那一层没有相位内偏移）。"""
+        ok, why = self.kernel_ready()
+        if not ok:
+            return False, why
+        if self.uses_t():
+            return False, "表达式依赖 t（Rust 内核分段跑，t 每段从 0 起）"
+        return True, ""
+
     def ops_used(self) -> list[int]:
         return sorted({c & 0xFF for c in self.code})
 

@@ -866,6 +866,197 @@ fn sinf_poly(t: f32) -> f32 {
     s * (1.0f32 - 2.0f32 * m)
 }
 
+
+/// 她的**表达式律**：定长字节码的小栈机（2026-11-30）。
+/// 指令编号与 `scripts/law_bytecode.py` 一一对应。
+/// 依赖 `t` 的式子**不放行**（`Program::rust_ready()` 在主机侧就挡住了）——Rust 内核
+/// 分段跑、`t` 每段从 0 起，没有相位内偏移就没法与 `run_spont` 对上。
+fn law_eval(code: &[u32], cs: &[f32], av: f32, acur: f32, az: f32) -> f32 {
+    let mut st = [0.0f32; 16];
+    let mut sp: usize = 0;
+    let mut pc: usize = 0;
+    loop {
+        let c = code[pc];
+        pc += 1;
+        let op = (c & 0xFF) as usize;
+        let arg = (c >> 8) as usize;
+        match op {
+            0 => {
+                st[sp] = cs[arg];
+                sp += 1;
+            }
+            1 => {
+                st[sp] = match arg {
+                    0 => av,
+                    1 | 2 => acur,
+                    3 => az,
+                    5 => 0.5,
+                    6 => 1.0,
+                    _ => 0.0,
+                };
+                sp += 1;
+            }
+            23 => {
+                st[sp] = 0.0; // PUSH_S：`rust_ready()` 已排除标量槽
+                sp += 1;
+            }
+            2 => {
+                sp -= 1;
+                st[sp - 1] += st[sp];
+            }
+            3 => {
+                sp -= 1;
+                st[sp - 1] -= st[sp];
+            }
+            4 => {
+                sp -= 1;
+                st[sp - 1] *= st[sp];
+            }
+            5 => {
+                sp -= 1;
+                st[sp - 1] /= st[sp];
+            }
+            6 => {
+                let b = st[sp - 1];
+                let a = st[sp - 2];
+                sp -= 1;
+                st[sp - 1] = a.powf(b);
+            }
+            7 => {
+                let b = st[sp - 1];
+                let a = st[sp - 2];
+                sp -= 1;
+                let mut m = a % b;
+                if m != 0.0 && ((b < 0.0) != (m < 0.0)) {
+                    m += b;
+                }
+                st[sp - 1] = m;
+            }
+            8 => st[sp - 1] = -st[sp - 1],
+            9 | 10 | 11 | 12 | 13 | 14 => {
+                let b = st[sp - 1];
+                let a = st[sp - 2];
+                sp -= 1;
+                let r = match op {
+                    9 => a == b,
+                    10 => a != b,
+                    11 => a < b,
+                    12 => a <= b,
+                    13 => a > b,
+                    _ => a >= b,
+                };
+                st[sp - 1] = if r { 1.0 } else { 0.0 };
+            }
+            15 => {
+                let b = st[sp - 1];
+                let a = st[sp - 2];
+                sp -= 1;
+                st[sp - 1] = if a != 0.0 && b != 0.0 { 1.0 } else { 0.0 };
+            }
+            16 => {
+                let b = st[sp - 1];
+                let a = st[sp - 2];
+                sp -= 1;
+                st[sp - 1] = if a != 0.0 || b != 0.0 { 1.0 } else { 0.0 };
+            }
+            17 => {
+                let no = st[sp - 1];
+                let yes = st[sp - 2];
+                let cd = st[sp - 3];
+                sp -= 2;
+                st[sp - 1] = if cd != 0.0 { yes } else { no };
+            }
+            18 => {
+                let fid = arg >> 8;
+                let na = arg & 0xFF;
+                let r = if na == 1 {
+                    let x = st[sp - 1];
+                    match fid {
+                        0 => x.tanh(),
+                        1 => x.abs(),
+                        2 => {
+                            if x < 0.0 {
+                                0.0
+                            } else {
+                                x
+                            }
+                        }
+                        3 => 1.0 / (1.0 + (-x).exp()),
+                        4 => x.exp(),
+                        _ => {
+                            let hi = if x > 0.0 { 1.0 } else { 0.0 };
+                            let lo = if x < 0.0 { 1.0 } else { 0.0 };
+                            hi - lo
+                        }
+                    }
+                } else if na == 2 {
+                    let b = st[sp - 1];
+                    let a = st[sp - 2];
+                    if fid == 7 {
+                        if a.is_nan() {
+                            a
+                        } else if a < b {
+                            a
+                        } else {
+                            b
+                        }
+                    } else if a.is_nan() {
+                        a
+                    } else if a < b {
+                        b
+                    } else {
+                        a
+                    }
+                } else {
+                    let hi = st[sp - 1];
+                    let lo = st[sp - 2];
+                    let x = st[sp - 3];
+                    let q = if x < lo { lo } else { x };
+                    if q > hi {
+                        hi
+                    } else {
+                        q
+                    }
+                };
+                sp -= na;
+                st[sp] = r;
+                sp += 1;
+            }
+            24 => {
+                let a = st[sp - 1];
+                sp -= 1;
+                let e = cs[arg];
+                let r = if e == 2.0 {
+                    a * a
+                } else if e == 3.0 {
+                    a * a * a
+                } else if e == 0.5 {
+                    a.sqrt()
+                } else if e == -0.5 {
+                    1.0 / a.sqrt()
+                } else if e == -1.0 {
+                    1.0 / a
+                } else if e == -2.0 {
+                    1.0 / (a * a)
+                } else {
+                    a.powf(e)
+                };
+                st[sp] = r;
+                sp += 1;
+            }
+            19 => {} // B2F：布尔在栈上本来就是 0/1
+            21 => {
+                sp -= 1;
+                if st[sp] == 0.0 {
+                    pc = arg;
+                }
+            }
+            22 => pc = arg,
+            _ => return st[sp - 1], // HALT
+        }
+    }
+}
+
 fn rd_u32(a: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(a[o..o + 4].try_into().unwrap())
 }
@@ -964,6 +1155,8 @@ struct Session {
     law_n: usize,
     law_ty: [u32; 8],
     law_co: [f32; 8],
+    law_code: Vec<u32>,
+    law_consts: Vec<f32>,
     // **v10：复值引擎**
     complex_on: bool,
     cwx: Vec<f32>,
@@ -1080,6 +1273,15 @@ impl Session {
             law_co[q] = rd_f32(a, o);
             o += 4;
         }
+        // **表达式律**（2026-11-30）：定长字节码 + 常量池
+        let law_len = rd_u32(a, o) as usize;
+        o += 4;
+        let law_code = rv_u32(a, o, law_len);
+        o += law_len * 4;
+        let law_clen = rd_u32(a, o) as usize;
+        o += 4;
+        let law_consts = rv_f32(a, o, law_clen);
+        o += law_clen * 4;
         // **v10**：复值引擎（ω 的 cos/sin 由 Python 预计算）
         let complex_on = rd_u32(a, o) != 0;
         o += 4;
@@ -1253,6 +1455,8 @@ impl Session {
             law_n,
             law_ty,
             law_co,
+            law_code,
+            law_consts,
             rec_y: vec![0.0; bn],
             gfac: vec![0.0; bn],
             pmean: vec![0.0; b],
@@ -1345,6 +1549,8 @@ impl Session {
             law_n,
             law_ty,
             law_co,
+            law_code,
+            law_consts,
             rec_y,
             gfac,
             pmean,
@@ -1641,7 +1847,8 @@ impl Session {
                 && ref_mode == 0
                 && nidx_k == 0
                 && !(use_glia && glia_mode == 1)
-                && *law_n == 0;  // 律只在通用路径里实现（2026-11-30）
+                && *law_n == 0
+                && law_code.is_empty();  // 两种律都只在通用路径里实现
             let simple = pown == 0.0
                 && pfat == 0.0
                 && pcross == 0.0
@@ -1649,7 +1856,8 @@ impl Session {
                 && !scope_pool
                 && !use_bio
                 && !conv_on
-                && *law_n == 0;  // 同上：有律就走通用路径  // v5/v6：胶质/噪声/卷积走通用路径
+                && *law_n == 0
+                && law_code.is_empty();  // 同上：有律就走通用路径  // v5/v6：胶质/噪声/卷积走通用路径
             if simple {
                 // `fld` 与 `loc` 都退化成 `phi_g`，逐神经元不再查 `pid`/`nidx`；
                 // 算术与慢路径**逐字同形**（仍是两次减法），只去掉查表。
@@ -1938,6 +2146,13 @@ impl Session {
                         } else {
                             nv_raw
                         };
+                        // **表达式律**：`run_spont` 里字典律之后才是它
+                        let nv_raw = if !law_code.is_empty() {
+                            let le = law_eval(law_code, law_consts, nv_raw, c, zz[li] as f32);
+                            (nv_raw + le).clamp(-50.0, 50.0)
+                        } else {
+                            nv_raw
+                        };
                         // **底噪**（v5）：噪声由 Python 生成，这里只做 `nv += sigma * noise`
                         let nv = if use_noise {
                             nv_raw + noise_sigma * noise[t * bn + idx]
@@ -2137,7 +2352,12 @@ fn hist_offset(a: &[u8]) -> usize {
     // **v23**：律项（`law_n` + `law_n`×(u32,f32)）插在 `complex_on` 之前
     let law_base = 180 + k2 * k2 * 4 + ca_len * 4;
     let law_n = rd_u32(a, law_base) as usize;
-    let cx_off = law_base + 4 + law_n * 8;
+    let mut lo2 = law_base + 4 + law_n * 8;
+    let code_len = rd_u32(a, lo2) as usize;
+    lo2 += 4 + code_len * 4;
+    let clen = rd_u32(a, lo2) as usize;
+    lo2 += 4 + clen * 4;
+    let cx_off = lo2;
     let cx_on = rd_u32(a, cx_off) != 0;
     let cx_extra = if cx_on { 4 + 2 * n * 4 + 3 * bn * 4 } else { 4 };
     cx_off + cx_extra + n * 4 + bn * 4 * 3 + bn + n * 4 + bn * 4 + 4 + vocab * n * 4

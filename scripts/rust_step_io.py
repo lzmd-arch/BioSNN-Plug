@@ -279,6 +279,18 @@ def pack_p337(
     blob += struct.pack("<I", len(_terms))
     for _ty, _co in _terms:
         blob += struct.pack("<If", _ty, _co)
+    # **表达式律**（2026-11-30）：定长字节码 + 常量池。只放行**不依赖 `t`** 的式子
+    # （Rust 内核分段跑，`t` 每段从 0 起）；依赖 `t` 的由上层回落 py。
+    _lp = scal.get("law_prog")
+    _lp_ok = _lp is not None and _lp.rust_ready()[0]
+    _code = list(_lp.code) if _lp_ok else []
+    _consts = list(_lp.consts) if _lp_ok else []
+    blob += struct.pack("<I", len(_code))
+    for _w in _code:
+        blob += struct.pack("<I", int(_w))
+    blob += struct.pack("<I", len(_consts))
+    for _f in _consts:
+        blob += struct.pack("<f", float(_f))
     blob += struct.pack("<I", 1 if complex_cfg is not None else 0)
     if complex_cfg is not None:
         _cwx, _swx = complex_cfg

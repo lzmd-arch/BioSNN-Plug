@@ -357,6 +357,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
         "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
         # **她的更新律**（2026-11-30）：空 dict ⇒ 内核整段不跑律
         "law": dict(cfg.get("law") or {}),
+        "law_prog": cfg.get("law_prog"),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     # **噪声由 Python 生成**（v5）：内核里没有 RNG，也不需要。
@@ -633,6 +634,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
         "liquid_target": float(cfg.get("pool_tau_target", 0.06)),
         # **她的更新律**（2026-11-30）：空 dict ⇒ 内核整段不跑律
         "law": dict(cfg.get("law") or {}),
+        "law_prog": cfg.get("law_prog"),
     }
     scope_pool = str(cfg.get("field_scope", "all")) == "pool"
     snaps_in: list[np.ndarray] = []
