@@ -203,6 +203,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // `p0` 用 warp 内广播取，不用再读一次 `pid`。代价：两个寄存器。
     const int p0h = __shfl_sync(0xffffffffu, kk0, 0);
     const bool sameh = __all_sync(0xffffffffu, kk0 == p0h) != 0;
+    // **静态掩码**：本 warp 里 `i >= n_slow` 的那些 lane。有了它，每步就少一次 ballot
+    //（`act_phi` 只是 `act & m_ge`，不需要再同步一次整条 warp）。
+    const unsigned m_ge = __ballot_sync(0xffffffffu, (int)i >= k.n_slow);
     const float leakk = leak[i];
     const float pacek = pace[i];
     float rv = (i < n) ? v[i] : 0.0f;
@@ -484,7 +487,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const unsigned am = __activemask();
             const bool on = (nz != 0.0f);
             const unsigned act = __ballot_sync(am, on);
-            const unsigned act_phi = __ballot_sync(am, on && (k.n_slow > 0) && (i >= k.n_slow));
+            const unsigned act_phi = (k.n_slow > 0) ? (act & m_ge) : 0u;
             const bool same = sameh;
             if (lane == 0) {
                 const int p0 = p0h;
