@@ -222,40 +222,47 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         // **逐池量按 nk 个线程摊开**：原来全由线程 0 串行做（实测 552 周期），
         // 而 1023 个线程全在屏障上等——这既贵又制造屏障偏斜。
         // 每个池一个线程算自己那格；求和仍由线程 0 按 q 顺序串起来（**加法顺序不变**）。
+        float myphk = 0.0f, myfat = 0.0f;
         if (i < k.nk) {
-            s_phk[i] = __fmul_rn(__int2float_rn(sp[i]), recip[i]);
+            myphk = __fmul_rn(__int2float_rn(sp[i]), recip[i]);
+            s_phk[i] = myphk;
             if (k.pfat > 0.0f || k.pcross > 0.0f) {
-                s_fat[i] = __fadd_rn(__fmul_rn(k.fat_rho, fat[i]), __fmul_rn(k.om_fat, s_phk[i]));
-                fat[i] = s_fat[i];
+                myfat = __fadd_rn(__fmul_rn(k.fat_rho, fat[i]), __fmul_rn(k.om_fat, myphk));
+                s_fat[i] = myfat;
+                fat[i] = myfat;
             } else {
-                s_fat[i] = fat[i];
+                myfat = fat[i];
+                s_fat[i] = myfat;
             }
         }
-        __syncthreads();
-        if (i == 0) {
-            const double fr = *f_run;
-            const double frr = fr / k.f_target_d;
-            s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
-            s_local_sh = (k.glocal_d == 0.0) ? 0.0f
-                       : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
-            float acc = 0.0f;
-            for (int q = 0; q < k.nk; ++q) acc = __fadd_rn(acc, s_phk[q]);
-            float s2 = 0.0f;
-            for (int q = 0; q < k.nk; ++q) s2 = __fadd_rn(s2, s_phk[q]);
-            s_pmean = __fmul_rn(s2, 1.0f / (float)k.nk);
-            float s3 = 0.0f;
-            for (int q = 0; q < k.nk; ++q) s3 = __fadd_rn(s3, s_fat[q]);
-            s_fsum = s3;
-            float pg;
-            if (k.n_slow > 0) {
-                pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
-            } else {
-                pg = __fmul_rn(acc, 1.0f / (float)k.nk);
+        // **求和不需要屏障**：nk ≤ 32 时四个池值全在 warp 0 里，lane 0 用 `__shfl` 取回。
+        // `__shfl_sync` 必须整条 warp 一起执行，所以 32 条 lane 都跑这段（冗余但便宜），
+        // 只有 lane 0 写结果。**取回顺序仍是 q 升序 ⇒ 加法顺序不变、逐位相同。**
+        if (i < 32) {
+            float acc = 0.0f, s3 = 0.0f;
+            for (int q = 0; q < k.nk; ++q) {
+                acc = __fadd_rn(acc, __shfl_sync(0xffffffffu, myphk, q));
+                s3 = __fadd_rn(s3, __shfl_sync(0xffffffffu, myfat, q));
             }
-            s_phk[k.nk] = pg;
-            for (int q = 0; q < k.nk; ++q) sp[q] = 0;
-            sp_phi = 0;
-            sp_zc = 0;
+            if (i == 0) {
+                const double fr = *f_run;
+                const double frr = fr / k.f_target_d;
+                s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
+                s_local_sh = (k.glocal_d == 0.0) ? 0.0f
+                           : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
+                s_pmean = __fmul_rn(acc, 1.0f / (float)k.nk);
+                s_fsum = s3;
+                float pg;
+                if (k.n_slow > 0) {
+                    pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
+                } else {
+                    pg = __fmul_rn(acc, 1.0f / (float)k.nk);
+                }
+                s_phk[k.nk] = pg;
+                for (int q = 0; q < k.nk; ++q) sp[q] = 0;
+                sp_phi = 0;
+                sp_zc = 0;
+            }
         }
         __syncthreads();  // ── B ──
         const float s_field = s_field_sh;
