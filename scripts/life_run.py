@@ -802,6 +802,19 @@ def _hybrid_epoch(
     # （放行与否由 `refuse["law"]` / `refuse["law_expr"]` 决定）。
     cfg["law"] = dict(law) if law else {}
     cfg["law_prog"] = law_prog
+    # **她到底跑在哪条步进路径上**（2026-11-30）：`QS_STEP_BACKEND` 的默认是 `cpu`，
+    # 不设 `auto` 时一直走 Rust 内核——这件事以前在本纪元的日志里**看不出来**
+    # （只有"回落 py"会打印，走 Rust 内核时一声不响）。每个进程说一次。
+    if not globals().get("_HYB_PATH_SAID"):
+        globals()["_HYB_PATH_SAID"] = True
+        from scripts import gpu_step as _gs0
+
+        print(
+            f"[engine-impl hybrid] 步进后端 = {_gs0.backend()}；"
+            f"本配置内核覆盖 = {'是' if _gs0.covered(net, hist_in, cfg) else '否'}"
+            "（GPU 需 QS_STEP_BACKEND=auto）",
+            flush=True,
+        )
     # **Rust 内核不认律**（`law` / `law_expr`）：只有 GPU 通道**真的会接手**时才允许往下走。
     # 否则 `hybrid_engine.run_epoch` 会落到 Rust 内核，把她的律**静默丢掉**——
     # 而 `gpu_step.backend()` 的默认是 `"cpu"`，所以这条不是假设，是**默认路径**。
