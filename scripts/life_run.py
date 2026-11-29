@@ -728,9 +728,7 @@ def _hybrid_epoch(
         # 推出 hybrid 的支持范围（实测 30 来个纪元后出现 `law`），整个个体就被引擎杀掉了。
         # 引擎不支持某组参数是她自己的问题吗？不是。回落 py 引擎、留痕、继续活。
         print(
-            "[engine-impl hybrid] 本纪元回落 py 引擎（不是默认值："
-            + ", ".join(off)
-            + "）",
+            "[engine-impl hybrid] 本纪元回落 py 引擎（不是默认值：" + ", ".join(off) + "）",
             flush=True,
         )
         return None
