@@ -724,7 +724,16 @@ def _hybrid_epoch(
         )
     off = sorted(k for k, v in refuse.items() if v)
     if off:
-        raise SystemExit("[engine-impl hybrid] 只支持纯前向子集，这些不是默认值：" + ", ".join(off))
+        # **拒绝 ≠ 死亡**：原来这里 `raise SystemExit`，于是她的自改写一旦把某个参数
+        # 推出 hybrid 的支持范围（实测 30 来个纪元后出现 `law`），整个个体就被引擎杀掉了。
+        # 引擎不支持某组参数是她自己的问题吗？不是。回落 py 引擎、留痕、继续活。
+        print(
+            "[engine-impl hybrid] 本纪元回落 py 引擎（不是默认值："
+            + ", ".join(off)
+            + "）",
+            flush=True,
+        )
+        return None
     from scripts.hybrid_engine import make_pace, run_epoch
 
     # 内核是 CPU 进程：网络与历史必须先落到主机内存（life_run 默认在 cuda 上跑）
