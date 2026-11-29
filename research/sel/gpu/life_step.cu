@@ -219,43 +219,40 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         const int is_in = (t < k.steps_in) ? 1 : 0;
         const int nxt = cur ^ 1;
         __syncthreads();  // ── A ──
+        // **逐池量按 nk 个线程摊开**：原来全由线程 0 串行做（实测 552 周期），
+        // 而 1023 个线程全在屏障上等——这既贵又制造屏障偏斜。
+        // 每个池一个线程算自己那格；求和仍由线程 0 按 q 顺序串起来（**加法顺序不变**）。
+        if (i < k.nk) {
+            s_phk[i] = __fmul_rn(__int2float_rn(sp[i]), recip[i]);
+            if (k.pfat > 0.0f || k.pcross > 0.0f) {
+                s_fat[i] = __fadd_rn(__fmul_rn(k.fat_rho, fat[i]), __fmul_rn(k.om_fat, s_phk[i]));
+                fat[i] = s_fat[i];
+            } else {
+                s_fat[i] = fat[i];
+            }
+        }
+        __syncthreads();
         if (i == 0) {
-            const double fr = *f_run;  // 线程 0 在上一步末尾写，屏障后可见
+            const double fr = *f_run;
             const double frr = fr / k.f_target_d;
-            // `s_local` / `s_field`：输入期带 f_run/f_target，自发期不带（照 Rust 内核）。
-            // **必须整段在 f64 里算完再降型**——Rust 写的是 `(gf * (f_run/f_target)) as f32`。
             s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
             s_local_sh = (k.glocal_d == 0.0) ? 0.0f
                        : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
-            // **先消费、后清零**：`sp` 装的是上一步末尾数出来的 z(t-1)，
-            // 与 Rust 在这一步开头用旧 `z` 算逐池量是同一步。
-            for (int q = 0; q < k.nk; ++q) psum[q] = __int2float_rn(sp[q]);
             float acc = 0.0f;
-            for (int q = 0; q < k.nk; ++q) {
-                s_phk[q] = __fmul_rn(psum[q], recip[q]);
-                acc = __fadd_rn(acc, s_phk[q]);
-            }
-            if (k.pfat > 0.0f || k.pcross > 0.0f)
-                for (int q = 0; q < k.nk; ++q)
-                    s_fat[q] = __fadd_rn(__fmul_rn(k.fat_rho, fat[q]),
-                                         __fmul_rn(k.om_fat, s_phk[q]));
-            else
-                for (int q = 0; q < k.nk; ++q) s_fat[q] = fat[q];
+            for (int q = 0; q < k.nk; ++q) acc = __fadd_rn(acc, s_phk[q]);
             float s2 = 0.0f;
             for (int q = 0; q < k.nk; ++q) s2 = __fadd_rn(s2, s_phk[q]);
             s_pmean = __fmul_rn(s2, 1.0f / (float)k.nk);
             float s3 = 0.0f;
             for (int q = 0; q < k.nk; ++q) s3 = __fadd_rn(s3, s_fat[q]);
             s_fsum = s3;
-            // 全局那份仍然写回（`state["fat"]` 要带回来）
-            for (int q = 0; q < k.nk; ++q) fat[q] = s_fat[q];
             float pg;
             if (k.n_slow > 0) {
                 pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
             } else {
                 pg = __fmul_rn(acc, 1.0f / (float)k.nk);
             }
-            s_phk[k.nk] = pg;  // phi_g 借用下一格（nk+1 长度）
+            s_phk[k.nk] = pg;
             for (int q = 0; q < k.nk; ++q) sp[q] = 0;
             sp_phi = 0;
             sp_zc = 0;
