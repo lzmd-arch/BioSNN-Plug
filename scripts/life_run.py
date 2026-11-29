@@ -6783,10 +6783,26 @@ def main() -> int:
                 # 理由：胶质把系统推到更稳的工作点后，同样的突变更难产生可测 ΔD，
                 # 旧的"`_moved ≤ 0` 就撤回"会把"测不出"当成"失败"。
                 _eps = float(getattr(args, "edit_unmoved_eps", 0.0))
+                # **可存活闸**（2026-11-30）：D 没掉 ≠ 她还活着。
+                # 实测：一条自改写把发放从 0.032 推到 0.0019（17 倍），D 判"没退"于是留着；
+                # 之后一路到 0.000，恒温器拉到 1000× 也拉不回来（无脉冲无可放大）。
+                _fb = edit_pending.get("fire_before")
+                # **必须排除睡眠**：睡眠期每纪元只有 4 步动力学，发放本来就只有目标的
+                # ~12%（实测 0.004 vs 0.034）——那不是"维持不住"，是睡姿。
+                _fire_bad = bool(
+                    _fb is not None
+                    and not _sleeping
+                    and last_firing < 0.30 * float(_nt)
+                    and last_firing < 0.50 * float(_fb)
+                )
                 _revert = (
-                    (((_veto == "full") or _goal_judge) and _moved < -_eps)
-                    or (_func_bad and _moved <= float(args.func_margin))
-                ) or (_veto == "invariants" and _hard_bad)
+                    (
+                        (((_veto == "full") or _goal_judge) and _moved < -_eps)
+                        or (_func_bad and _moved <= float(args.func_margin))
+                    )
+                    or (_veto == "invariants" and _hard_bad)
+                    or _fire_bad
+                )
                 # **RSI 留出验收**（2026-11-27）：一部分改写**不由即时 ΔD 裁决**——
                 # 保留它，过 H 个纪元再用另一个窗口复核。即时判据可以被她自己优化，
                 # 延迟复核不行；两边的差就是"判据被她游戏的程度"。
@@ -7033,6 +7049,7 @@ def main() -> int:
                 # 她的效价长期为正 ⇒ 一路抬到上限 8.0，而她的 D 同时塌到 1.0（FULL6 实测）。
                 # 现在和器改写一样：k 个纪元后看 D 有没有朝新目标动，没动就**撤回目标**。
                 edit_pending = {
+                    "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                     "organ": -1,
                     "up": bool(_g_new > _g_old),
                     "d_before": float(d_now),
@@ -7113,6 +7130,7 @@ def main() -> int:
                         net = (net[0], _pre2, _w2, net[3])
                         _s_op = f"grow({_r}->{_new_pre})"
                         edit_pending = {
+                            "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                             "organ": -1,
                             "up": True,
                             "d_before": float(d_now),
@@ -7148,6 +7166,7 @@ def main() -> int:
                     _s_op = f"prune({int((_cut_val != 0).sum())})"
                     _old_mean = float(_old_sum.mean())
                     edit_pending = {
+                        "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                         "organ": -1,
                         "up": True,
                         "d_before": float(d_now),
@@ -7221,6 +7240,7 @@ def main() -> int:
             _new_text = _law_text()
             if _desc and _new_text != _old_text and _law_recompile():
                 edit_pending = {
+                    "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                     "organ": -1,
                     "up": True,
                     "d_before": float(d_now),
@@ -7676,6 +7696,7 @@ def main() -> int:
                 else:
                     dyn[_k] = _new
                 edit_pending = {
+                    "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                     "organ": -1,
                     "up": bool(_upd > 0),
                     "d_before": float(d_now),
@@ -7787,6 +7808,7 @@ def main() -> int:
                     # 下一次纪元起**连续 k 个纪元**来验证：D 的均值有没有朝 `need` 的方向动。
                     # `k` 不是"合理常数"，是**她等得起多久**——见 `--edit-verify-epochs` 的说明。
                     edit_pending = {
+                        "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                         "organ": organ,
                         "up": bool(up),
                         "d_before": float(d_now),
