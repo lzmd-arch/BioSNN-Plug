@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import functools
 import math
 import os
 import subprocess
@@ -221,6 +222,10 @@ def make_leak(
     return (1.0 - 1.0 / tau).numpy().astype(np.float32)
 
 
+#: 邻域索引表**只由 (radius, l_size, aniso) 决定** ⇒ 缓存。她的半径/各向异性在长跑里
+#: 几乎不变，而这张表是 `n × K`（她那里 1024×133），每次重建要跑 K 次 numpy 取模，
+#: 实测 **1.86 ms/纪元**——完全白花。返回的数组设成只读，防调用方就地改写缓存。
+@functools.lru_cache(maxsize=8)
 def make_near_idx(radius: int, l_size: int, aniso: float = 0.0) -> np.ndarray:
     """与 `run_spont` 逐项同形的邻域索引表（`N > 4096` 时它用的就是这张表）。
 
@@ -240,6 +245,7 @@ def make_near_idx(radius: int, l_size: int, aniso: float = 0.0) -> np.ndarray:
     nb = np.empty((n, len(offs)), dtype=np.int64)
     for k, (a, b) in enumerate(offs):
         nb[:, k] = ((yi + a) % l_size) * l_size + ((xi + b) % l_size)
+    nb.setflags(write=False)  # 缓存的表，别让调用方就地改
     return nb
 
 
