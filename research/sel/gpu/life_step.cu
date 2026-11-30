@@ -87,6 +87,10 @@ struct K {
 // 宿主侧用 `cuModuleGetGlobal_v2` + `cuMemcpyHtoD` 写（见 `scripts/gpu_step.py`）。
 // r ≤ 4 ⇒ k2 ≤ 9 ⇒ **最多 81 个权重**（k2²，不是 k2！）；更大的半径走下面那条通用循环。
 __constant__ float g_ck[81];
+// **邻域偏移表**（2026-11-30）：`nidx_k ≤ 256`，存 (dy,dx) 对。整条 warp 同址 ⇒
+// 常量广播、零 LSU。椭圆邻域在环面上是固定模板（每个神经元同一组偏移），
+// 所以不需要 n×nidx_k 的索引表；主机侧从 `make_near_idx` 的第 0 行提出来即可。
+__constant__ int g_nb[512];
 
 // 环面卷积的一个输出：`acc = Σ_ky Σ_kx zf[wrapped]·k[ky][kx]`，**累加顺序 ky→kx、
 // 从 0.0 起**（与 Rust / `run_spont` 逐位相同）。`K2` 是编译期常量 ⇒ 内层能全展开，
@@ -740,7 +744,23 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
 
             const float fld = k.scope_pool ? lphk : lpg;
-            const float loc = lpg;
+            // **局部场**（2026-11-30）：`nidx_k == 0` 时就是 `phi_g`；否则数邻域里
+            // 有多少个在发放。`z` 只有 0/1 ⇒ 整数计数，与求和顺序无关 ⇒ 内核可以
+            // 按任意顺序数（Rust 用 `nidx` 表，这里用固定模板）。
+            float loc = lpg;
+            if (k.nidx_k > 0) {
+                const int yy0 = i / side;
+                const int xx0 = i - yy0 * side;
+                int cnt_nb = 0;
+                for (int q = 0; q < k.nidx_k; ++q) {
+                    int ry = yy0 + g_nb[2 * q];
+                    int rx = xx0 + g_nb[2 * q + 1];
+                    if (ry >= side) ry -= side;
+                    if (rx >= side) rx -= side;
+                    cnt_nb += (szc[ry * side + rx] != 0.0f) ? 1 : 0;
+                }
+                loc = __fdiv_rn(__int2float_rn(cnt_nb), (float)k.nidx_k);
+            }
             const float sb = (k.n_slow > 0 && i < k.n_slow) ? k.slow_bias : 0.0f;
             float c;
             if (is_in) {

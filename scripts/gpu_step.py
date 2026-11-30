@@ -121,6 +121,37 @@ class K(ctypes.Structure):
 _FN: dict = {}
 
 
+#: 邻域偏移表的上传签名（同一份表只传一次）
+_NB: dict = {}
+
+
+def upload_nb(cu, mod, offs) -> None:
+    """把 (dy,dx) 偏移对写进 `__constant__ int g_nb[512]`。
+
+    椭圆邻域在环面上是**固定模板**（每个神经元同一组偏移），所以不必传 n×nidx_k 的
+    索引表；主机侧从 `make_near_idx` 的第 0 行直接提。整条 warp 同址 ⇒ 常量广播。
+    """
+    a = np.ascontiguousarray(np.asarray(offs, np.int32).reshape(-1))
+    sig = (int(a.size), hash(a.tobytes()))
+    if _NB.get("sig") == sig:
+        return
+    cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
+    dptr = ctypes.c_void_p()
+    nb = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_nb")
+    if rc != 0:
+        raise RuntimeError(f"找不到 g_nb 符号（rc={rc}）")
+    buf = np.zeros(512, np.int32)
+    buf[: min(512, a.size)] = a[:512]
+    cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
+    cp.restype = ctypes.c_int
+    cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    rc = cp(dptr, buf.ctypes.data_as(ctypes.c_void_p), 512 * 4)
+    if rc != 0:
+        raise RuntimeError(f"g_nb 上传失败（rc={rc}）")
+    _NB["sig"] = sig
+
+
 def upload_ck(cu, mod, ck_np) -> None:
     """把卷积核权重写进 `__constant__ float g_ck[16]`（零 LSU 指令的广播读）。"""
     cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
@@ -186,8 +217,19 @@ def _launch(cu, fn, b, n, stream, arr):
 
 def _build() -> pathlib.Path:
     """编 PTX（按源文件 mtime 缓存）。构建目录必须是 **ASCII 无空格**。"""
-    key = (_CU_SRC.stat().st_mtime, _CU_SRC.stat().st_size)
+    key = (int(_CU_SRC.stat().st_mtime), _CU_SRC.stat().st_size)
     ptx = _BUILD / "life_prod.cubin"
+    # **跨进程缓存**：`_FN` 是进程内的，光靠它在每个新进程都要重跑一次 nvcc
+    # （实测 5.6 s/次，她的一次真实 A/B 里纪元 0 就花了 5.66 s）。落一个 sidecar 记 key。
+    kf = _BUILD / "life_prod.key"
+    if ptx.exists():
+        try:
+            ck = tuple(int(x) for x in kf.read_text(encoding="utf-8").split()[:2])
+        except Exception:
+            ck = None
+        if ck == key:
+            _FN["key"] = key
+            return ptx
     if _FN.get("key") == key and ptx.exists():
         return ptx
     _BUILD.mkdir(parents=True, exist_ok=True)
@@ -209,6 +251,10 @@ def _build() -> pathlib.Path:
         raise RuntimeError(f"nvcc 失败：{(r.stdout or '')[-500:]}")
     _FN.clear()
     _FN["key"] = key
+    try:
+        kf.write_text(f"{key[0]} {key[1]}", encoding="utf-8", newline="\n")
+    except Exception:  # 写不进就算了，只是下次再编一遍
+        pass
     return ptx
 
 
@@ -298,9 +344,12 @@ def _reject(net, hist, cfg) -> str:
     # 内核用行掩码 `popc` 算它（`z` 只有 0/1 ⇒ 求和是精确整数、与顺序无关、逐位相同）。
     if cfg.get("near_idx") is not None:
         _nk = int(np.asarray(cfg["near_idx"]).size // n)
-        _r = (int(round(_nk**0.5)) - 1) // 2
-        if _nk != (2 * _r + 1) ** 2 or _r < 1:
-            return f"nidx_k={_nk} 不是方形邻域（aniso≠0 时回落）"
+        # 邻域是**固定模板**（环面上的椭圆），且 `z` 只有 0/1 ⇒ 整数计数、顺序无关
+        # ⇒ 内核可以按任意顺序数（2026-11-30 起支持 aniso≠0）。
+        if _nk < 1:
+            return f"nidx_k={_nk} < 1"
+        if _nk > 256:
+            return f"nidx_k={_nk} > 256（常量内存 g_nb 只有 256 对）"
     if int(cfg.get("glia_mode", 3)) == 2:
         return "glia_mode == 2（Rust 侧也拒绝）"
     cr = int(cfg.get("conv_radius", 0))
@@ -737,8 +786,14 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     kp.do_reset = do_reset
     _ni = cfg.get("near_idx")
     if _ni is not None:
-        kp.nidx_k = int(np.asarray(_ni).size // n)
+        _nia = np.ascontiguousarray(np.asarray(_ni, np.uint32).reshape(-1))
+        kp.nidx_k = int(_nia.size // n)
         kp.nidx_r = (int(round(kp.nidx_k**0.5)) - 1) // 2
+        # 邻域是**固定模板** ⇒ 从第 0 行提出 (dy,dx) 对，进常量内存
+        _L = int(round(n**0.5))
+        _r0 = _nia[: kp.nidx_k]
+        _cun, _ = _load()
+        upload_nb(_cun, _FN["mod"], np.stack([_r0 // _L, _r0 % _L], axis=1).reshape(-1))
     else:
         kp.nidx_k = 0
         kp.nidx_r = 0

@@ -163,6 +163,37 @@ def launch_kernel(cu, fn, b, n, stream, arr):
     return cu.cuLaunchKernelEx(ctypes.byref(cf), fn, arr, None)
 
 
+#: 邻域偏移表的上传签名（同一份表只传一次）
+_NB: dict = {}
+
+
+def upload_nb(cu, mod, offs) -> None:
+    """把 (dy,dx) 偏移对写进 `__constant__ int g_nb[512]`。
+
+    椭圆邻域在环面上是**固定模板**（每个神经元同一组偏移），所以不必传 n×nidx_k 的
+    索引表；主机侧从 `make_near_idx` 的第 0 行直接提。整条 warp 同址 ⇒ 常量广播。
+    """
+    a = np.ascontiguousarray(np.asarray(offs, np.int32).reshape(-1))
+    sig = (int(a.size), hash(a.tobytes()))
+    if _NB.get("sig") == sig:
+        return
+    cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
+    dptr = ctypes.c_void_p()
+    nb = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_nb")
+    if rc != 0:
+        raise RuntimeError(f"找不到 g_nb 符号（rc={rc}）")
+    buf = np.zeros(512, np.int32)
+    buf[: min(512, a.size)] = a[:512]
+    cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
+    cp.restype = ctypes.c_int
+    cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    rc = cp(dptr, buf.ctypes.data_as(ctypes.c_void_p), 512 * 4)
+    if rc != 0:
+        raise RuntimeError(f"g_nb 上传失败（rc={rc}）")
+    _NB["sig"] = sig
+
+
 def upload_ck(cu, mod, ck_np) -> None:
     """把卷积核权重写进 `__constant__ float g_ck[16]`（零 LSU 指令的广播读）。"""
     cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
