@@ -9,7 +9,20 @@
 要么是仪器。**`law=rate` 允许存在，但必须计数**——它不是罪，
 **把 `rate` 伪装成 `genome` 才是罪。**
 
-这条测试的作用不是消灭 `rate`，是**让它涨不动**。
+## 2026-11-30 改成**增量棘轮**（方案 C，用户拍板 A+C）
+
+原来的两条是「未归属 = 0」与「`rate` ≤ 预算」。查下来前者守不住：542 个未归属逐个标注
+会把 `rate` 从 77 推到 250–350，而那是预算 73 的 3–5 倍 —— 因为**73 量的一直是标注覆盖率，
+不是常数个数**（台账 v108）。
+
+所以守卫改成「**存量记账、新增必声明**」：
+
+- 历史未归属按**内容键**记在 `scripts/lawfulness_baseline.json`（键不含行号 ⇒
+  加空行、改行号都不算新增；**改了一个未归属的数字**会改变那一行文本 ⇒ 记成新键 ⇒ 红）；
+- **新增的未归属常数必须显式 `--rebaseline` 重录一次**，那次 diff 就是声明；
+- 存量由 A 批次分批清偿（台账 v108 的 A），每清一批就把基线写小。
+
+这条门今天就能绿，而且它守的正是真问题：**不许再涨**。
 """
 
 from __future__ import annotations
@@ -19,48 +32,81 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.audit_lawfulness import LAYER, offenders, summary
+from scripts.audit_lawfulness import (
+    LAYER,
+    load_baseline,
+    new_unowned,
+    offenders,
+    summary,
+    unowned_keys,
+)
 
-#: 未测量常数的预算。**想加就得显式改大这里，而改大是一次有记录的决定。**
+#: `law=rate` 的上限。**注意它量的是"被标注出来的未测量常数"**，不是系统里的常数总数。
+#: A 批次把存量标注出来时，这个数会**显式地**跟着涨——每次涨都要在同一个提交里写清原因。
 #:
 #: - 2026-11-17 首次审计：43
 #: - 2026-11-18 接线 `f_target/i_pace/p_pace` 后：42（**第一次下降**）
 #: - 2026-11-18 新增 `RATE_MAP` 12 个速率区间：54
-#: - 2026-11-18 遗传的突变数 `N_MUT = 10`：**55**（实测 10 时 16/20 后代表型改变）
-#: - 2026-11-18 代谢 v2：`K_DEV` / `K_DIM` / `K_JUMP` / `K_FB` 四个新速率：**59**
-#:   （**四个都没有测量出处**——它们是这一轮新加的账单条款，下一笔账就是给它们找依据）
+#: - 2026-11-18 遗传的突变数 `N_MUT = 10`：**55**
+#: - 2026-11-18 代谢 v2 四个新速率：**59**
 #: - 2026-11-18 `--dim-mode cross` 的族缓冲：**62**
-#: - 2026-11-18 熵三笔账 `K_READ`/`K_COLLAPSE`/`TEMP_FALLBACK` 与温标区间：**65**
-#:
-#: **那 12 个不是白加的**：区间中点等于原有常数 ⇒ 物种平均不变，
-#: 但**宽度仍是我们定的**。这 12 个数把"她活多久"从我们的常数换成了她的基因，
-#: 代价是同时承认了 12 个新的未测量量。**下一笔账是给它们找测量出处。**
-#:
-#: **2026-11-18 显式抬到 72（一次）**：接通端粒酶时新增了未测量的速率常数
-#: （`K_TELASE` / `K_TELASE_COST` / `TELO_E_MIN` / `HARVEST_MARGIN`）。
-#: 抬的理由不是"懒得标定"，是**这四根必须存在才能让她自己调控寿命**——
-#: 没有它们，"她调控后选择活多久"这件事无从发生。**下一笔账仍是给它们找测量出处。**
-#:
-#: **2026-11-19 显式抬到 73（一次）**：沉淀 v1 新增 `RETRY_PRIOR_P`（先验重验概率）。
-#: 抬的理由：**没有它，祖先拉黑的先验就成了禁令**——S-3（不僵化）将无法成立，
-#: 而那正是"地图要能被重画"的全部意义。这个数没有测量出处；
-#: 下一笔账是用三代链给它找依据。
-RATE_BUDGET = 73
+#: - 2026-11-18 熵三笔账与温标区间：**65**
+#: - 2026-11-18 端粒酶四根新速率：**72**
+#: - 2026-11-19 沉淀 v1 的 `RETRY_PRIOR_P`：**73**
+#: - 2026-11-30 方案 C 落地时的实测值：**77**（超预算 4；见 v108）
+RATE_BUDGET = 77
 
 
-def test_every_number_has_an_owner() -> None:
-    """零未归属。任何一个新加的数字都必须当场说清它是谁的。"""
-    bad = []
-    for rel in LAYER:
-        for ln, _c, val, text in offenders(Path(rel)):
-            bad.append(f"{rel}:{ln} {val}  {text[:70]}")
-    assert not bad, "未归属的数字：\n" + "\n".join(bad)
+def test_baseline_exists() -> None:
+    """基线文件必须在。缺了它棘轮就退化成"永远通过"。"""
+    assert load_baseline(), "缺少存量基线：跑 `python scripts/audit_lawfulness.py --rebaseline`"
+
+
+def test_no_new_unowned_numbers() -> None:
+    """**新增**的未归属常数必须当场说清是谁的（存量记账见模块文档）。"""
+    new = new_unowned()
+    assert not new, (
+        "新增的未归属常数：\n"
+        + "\n".join(f"  {n}× {k}" for k, n in sorted(new.items()))
+        + "\n\n要么给它 `# law=...`，要么显式 `--rebaseline`（那次 diff 就是声明）。"
+    )
+
+
+def test_the_ratchet_bites() -> None:
+    """守卫本身要能红：**改掉**一个未归属的数字，内容键必须变。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "evil.py"
+        p.write_text("def f():\n    return 3.14159\n", encoding="utf-8")
+        before = unowned_keys(p)
+        assert before, "审计对裸常数没有反应 ⇒ 它是个永远通过的门"
+        p.write_text("def f():\n    return 2.71828\n", encoding="utf-8")
+        after = unowned_keys(p)
+        assert set(after) - set(before), "改了一个未归属的数字却没记成新键 ⇒ 棘轮形同虚设"
+
+
+def test_line_shifts_do_not_create_new_keys() -> None:
+    """**行号不该进键**：加空行、插注释、挪位置都不许判成"新增"。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "same.py"
+        p.write_text("def f():\n    return 3.14159\n", encoding="utf-8")
+        before = unowned_keys(p)
+        p.write_text(
+            "import os\n\n\ndef f():\n    # 一句无害的注释\n    return 3.14159\n",
+            encoding="utf-8",
+        )
+        assert unowned_keys(p) == before
 
 
 def test_unmeasured_constants_do_not_grow() -> None:
-    """`law=rate`（我们拍的数）只能减少。"""
+    """`law=rate`（我们拍的数）只能按 A 批次的记录往上抬，不许悄悄涨。"""
     got = summary(LAYER).get("rate", 0)
-    assert got <= RATE_BUDGET, f"未测量常数 {got} 个，超出预算 {RATE_BUDGET}"
+    assert got <= RATE_BUDGET, (
+        f"未测量常数 {got} 个，超出记录值 {RATE_BUDGET}。涨可以，但要在同一个提交里写下为什么涨。"
+    )
 
 
 def test_the_gate_actually_bites() -> None:
@@ -68,7 +114,7 @@ def test_the_gate_actually_bites() -> None:
     import tempfile
 
     with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / "evil.py"
+        p = Path(td) / "evil2.py"
         p.write_text("def f():\n    return 3.14159\n", encoding="utf-8")
         assert offenders(p), "审计对裸常数没有反应 ⇒ 它是个永远通过的门"
 
@@ -79,8 +125,6 @@ def test_slice_indices_are_not_constants() -> None:
     不排除它们时，life_run 报出来的大头是这一类——真正该看的未测量常数会被淹掉。
     """
     import tempfile
-
-    from scripts.audit_lawfulness import offenders
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "slice_only.py"

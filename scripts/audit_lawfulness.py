@@ -33,6 +33,7 @@
 ```
 python scripts/audit_lawfulness.py            # 只报
 python scripts/audit_lawfulness.py --fix      # 给未标注的行补上 `# law=rate`
+python scripts/audit_lawfulness.py --rebaseline   # 重录存量基线（方案 C）
 ```
 
 `--fix` 只加行尾注释，**不改任何语义**。
@@ -152,10 +153,85 @@ def fix(paths: tuple[str, ...]) -> int:
     return 0
 
 
+#: **存量基线**（方案 C，2026-11-30）。守卫从「未归属 = 0」改成**增量棘轮**：
+#: 历史存量按**内容键**记账（不含行号 ⇒ 加空行、改行号都不算新增），
+#: **新增**的未归属常数必须显式 `--rebaseline` 重录（那是一次有 diff 的记录）。
+#:
+#: 为什么改：542 个未归属逐个标注会把 `rate` 从 77 推到 250–350（预算的 3–5 倍），
+#: 因为 73 这个预算量的一直是**标注覆盖率**而不是常数个数（台账 v108）。
+#: 棘轮能今天就绿、并且守住真问题（不许再涨）；存量由 A 批次分批清偿。
+BASELINE_PATH = _pathlib.Path(__file__).with_name("lawfulness_baseline.json")
+
+
+def unowned_keys(path: _pathlib.Path) -> dict[str, int]:
+    """未归属常数的**内容键 → 出现次数**。键 = `文件<TAB>规范化后的源码行`。
+
+    刻意不含行号：加空行、调整顺序都不该判成"新增"。而**改了一个未归属的数字**
+    会改变那一行的文本 ⇒ 记成新键 ⇒ 守卫会红，这正是我们要的"新增必须声明"。
+    """
+    rel = path.as_posix()
+    out: dict[str, int] = {}
+    for _ln, _c, _v, text in offenders(path):
+        k = f"{rel}\t{' '.join(text.split())}"
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def current_baseline(paths: tuple[str, ...] = LAYER) -> dict[str, int]:
+    agg: dict[str, int] = {}
+    for rel in paths:
+        path = _pathlib.Path(rel)
+        if not path.exists():
+            continue
+        for k, n in unowned_keys(path).items():
+            agg[k] = agg.get(k, 0) + n
+    return agg
+
+
+def load_baseline() -> dict[str, int]:
+    if not BASELINE_PATH.exists():
+        return {}
+    import json
+
+    return json.loads(BASELINE_PATH.read_text(encoding="utf-8"))["keys"]
+
+
+def write_baseline() -> int:
+    """把当前存量重录为基线。**返回值是记录下来的条数。**"""
+    import json
+
+    keys = current_baseline()
+    data = {
+        "_comment": (
+            "定律性守卫的存量基线（方案 C）。只有 A 批次清偿存量时才允许写小；"
+            "新增未归属常数要显式重录一次，diff 就是声明。生成："
+            "`python scripts/audit_lawfulness.py --rebaseline`"
+        ),
+        "keys": keys,
+    }
+    BASELINE_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=0, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return sum(keys.values())
+
+
+def new_unowned() -> dict[str, int]:
+    """相对基线**新增**的未归属常数：`键 → 多出来的条数`。"""
+    base = load_baseline()
+    now = current_baseline()
+    return {k: n - base.get(k, 0) for k, n in now.items() if n > base.get(k, 0)}
+
+
 def main(argv: list[str]) -> int:
     # **只对运行层做 --fix**：引擎层（`m6_pools`）是长期资产，一次性加 45 条注释是噪声。
     # 它进 `--report-all`，不进守卫。
     paths = LAYER if "--fix" in argv else LAYER + ENGINE
+    if "--rebaseline" in argv:
+        got = write_baseline()
+        print(f"已重录存量基线：{got} 条（{BASELINE_PATH.name}）")
+        return 0
     if "--fix" in argv:
         fix(paths)
         print("\n改判提示：`law=genome` / `law=measured:<sweep>` / `law=instrument` 请手工改；")
