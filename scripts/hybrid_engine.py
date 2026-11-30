@@ -524,6 +524,12 @@ _NOISE_CACHE: dict = {}
 def _noise_seq(seed: int, b: int, n: int, steps: int):
     key = (int(seed), int(b), int(n), int(steps))
     v = _NOISE_CACHE.get(key)
+    if v is not None:
+        # **命中就把格子挪到队尾（LRU）**（2026-11-30）。原来是"满 4 格就 `clear()` 全清"——
+        # 只要出现 4 个不同的段长，所有噪声一起作废，包括她那条每纪元都要用的。
+        # 一次重建 = 100 MB 重抽（~185 ms）+ 重传（~21 ms）。
+        # （注：这不解释纪元 1 那次重建——那次是缓存**已经空了**，见台账 v83。）
+        _NOISE_CACHE[key] = _NOISE_CACHE.pop(key)
     if v is None:
         g = torch.Generator().manual_seed(int(seed) + 977)
         v = (
@@ -533,7 +539,7 @@ def _noise_seq(seed: int, b: int, n: int, steps: int):
             .reshape(int(steps), b * n)
         )
         if len(_NOISE_CACHE) >= 4:  # 一段几 MB；醒/睡两种段长各占一格，留点余量
-            _NOISE_CACHE.clear()
+            _NOISE_CACHE.pop(next(iter(_NOISE_CACHE)))  # 只淘汰最久没用的那一格
         _NOISE_CACHE[key] = v
     return v
 
