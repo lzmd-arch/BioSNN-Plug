@@ -119,6 +119,17 @@ def _run_both(net, hist, cfg, monkeypatch):
     return ref, got
 
 
+@pytest.mark.parametrize("b", [1, 8])
+def test_no_slow_layer_bitwise(b, monkeypatch):
+    """`slow_frac=0` ⇒ `n_slow == 0`：`phi_g` 走的是「池均值求和」那一支（不是计数），
+    相位 A 里那一段与有慢层时**完全不同的代码**。"""
+    cfg = _cfg(slow_frac=0.0)
+    hist = _hist(b)
+    assert gpu_step.covered(NET, hist, cfg), gpu_step._reject(NET, hist, dict(cfg))
+    ref, got = _run_both(NET, hist, cfg, monkeypatch)
+    _assert_bitwise(ref, got)
+
+
 @pytest.mark.parametrize("b", [1, 2, 4, 8])
 def test_batch_rows_bitwise(b, monkeypatch):
     """b 块 = b 行，一块一行，集群里一起同步。b=1 是回归红线。"""

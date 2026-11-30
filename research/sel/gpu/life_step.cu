@@ -556,70 +556,78 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         const int is_in = (t < k.steps_in) ? 1 : 0;
         const int nxt = cur ^ 1;
         __syncthreads();  // ── A ──
-        // **逐池量按 nk 个线程摊开**：原来全由线程 0 串行做（实测 552 周期），
-        // 而 1023 个线程全在屏障上等——这既贵又制造屏障偏斜。
-        // 每个池一个线程算自己那格；求和仍由线程 0 按 q 顺序串起来（**加法顺序不变**）。
+        // **相位 A 摊到两条 warp 上**（2026-11-30）：屏障等的是「最慢那条 warp」而不是
+        // 「所有 warp 加起来」。原来 phk/shfl 与 f64/phi_g 都串在 warp 0 上；现在
+        // warp 1 做 sp[] 那一侧、warp 0 做 f64 与 phi_g 那一侧，两者并行 ⇒ 等的时间
+        // 从「两者之和」变成「两者的最大值」。
         float myphk = 0.0f, myfat = 0.0f;
-        if (i < k.nk) {
-            myphk = __fmul_rn(__int2float_rn(sp[i]), recip[i]);
-            s_phk[i] = myphk;
+        if (i >= 32 && i < 32 + k.nk) {
+            const int q = i - 32;
+            myphk = __fmul_rn(__int2float_rn(sp[q]), recip[q]);
+            s_phk[q] = myphk;
             if (k.pfat > 0.0f || k.pcross > 0.0f) {
-                myfat = __fadd_rn(__fmul_rn(k.fat_rho, fat[bb * k.nk + i]),
+                myfat = __fadd_rn(__fmul_rn(k.fat_rho, fat[bb * k.nk + q]),
                                   __fmul_rn(k.om_fat, myphk));
-                s_fat[i] = myfat;
-                fat[bb * k.nk + i] = myfat;
+                s_fat[q] = myfat;
+                fat[bb * k.nk + q] = myfat;
             } else {
-                myfat = fat[bb * k.nk + i];
-                s_fat[i] = myfat;
+                myfat = fat[bb * k.nk + q];
+                s_fat[q] = myfat;
             }
         }
-        // **求和不需要屏障**：nk ≤ 32 时四个池值全在 warp 0 里，lane 0 用 `__shfl` 取回。
-        // `__shfl_sync` 必须整条 warp 一起执行，所以 32 条 lane 都跑这段（冗余但便宜），
-        // 只有 lane 0 写结果。**取回顺序仍是 q 升序 ⇒ 加法顺序不变、逐位相同。**
-        if (i < 32) {
+        // **求和不需要屏障**：nk ≤ 32 时池值全在 warp 1 里，lane 0 用 `__shfl` 取回。
+        // `__shfl_sync` 必须整条 warp 一起执行，所以 32 条 lane 都跑这段（冗余但便宜）。
+        // **取回顺序仍是 q 升序 ⇒ 加法顺序不变、逐位相同。**
+        if (i >= 32 && i < 64) {
             float acc = 0.0f, s3 = 0.0f;
             for (int q = 0; q < k.nk; ++q) {
                 acc = __fadd_rn(acc, __shfl_sync(0xffffffffu, myphk, q));
                 s3 = __fadd_rn(s3, __shfl_sync(0xffffffffu, myfat, q));
             }
-            if (i == 0) {
-                // **`frr` 只在输入期用得上**：自发期两个结果与它无关，而 f64 除法
-                // 在 SASS 里是 MUFU.RCP64H + 一串 DFMA（这颗卡的 FP64 是 1/64 速率）。
-                // 3032 步里只有 8 步是输入期 ⇒ 直接跳过（跳过与算完不用**逐位等价**）。
-                if (is_in) {
-                    const double frr = s_frun / k.f_target_d;
-                    s_field_sh = (float)(k.gf_d * frr);
-                    s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)(k.glocal_d * frr);
-                } else {
-                    s_field_sh = (float)k.gf_d;
-                    s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)k.glocal_d;
-                }
+            if (i == 32) {
                 s_pmean = __fmul_rn(acc, 1.0f / (float)k.nk);
                 s_fsum = s3;
-                // **`phi_g` 是全网（所有行 × 所有池）的量**：n_slow>0 时是整数计数除以
-                // `b*(n-n_slow)`；否则是 `Σ_j phk[j]`（j = bb*nk+q，**bb 主序**）乘
-                // `1/(b*nk)`——都是整数，顺序无关，各块算出来逐位相同。
-                float pg;
-                if (k.n_slow > 0) {
-                    int cntg = 0;
-                    for (int bb2 = 0; bb2 < k.b; ++bb2)
-                        cntg += s_gcnt[bb2 * (k.nk + 2) + k.nk];
-                    pg = __fdiv_rn(__int2float_rn(cntg), (float)(k.b * (n - k.n_slow)));
-                } else {
-                    float accg = 0.0f;
-                    for (int bb2 = 0; bb2 < k.b; ++bb2) {
-                        const int cb2 = bb2 * (k.nk + 2);
-                        for (int q = 0; q < k.nk; ++q)
-                            accg = __fadd_rn(
-                                accg, __fmul_rn(__int2float_rn(s_gcnt[cb2 + q]), recip[q]));
-                    }
-                    pg = __fmul_rn(accg, 1.0f / (float)(k.b * k.nk));
-                }
-                s_phk[k.nk] = pg;
+                // `sp[]` 的读在**本 warp**（上面那条 `if`），复位也留在本 warp：
+                // `__shfl_sync` 把 32 条 lane 收在一起，读一定已经落地 ⇒ 不需要额外屏障。
                 for (int q = 0; q < k.nk; ++q) sp[q] = 0;
                 sp_phi = 0;
                 sp_zc = 0;
             }
+        }
+        if (i == 0) {
+            // 场增益（f64）与 `phi_g` 都留在 warp 0：`phi_g` 放不到 warp 2 的原因是
+            // **n = 64 时整块只有两个 warp**（`i == 64` 不存在），而 n 最小就是 64。
+            // **`frr` 只在输入期用得上**：自发期两个结果与它无关，而 f64 除法
+            // 在 SASS 里是 MUFU.RCP64H + 一串 DFMA（这颗卡的 FP64 是 1/64 速率）。
+            // 3032 步里只有 8 步是输入期 ⇒ 直接跳过（跳过与算完不用**逐位等价**）。
+            if (is_in) {
+                const double frr = s_frun / k.f_target_d;
+                s_field_sh = (float)(k.gf_d * frr);
+                s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)(k.glocal_d * frr);
+            } else {
+                s_field_sh = (float)k.gf_d;
+                s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)k.glocal_d;
+            }
+            // **`phi_g` 是全网（所有行 × 所有池）的量**：n_slow>0 时是整数计数除以
+            // `b*(n-n_slow)`；否则是 `Σ_j phk[j]`（j = bb*nk+q，**bb 主序**）乘
+            // `1/(b*nk)`——都是整数，顺序无关，各块算出来逐位相同。
+            float pg;
+            if (k.n_slow > 0) {
+                int cntg = 0;
+                for (int bb2 = 0; bb2 < k.b; ++bb2)
+                    cntg += s_gcnt[bb2 * (k.nk + 2) + k.nk];
+                pg = __fdiv_rn(__int2float_rn(cntg), (float)(k.b * (n - k.n_slow)));
+            } else {
+                float accg = 0.0f;
+                for (int bb2 = 0; bb2 < k.b; ++bb2) {
+                    const int cb2 = bb2 * (k.nk + 2);
+                    for (int q = 0; q < k.nk; ++q)
+                        accg = __fadd_rn(
+                            accg, __fmul_rn(__int2float_rn(s_gcnt[cb2 + q]), recip[q]));
+                }
+                pg = __fmul_rn(accg, 1.0f / (float)(k.b * k.nk));
+            }
+            s_phk[k.nk] = pg;
         }
         __syncthreads();  // ── B ──
         const float s_field = s_field_sh;
