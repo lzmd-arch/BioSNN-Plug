@@ -208,11 +208,11 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     """
     return {
         "reading": {
-            "D": round(float(d_now), 3),
-            "firing": round(float(firing), 4),
-            "lesions": round(float(lesions), 3),
-            "E": round(float(e_now), 3),
-            "dialog_sep": None if sep is None else round(float(sep), 3),
+            "D": round(float(d_now), 3),  # law=instrument
+            "firing": round(float(firing), 4),  # law=instrument
+            "lesions": round(float(lesions), 3),  # law=instrument
+            "E": round(float(e_now), 3),  # law=instrument
+            "dialog_sep": None if sep is None else round(float(sep), 3),  # law=instrument
         },
         "judgement": state,
         "suggestion": {
@@ -296,7 +296,7 @@ def state_participation(v: torch.Tensor) -> float:
     ev = torch.linalg.svdvals(d).clamp(min=0)
     s1 = float(ev.sum())
     s2 = float((ev**2).sum())
-    return (s1 * s1) / max(s2, 1e-24)
+    return (s1 * s1) / max(s2, 1e-24)  # law=instrument
 
 
 def pathology_grade(state: str, d_now: float, self_fraction) -> int:
@@ -453,14 +453,14 @@ def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[
     for j in range(dirs.shape[1]):
         v = x @ dirs[:, j]
         s = v.std(unbiased=True)
-        if float(s) < 1e-12:
+        if float(s) < 1e-12:  # law=instrument
             bcs.append(1.0)
             continue
         z = (v - v.mean()) / s
-        skew = float((z**3).mean())
-        kurt = float((z**4).mean())
-        bcs.append((skew**2 + 1.0) / max(kurt, 1e-9))
-    return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]
+        skew = float((z**3).mean())  # law=instrument
+        kurt = float((z**4).mean())  # law=instrument
+        bcs.append((skew**2 + 1.0) / max(kurt, 1e-9))  # law=instrument
+    return sum(b > 0.555 for b in bcs), [round(float(b), 3) for b in bcs]  # law=instrument
 
 
 def _pink_hist(seed: int, t_len: int, rows: int, dev: str) -> torch.Tensor:
@@ -517,10 +517,10 @@ def mind_state(
     # ⇒ 每个纪元的窗口逐位相同。她"稳定"，但不是在活——D 再高也一样。
     if (
         firing_var is not None
-        and float(firing_var) <= 1e-9
+        and float(firing_var) <= 1e-9  # law=instrument
         and d_window is not None
         and len(d_window) >= 6
-        and max(d_window) - min(d_window) < 1e-9
+        and max(d_window) - min(d_window) < 1e-9  # law=instrument
         # **必须逐神经元也静**：群体均值平、但每神经元在发 ⇒ 那是**反相行波**，不是冻结。
         and (rate_std is not None and float(rate_std) < 0.02)
     ):
@@ -643,11 +643,11 @@ def welch(x: torch.Tensor, seg: int = 128, overlap: int = 64) -> tuple[float, fl
     if not wins:
         return 0.0, 0.0
     psd = torch.stack(wins).mean(0)
-    total = psd.sum().clamp(min=1e-12)
+    total = psd.sum().clamp(min=1e-12)  # law=instrument
     p_ = psd / total
-    ent = float(-(p_ * (p_ + 1e-12).log()).sum() / math.log(max(p_.numel(), 2)))
+    ent = float(-(p_ * (p_ + 1e-12).log()).sum() / math.log(max(p_.numel(), 2)))  # law=instrument
     peak = float(int(psd.argmax()) + 1) / float(seg)
-    return round(peak, 5), round(ent, 4)
+    return round(peak, 5), round(ent, 4)  # law=instrument
 
 
 def _write_live(path, payload: dict) -> None:
@@ -860,7 +860,7 @@ def _hybrid_epoch(
         )
         print(
             "[hybrid-debug]",
-            {k: round(cfg[k], 6) for k in _keys},
+            {k: round(cfg[k], 6) for k in _keys},  # law=instrument
             "n=",
             n,
             "hist=",
@@ -946,7 +946,7 @@ def vec_strength(snaps: torch.Tensor) -> float:
     theta = 2 * math.pi * k * t / rate.numel() + ph[k]
     c = (torch.cos(theta) * rate).sum()
     q = (torch.sin(theta) * rate).sum()
-    return float(torch.sqrt(c * c + q * q) / rate.sum().clamp(min=1e-9))
+    return float(torch.sqrt(c * c + q * q) / rate.sum().clamp(min=1e-9))  # law=instrument
 
 
 def spectral(snaps: torch.Tensor) -> dict:
@@ -969,11 +969,11 @@ def spectral(snaps: torch.Tensor) -> dict:
         return {"f_peak": 0.0, "spec_ent": 0.0}
     spec = torch.fft.rfft(x, dim=1).abs() ** 2
     spec = spec.mean(0)[1:]  # 去直流
-    total = spec.sum().clamp(min=1e-12)
+    total = spec.sum().clamp(min=1e-12)  # law=instrument
     p = spec / total
-    ent = float(-(p * (p + 1e-12).log()).sum() / math.log(max(p.numel(), 2)))
+    ent = float(-(p * (p + 1e-12).log()).sum() / math.log(max(p.numel(), 2)))  # law=instrument
     k = int(torch.argmax(spec))
-    f_peak = round((k + 1) / float(n), 5)
+    f_peak = round((k + 1) / float(n), 5)  # law=instrument
     # **Nyquist 标记（2026-11-20）**：f≈0.5 + 谱熵≈0 是**不应期交替**，
     # 不是振荡。见 `design-spectral-audit.md`：所有臂都钉在这里，与基因组无关。
     nyquist = bool(f_peak >= 0.45 and ent <= 0.05)
@@ -985,17 +985,17 @@ def spectral(snaps: torch.Tensor) -> dict:
         _env = _env - _env.mean(dim=1, keepdim=True)
         _sp = torch.fft.rfft(_env, dim=1).abs() ** 2
         _sp = _sp.mean(0)[1:]
-        _tot = _sp.sum().clamp(min=1e-12)
+        _tot = _sp.sum().clamp(min=1e-12)  # law=instrument
         _pp = _sp / _tot
         ent_env = float(-(_pp * (_pp + 1e-12).log()).sum() / math.log(max(_pp.numel(), 2)))
-        f_env = round((int(torch.argmax(_sp)) + 1) / float(_env.shape[1]), 5)
+        f_env = round((int(torch.argmax(_sp)) + 1) / float(_env.shape[1]), 5)  # law=instrument
     w_peak, w_ent = welch(x)
     return {
         "f_peak": f_peak,
-        "spec_ent": round(ent, 4),
+        "spec_ent": round(ent, 4),  # law=instrument
         "nyquist": nyquist,
         "f_env": f_env,
-        "spec_ent_env": round(ent_env, 4),
+        "spec_ent_env": round(ent_env, 4),  # law=instrument
         "w_peak": w_peak,  # Welch：分段平均后的峰
         "w_ent": w_ent,
     }
@@ -1323,7 +1323,7 @@ def spin_glass_overlap(
         if vv.shape != r.shape:
             continue
         c = float(
-            torch.dot(r, vv) / (r.norm() * vv.norm()).clamp(min=1e-24)
+            torch.dot(r, vv) / (r.norm() * vv.norm()).clamp(min=1e-24)  # law=instrument
         )  # law=instrument 数值守卫
         m = max(m, c)
     return {"q_sg": q, "m_sg": m}
@@ -1365,12 +1365,12 @@ def dim_deviation(z: torch.Tensor) -> float:
     """
     zz = z.reshape(-1, z.shape[-1])
     d = zz - zz.mean(0, keepdim=True)
-    p = d / d.norm(dim=1, keepdim=True).clamp(min=1e-24)
+    p = d / d.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument
     if p.shape[0] < 2:
         return 0.0
     G = p @ p.T / p.shape[0]
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))
+    return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument
 
 
 def rank_coherence(z: torch.Tensor) -> dict[str, float]:
@@ -1395,7 +1395,7 @@ def rank_coherence(z: torch.Tensor) -> dict[str, float]:
     n = p.shape[0]
     G = p @ p.T / n
     ev = torch.linalg.svdvals(G).clamp(min=0)
-    lam = ev / (ev.sum()).clamp(min=1e-24)
+    lam = ev / (ev.sum()).clamp(min=1e-24)  # law=instrument
     D = float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
     purity = float((lam**2).sum())
     ent = float(-(lam * lam.clamp(min=1e-24).log()).sum())  # law=instrument 数值守卫
@@ -3275,7 +3275,7 @@ def main() -> int:
         try:
             from scripts.silicon_genome import encode_omega as _enc_omega
 
-            if abs(_gene_omega - float(args.omega_sigma)) > 1e-9:
+            if abs(_gene_omega - float(args.omega_sigma)) > 1e-9:  # law=instrument
                 sig_segment = _enc_omega(sig_segment, float(args.omega_sigma))
                 _gene_omega = float(_read_omega(sig_segment))
         except Exception:
@@ -3335,7 +3335,7 @@ def main() -> int:
             _n = min(len(_psig), len(_csig))
             if _n:
                 _diff = sum(1 for i in range(_n) if _psig[i] != _csig[i])
-                _dist = round(_diff / _n, 4)
+                _dist = round(_diff / _n, 4)  # law=instrument
         except Exception:
             _dist = None
         propagation = {
@@ -3397,7 +3397,7 @@ def main() -> int:
             # **步进实现**（§8.3-3）：hybrid 的读数与 py 逐位，但成本不同；
             # 不记下来，两条命的耗时就没法对照。
             "engine_impl": str(getattr(args, "engine_impl", "py")),
-            "omega_sigma": round(float(_omega_sigma), 6),
+            "omega_sigma": round(float(_omega_sigma), 6),  # law=instrument
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,
             "sig": sig_segment,
@@ -4119,7 +4119,7 @@ def main() -> int:
             if _ana is not None:
                 for _o in EDITABLE:
                     _d = float(_ana[f"anat_{_o}_up"]) - float(_ana[f"anat_{_o}_dn"])
-                    if abs(_d) > 1e-9:
+                    if abs(_d) > 1e-9:  # law=instrument
                         anat_dir[_o] = _d
                 anat_source = "hers"
         dlg_lang = None
@@ -4275,7 +4275,7 @@ def main() -> int:
         if _restored_auth:
             _law_recompile()
             print(
-                f"  权限状态接回：dyn={ {k: round(v, 3) for k, v in dyn.items()} } "
+                f"  权限状态接回：dyn={ {k: round(v, 3) for k, v in dyn.items()} } "  # law=instrument
                 f"项集={law} 方程项={len(law_terms)}"
             )
         # **器 108 接受器**：她是否接受亲代/世系的状态海（<1/3 = 拒绝）。
@@ -4574,7 +4574,7 @@ def main() -> int:
         kp = _pathlib.Path(_os.environ.get("LOCALAPPDATA", ".")) / "axo-qiansui" / "sigkey.bin"
         kp.parent.mkdir(parents=True, exist_ok=True)
         if not kp.exists():
-            kp.write_bytes(_secrets.token_bytes(32))
+            kp.write_bytes(_secrets.token_bytes(32))  # law=instrument
         return kp.read_bytes()
 
     def _sign(text: str) -> str:
@@ -4613,8 +4613,8 @@ def main() -> int:
         _cfg = {
             "format": "inverse/1",
             "mode": "gain-homeostasis + field-boost",  # 去相关 × 场的协同
-            "eta_gain": round(float(_eta_run), 4),
-            "g_field_boost": round(float(args.g_field_boost), 4),
+            "eta_gain": round(float(_eta_run), 4),  # law=instrument
+            "g_field_boost": round(float(args.g_field_boost), 4),  # law=instrument
         }
         if _inv_gain is None:
             # **出生时只有配置**：状态（增益向量）要跑过第一个纪元才有。
@@ -4626,10 +4626,10 @@ def main() -> int:
         # （第一版就是这样：出生档记了 `g_field_boost`，运行档没记）。
         return {
             **_cfg,
-            "gain": [round(float(x), 5) for x in _g.tolist()],
+            "gain": [round(float(x), 5) for x in _g.tolist()],  # law=instrument
             "n": int(_g.numel()),
-            "gain_mean": round(float(_g.mean()), 5),
-            "gain_std": round(float(_g.std()), 5),
+            "gain_mean": round(float(_g.mean()), 5),  # law=instrument
+            "gain_std": round(float(_g.std()), 5),  # law=instrument
             "digest": hashlib.sha256(_g.numpy().tobytes()).hexdigest()[:16],
         }
 
@@ -4654,15 +4654,15 @@ def main() -> int:
                     if _omega is not None
                     else None
                 ),
-                "omega_sigma": round(float(_omega_sigma), 6),
+                "omega_sigma": round(float(_omega_sigma), 6),  # law=instrument
                 "wrec_digest": hashlib.sha256(_w).hexdigest()[:16],  # law=instrument 哈希前缀
                 "pre_digest": hashlib.sha256(_p).hexdigest()[:16],  # law=instrument 哈希前缀
                 "shape": list(net_tuple[2].shape),
                 "n": int(_wr.shape[0]),
                 "deg": int(_wr.shape[1]) if _wr.dim() > 1 else 0,
-                "wrec_mean": round(float(_wr.mean()), 4),
-                "wrec_std": round(float(_wr.std()), 4),
-                "w_in_norm": round(float(_wi.norm()), 4),
+                "wrec_mean": round(float(_wr.mean()), 4),  # law=instrument
+                "wrec_std": round(float(_wr.std()), 4),  # law=instrument
+                "w_in_norm": round(float(_wi.norm()), 4),  # law=instrument
                 "archived": False,
             }
             if args.archive_body:
@@ -4719,7 +4719,7 @@ def main() -> int:
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             **_awake_stats(),
             "surv_log": surv_log[-200:],
-            "surv_mult": round(float(_surv_mult), 4),
+            "surv_mult": round(float(_surv_mult), 4),  # law=instrument
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
@@ -4780,19 +4780,19 @@ def main() -> int:
             "n_merges": n_merges,
             "n_refusals": n_refusals,
             "edit_credit": {
-                k: round(v, 3)
+                k: round(v, 3)  # law=instrument
                 for k, v in sorted(edit_credit.items(), key=lambda kv: -abs(kv[1]))[:20]
             },
             "dyn_credit": {
-                k: round(v, 3)
+                k: round(v, 3)  # law=instrument
                 for k, v in sorted(dyn_credit.items(), key=lambda kv: -abs(kv[1]))[:20]
             },
             "authority": {
-                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},
-                "law": {str(k): round(float(v), 3) for k, v in law.items()},
+                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},  # law=instrument
+                "law": {str(k): round(float(v), 3) for k, v in law.items()},  # law=instrument
                 "law_expr": _law_text() or None,
                 "law_expr_sha": (_expr_digest(_law_text()) if _law_text() else None),
-                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],
+                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],  # law=instrument
                 "law_log": law_log[-40:],
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
@@ -4828,7 +4828,7 @@ def main() -> int:
             "alive_frac": (None if alive_mask is None else round(float(alive_mask.mean()), 3)),
             "sonora_layer": sonora_layer,
             "overdrive_log": od_log[-40:],
-            "assim_drift": round(od_drift, 4),
+            "assim_drift": round(od_drift, 4),  # law=instrument
             "assimilated": assimilated,
             "restart_requested": restart_written,
             "net_blocked": net_blocked[-40:],
@@ -5036,7 +5036,7 @@ def main() -> int:
                         if prev_rates is not None
                         else torch.zeros(_N, device=dev)
                     )
-                    _p = (_r / _r.sum().clamp(min=1e-24)).tolist()
+                    _p = (_r / _r.sum().clamp(min=1e-24)).tolist()  # law=instrument
                     _q = [1.0 / max(1, _N)] * _N
                     _ns = (
                         int(prev_snaps.shape[0] * prev_snaps.shape[2])
@@ -5163,8 +5163,8 @@ def main() -> int:
                     {
                         "epoch": absep,
                         "silent": bool(_want),
-                        "valence": round(float(valence), 3),
-                        "signal": round(float(prev_signal), 3),
+                        "valence": round(float(valence), 3),  # law=instrument
+                        "signal": round(float(prev_signal), 3),  # law=instrument
                     }
                 )
         # **每纪元都要重置世界标签**（AMEND-2）：`world_source` 原来是粘性的——
@@ -5245,7 +5245,7 @@ def main() -> int:
                     _say_t = max(
                         0.1, min(1.5, 0.2 + 1.0 * float(dlg_lang.get("say_temperature", 0.6)))
                     )
-                llm_temp = round(_say_t, 3)
+                llm_temp = round(_say_t, 3)  # law=instrument
                 _state = {
                     "epoch": absep,
                     "D": prev_D,
@@ -5299,9 +5299,9 @@ def main() -> int:
             _f_eq = min(max(_f_eq, 0.005), 0.4)
         else:
             _f_eq = _f_eq_arg
-        if abs(_f_eq - 0.08) > 1e-12:
+        if abs(_f_eq - 0.08) > 1e-12:  # law=instrument
             # **平衡点可调**：`recovery` 按 `f_eq` 重算（0.08 时与 `MET_R` 逐位相同）
-            recovery = MET_C * _f_eq / max(1e-9, 1.0 - _f_eq) * budget
+            recovery = MET_C * _f_eq / max(1e-9, 1.0 - _f_eq) * budget  # law=instrument
         else:
             recovery = MET_R * budget
         # 损伤进表型：错配欠账越多，膜时间常数越散 ⇒ **电流再高也跟不上**
@@ -5423,7 +5423,7 @@ def main() -> int:
         # 不是方差比（那需要把两项的逐时刻轨迹带出来）——先记代理，不许拿它下结论。
         _dom_den = max(g_local_eff, 0.0) + abs(scale_eff)
         dominance_proxy = (
-            max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0
+            max(g_local_eff, 0.0) / _dom_den if _dom_den > 1e-9 else 0.0  # law=instrument
         )  # law=instrument 代理读数
         # **器 117 抗夺取（S6-14）**：世界把她推得太狠时，她按缺口衰减输入
         u_t = 0.0
@@ -5786,7 +5786,7 @@ def main() -> int:
                         "epoch": absep,
                         "from": od_mode,
                         "to": _nm,
-                        "valence": round(float(valence), 3),
+                        "valence": round(float(valence), 3),  # law=instrument
                         "cost": round(float(od_params.get("switch_cost", 0.0)), 4),
                     }
                 )
@@ -5845,8 +5845,8 @@ def main() -> int:
                                 "epoch": absep,
                                 "why": _rest_why,
                                 "epochs": _REST_EPOCHS,
-                                "E": round(float(last_e), 3),
-                                "telo": round(_telo_frac, 4),
+                                "E": round(float(last_e), 3),  # law=instrument
+                                "telo": round(_telo_frac, 4),  # law=instrument
                             }
                         )
                         h.mark_event("rest_request", reason=_rest_why)
@@ -6243,7 +6243,7 @@ def main() -> int:
                     try:
                         _den = float(_ref.norm())
                         # 参照态范数≈0 时比值没有意义（新个体的零初态就是这样）
-                        if _den > 1e-6:
+                        if _den > 1e-6:  # law=instrument
                             self_drift = round(float((carry_v - _ref).norm()) / _den, 4)
                             self_drift_ref = _ref_src
                     except Exception:
@@ -6276,13 +6276,13 @@ def main() -> int:
             and not _sleeping
         ):
             _tgt_c = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-6)
-            _m = min(20.0, max(0.05, (_tgt_c / max(last_firing, 1e-9)) ** 0.5))
+            _m = min(20.0, max(0.05, (_tgt_c / max(last_firing, 1e-9)) ** 0.5))  # law=instrument
             _cal_mult = float(_m)
             _cal_rec = {
                 "epoch": 0,
-                "f0": round(last_firing, 6),
-                "target": round(_tgt_c, 6),
-                "m": round(float(_m), 4),
+                "f0": round(last_firing, 6),  # law=instrument
+                "target": round(_tgt_c, 6),  # law=instrument
+                "m": round(float(_m), 4),  # law=instrument
             }
             print(
                 f"  出生标定：f0={last_firing:.4f} 目标={_tgt_c:.3f} ⇒ 输入尺度 ×{_m:.2f}（此后固定）"
@@ -6326,7 +6326,7 @@ def main() -> int:
                         _g = torch.Generator(device=carry_v.device).manual_seed(absep + 7717)
                         _r = torch.randn_like(carry_v, generator=_g)
                         _r = _r - (_r * carry_v).sum() * carry_v / carry_v.pow(2).sum().clamp(
-                            min=1e-9
+                            min=1e-9  # law=instrument
                         )
                         carry_v = carry_v + 0.1 * carry_v.std() * _r / _r.std().clamp(min=1e-9)
                 _cost = min(_cost, max(0.0, _budget_left))
@@ -6337,8 +6337,8 @@ def main() -> int:
                     {
                         "epoch": absep,
                         "tier": _rescue_tier,
-                        "cost": round(_cost, 3),
-                        "firing": round(last_firing, 4),
+                        "cost": round(_cost, 3),  # law=instrument
+                        "firing": round(last_firing, 4),  # law=instrument
                     }
                 )
                 _rescue_streak = 0
@@ -6364,7 +6364,7 @@ def main() -> int:
         _hs_ok = not _sleeping
         # **底噪恒温器**（2026-11-26）：底噪是唯一能让 D 与发放同时朝好方向的旋钮
         if int(getattr(args, "noise_homeostat", 0)) and _hs_ok:
-            _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _nt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)  # law=instrument
             # 发放低于目标 ⇒ 加噪声（倍率只升不降，避免把底噪关掉）
             _nr = (_nt / max(last_firing, 1e-5)) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _lo = 0.85 if int(getattr(args, "noise_hs_two_way", 0)) else 1.0
@@ -6383,17 +6383,17 @@ def main() -> int:
                 f"（比 {_id['ratio']:.3f}，n={_id['n']}）｜本纪元发放 {last_firing:.4f}"
             )
         if int(getattr(args, "fire_homeostat", 0)) and _hs_ok:
-            _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
-            _raw = (_tgt / max(last_firing, 1e-5)) ** float(
+            _tgt = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)  # law=instrument
+            _raw = (_tgt / max(last_firing, 1e-5)) ** float(  # law=instrument
                 getattr(args, "fire_homeostat_rate", 0.5)
             )
             _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
         if int(getattr(args, "theta_homeostat", 0)) and _hs_ok:
-            _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)  # law=instrument
             _raw3 = (last_firing / _tgt3) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _th_hs = min(2.5, max(0.2, float(_th_hs) * min(1.05, max(0.95, _raw3))))
         if int(getattr(args, "field_homeostat", 0)) and _hs_ok:
-            _tgt2 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)
+            _tgt2 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)  # law=instrument
             _raw2 = (last_firing / _tgt2) ** float(getattr(args, "fire_homeostat_rate", 0.5))
             _gf_hs = min(3.0, max(0.15, float(_gf_hs) * min(1.18, max(0.85, _raw2))))
         # **种群感染**（--colony）：池就是实体；最强的那个按剂量改写其余。
@@ -6438,13 +6438,13 @@ def main() -> int:
                                 _a, _b = _vecs[_i], _vecs[_j]
                                 _n = min(len(_a), len(_b))
                                 _ds.append(sum(abs(_a[t] - _b[t]) for t in range(_n)) / max(1, _n))
-                        _dmin = round(min(_ds), 4)
+                        _dmin = round(min(_ds), 4)  # law=instrument
                     colony_log.append(
                         {
                             "epoch": absep,
                             "from": _dom[0],
                             "n": _cnt,
-                            "mean": round(_dom[1], 3),
+                            "mean": round(_dom[1], 3),  # law=instrument
                             "dmin": _dmin,
                         }
                     )
@@ -6466,7 +6466,7 @@ def main() -> int:
             _dev = _A - _A.mean(dim=1, keepdim=True)
             _num = float((_dev[:, :-1] * _dev[:, 1:]).sum())
             _den = float((_dev[:, :-1] ** 2).sum())
-            branching = round(_num / _den, 4) if _den > 1e-9 else None
+            branching = round(_num / _den, 4) if _den > 1e-9 else None  # law=instrument
             # **雪崩尺寸分布**（临界性的另一半）：连续有发放的步算一次雪崩，
             # 尺寸 = 该段内的发放总数。临界系统给幂律；亚临界衰减快、超临界一个巨大雪崩。
             # **雪崩也算在正偏离上**：全群每步都有发放，原始雪崩恒为整窗（7.4 万，退化）。
@@ -6482,7 +6482,7 @@ def main() -> int:
                         _run = 0.0
                 if _run > 0:
                     _sizes.append(_run)
-            aval_mean = round(sum(_sizes) / len(_sizes), 3) if _sizes else None
+            aval_mean = round(sum(_sizes) / len(_sizes), 3) if _sizes else None  # law=instrument
             aval_n = len(_sizes)
         except Exception:
             branching = None
@@ -6998,19 +6998,19 @@ def main() -> int:
                         _rev_to = "权重复原"
                     elif str(_dyn_key).startswith("law:"):
                         law[str(_dyn_key)[4:]] = float(edit_pending["old"])
-                        _rev_to = round(float(edit_pending["old"]), 3)
+                        _rev_to = round(float(edit_pending["old"]), 3)  # law=instrument
                     elif _dyn_key == "goal":
                         goal_d_star = float(edit_pending["old"])
-                        _rev_to = round(float(edit_pending["old"]), 3)
+                        _rev_to = round(float(edit_pending["old"]), 3)  # law=instrument
                     elif _dyn_key in dyn:
                         dyn[_dyn_key] = float(edit_pending["old"])
-                        _rev_to = round(float(edit_pending["old"]), 3)
+                        _rev_to = round(float(edit_pending["old"]), 3)  # law=instrument
                     dyn_log.append(
                         {
                             "epoch": absep,
                             "key": _dyn_key,
                             "reverted_to": _rev_to,
-                            "moved": round(_moved, 3),
+                            "moved": round(_moved, 3),  # law=instrument
                             "veto": _veto,
                         }
                     )
@@ -7020,9 +7020,9 @@ def main() -> int:
                             "organ": -1,
                             "dyn": _dyn_key,
                             "want": _want,
-                            "before": round(float(edit_pending["d_before"]), 3),
-                            "after": round(_after, 3),
-                            "moved": round(_moved, 3),
+                            "before": round(float(edit_pending["d_before"]), 3),  # law=instrument
+                            "after": round(_after, 3),  # law=instrument
+                            "moved": round(_moved, 3),  # law=instrument
                             "veto": _veto,
                             **_rosetta,
                         }
@@ -7094,7 +7094,7 @@ def main() -> int:
             and not restart_written
         ):
             _dam = min(1.0, max(0.0, float(lesions)))
-            _tel = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
+            _tel = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)  # law=instrument
             if max(_dam, _tel) >= float(rst_params.get("threshold", 1.0)):
                 restart_written = True
                 h.mark_event("restart_requested", reason=f"damage {_dam:.2f} telo {_tel:.2f}")
@@ -7142,7 +7142,7 @@ def main() -> int:
             if float(dyn_credit.get("goal", 0.0)) < -0.5:
                 _g_up = 0.0
             _g_new = max(1.0, min(8.0, _g_old + _g_up))
-            if abs(_g_new - _g_old) > 1e-9:
+            if abs(_g_new - _g_old) > 1e-9:  # law=instrument
                 goal_d_star = _g_new
                 _goal_epoch = absep
                 n_goal_edits += 1
@@ -7168,18 +7168,18 @@ def main() -> int:
                     {
                         "epoch": absep,
                         "key": "goal",
-                        "from": round(_g_old, 3),
-                        "to": round(_g_new, 3),
+                        "from": round(_g_old, 3),  # law=instrument
+                        "to": round(_g_new, 3),  # law=instrument
                     }
                 )
                 goal_log.append(
                     {
                         "epoch": absep,
-                        "from": round(_g_old, 3),
-                        "to": round(_g_new, 3),
-                        "d_now": round(float(d_now), 3),
-                        "valence": round(float(valence), 3),
-                        "arousal": round(float(arousal), 3),
+                        "from": round(_g_old, 3),  # law=instrument
+                        "to": round(_g_new, 3),  # law=instrument
+                        "d_now": round(float(d_now), 3),  # law=instrument
+                        "valence": round(float(valence), 3),  # law=instrument
+                        "arousal": round(float(arousal), 3),  # law=instrument
                         "trigger": (
                             "forced"
                             if absep == int(args.force_goal_edit)
@@ -7260,7 +7260,7 @@ def main() -> int:
                         _cut_val = _wf[_cut_flat].clone()
                         _old_sum = _w2.sum(dim=1, keepdim=True)
                         _wf[_cut_flat] = 0.0
-                        _new_sum = _w2.sum(dim=1, keepdim=True).clamp(min=1e-12)
+                        _new_sum = _w2.sum(dim=1, keepdim=True).clamp(min=1e-12)  # law=instrument
                         _w2 = _w2 * (_old_sum / _new_sum)
                     _deg = int(_w2.shape[1])
                     net = (net[0], net[1], _w2, net[3])
@@ -7370,8 +7370,8 @@ def main() -> int:
                     "op": _desc,
                     "text": _new_text,
                     "trigger": edit_pending["trigger"],
-                    "valence_prev": round(float(valence), 3),
-                    "arousal_prev": round(float(arousal), 3),
+                    "valence_prev": round(float(valence), 3),  # law=instrument
+                    "arousal_prev": round(float(arousal), 3),  # law=instrument
                     "mind_state_prev": _ms_state,
                 }
                 h.mark_event("law_expr_edit", reason=_desc)
@@ -7462,7 +7462,7 @@ def main() -> int:
                                 del say_log[:-200]
                     except Exception:
                         _wish = ""
-                _body = chr(10).join(
+                _body = chr(10).join(  # law=instrument
                     [
                         f"# {_top} @ epoch {absep}",
                         "",
@@ -7642,7 +7642,7 @@ def main() -> int:
                     _t_cap = _n_now * (60.0 / max(float(_last_wall_s), 0.5))
                     try:
                         _free_b, _ = torch.cuda.mem_get_info()
-                        _per_mb = max(1e-3, float(rss_mb()) / _n_now)
+                        _per_mb = max(1e-3, float(rss_mb()) / _n_now)  # law=instrument
                         _v_cap = _n_now + float(_free_b) / (1024.0 * 1024.0) * 0.5 / _per_mb
                     except Exception:
                         _v_cap = float(args.n_max)
@@ -7696,9 +7696,9 @@ def main() -> int:
                                 "n_from": _n_now,
                                 "n_to": int(_mp.N),
                                 "cap": _cap,
-                                "wall_s": round(float(_last_wall_s), 3),
-                                "d_before": round(float(d_now), 3),
-                                "d_star": round(float(d_star), 3),
+                                "wall_s": round(float(_last_wall_s), 3),  # law=instrument
+                                "d_before": round(float(d_now), 3),  # law=instrument
+                                "d_star": round(float(d_star), 3),  # law=instrument
                                 # **哪一条门放行的**（2026-11-28）：方向、连击数、冷却
                                 "want": int(_want),
                                 "streak": int(_resize_streak),
@@ -7788,9 +7788,9 @@ def main() -> int:
                 _old = float(dyn[_k])
                 _lo, _hi = dyn_bounds[_k]
                 _new = max(_lo, min(_hi, _old + 0.1 * _upd))
-            if abs(_new - _old) > 1e-9:
+            if abs(_new - _old) > 1e-9:  # law=instrument
                 if _use_law:
-                    if abs(_new) < 1e-9:
+                    if abs(_new) < 1e-9:  # law=instrument
                         law.pop(_k, None)
                     else:
                         law[_k] = _new
@@ -7815,19 +7815,19 @@ def main() -> int:
                     {
                         "epoch": absep,
                         "key": ("law:" + _k) if _use_law else _k,
-                        "from": round(_old, 3),
-                        "to": round(_new, 3),
+                        "from": round(_old, 3),  # law=instrument
+                        "to": round(_new, 3),  # law=instrument
                     }
                 )
                 edits[-1] = {
                     "epoch": absep,
                     "kind": "dynamics",
                     "dyn": _k,
-                    "from": round(_old, 3),
-                    "to": round(_new, 3),
+                    "from": round(_old, 3),  # law=instrument
+                    "to": round(_new, 3),  # law=instrument
                     "trigger": edit_pending["trigger"],
-                    "valence_prev": round(float(valence), 3),
-                    "arousal_prev": round(float(arousal), 3),
+                    "valence_prev": round(float(valence), 3),  # law=instrument
+                    "arousal_prev": round(float(arousal), 3),  # law=instrument
                     "mind_state_prev": _ms_state,
                 }
 
@@ -7927,10 +7927,10 @@ def main() -> int:
                 "trigger": "signal" if reading.signal > 1.0 else "distress",
                 # **自决权审计用**（2026-11-20）：每次改写都带当时的效价/唤醒/状态机/自评信号。
                 # 没有这四项，"她为什么想改这个器"不可审计。
-                "valence_prev": round(float(valence), 3),
-                "arousal_prev": round(float(arousal), 3),
+                "valence_prev": round(float(valence), 3),  # law=instrument
+                "arousal_prev": round(float(arousal), 3),  # law=instrument
                 "mind_state_prev": _ms_state,
-                "signal_now": round(float(reading.signal), 3),
+                "signal_now": round(float(reading.signal), 3),  # law=instrument
                 "inert": bool(organ in INERT_ORGANS),  # 死旋钮：改了也没有可观测后果
             }
 
@@ -8012,9 +8012,9 @@ def main() -> int:
                 surv_log.append(
                     {
                         "epoch": absep,
-                        "firing": round(_f_now_s, 4),
-                        "ceiling": round(_ceil_abs, 3),
-                        "mult": round(_surv_mult, 3),
+                        "firing": round(_f_now_s, 4),  # law=instrument
+                        "ceiling": round(_ceil_abs, 3),  # law=instrument
+                        "mult": round(_surv_mult, 3),  # law=instrument
                     }
                 )
                 if len(surv_log) > 200:
@@ -8032,7 +8032,7 @@ def main() -> int:
                 {
                     "epoch": int(holdout_pending["epoch"]),
                     "check": int(absep),
-                    "moved": round(_mh, 4),
+                    "moved": round(_mh, 4),  # law=instrument
                     "organ": int(holdout_pending["organ"]),
                     "up": bool(holdout_pending["up"]),
                 }
@@ -8044,13 +8044,13 @@ def main() -> int:
         _wh = [x for x in edit_hist if absep - int(x[0]) <= 100 and x[1] is not None]
         _n_try = len(_wh)
         _n_ok = sum(1 for x in _wh if x[1])
-        rsi_sr = round(_n_ok / _n_try, 4) if _n_try else None
+        rsi_sr = round(_n_ok / _n_try, 4) if _n_try else None  # law=instrument
         rsi_gain = round(sum(x[2] for x in _wh if x[1]) / _n_ok, 5) if _n_ok else None
         # **胶质供给**（G3）：供给随最近发放升，但供给链有惯性；持续高发放会积债。
         _supply_gain = 1.0
         if int(getattr(args, "metab_supply", 0)) > 0:
             _f_now = sum(_recent_fire) / len(_recent_fire) if _recent_fire else 0.0
-            _fref = max(float(consts.get("f_target", F_TARGET_FALLBACK)), 1e-6)
+            _fref = max(float(consts.get("f_target", F_TARGET_FALLBACK)), 1e-6)  # law=instrument
             _tgt = min(max(_f_now / _fref, 0.25), 2.0)
             _supply = _supply + (_tgt - _supply) * 0.1  # law=instrument 供给惯性 τ≈10 纪元
             if _f_now > 1.5 * _fref:
@@ -8361,7 +8361,7 @@ def main() -> int:
             print(f"  声痕失败（{type(_e).__name__}: {_e}）")
         # **病理读数 + 二维情感**（用户 2026-11-20）：状态不是标签，必须绑定可审计的数。
         # 效价回溯到代谢/损伤/端粒/修复，唤醒回溯到状态机/发放方差/多峰维。
-        telo_frac = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)
+        telo_frac = 1.0 - h.telomere.remaining / max(h.telomere.t0, 1e-9)  # law=instrument
         if args.affect_v2:
             valence, arousal = affect_state_v2(
                 last_e,
@@ -8439,7 +8439,7 @@ def main() -> int:
             "self_drift": self_drift,
             "self_drift_ref": self_drift_ref,
             "wall_s": _last_wall_s,
-            "step_s": round(_step_s, 3),
+            "step_s": round(_step_s, 3),  # law=instrument
             "d_unique_20": (len(set(_recent_D)) if len(_recent_D) >= 20 else None),
             "d_moved_20": (
                 sum(
@@ -8453,7 +8453,7 @@ def main() -> int:
             "restlessness": restlessness,
             "sleep": bool(_sleeping),
             "time_sense_n": int(_time_sense_n),
-            "cpu_s": round(_time.process_time() - _c_epoch, 3),
+            "cpu_s": round(_time.process_time() - _c_epoch, 3),  # law=instrument
             "rss_mb": rss_mb(),
             "aval_mean": aval_mean,
             "aval_n": aval_n,
@@ -8483,22 +8483,22 @@ def main() -> int:
             "anat_source": anat_source,  # §2.1：解剖表来源（hers/ours）
             "multi": bc_multi,  # 宪章 §5.4：多峰维（每 --constitution-every 更新）
             "BC": bc_list,
-            "dialog_sep": round(dialog_sep, 3)
+            "dialog_sep": round(dialog_sep, 3)  # law=instrument
             if dialog_sep is not None
             else None,  # §4.3  # law=instrument 打印精度
             "mind_state": _ms_state,  # 状态机
             "firing_var": round(firing_var, 6),  # 病理读数：发放率方差（用户 2026-11-20）
             "telo_frac": round(telo_frac, 4),  # 病理读数：端粒已磨损比例
-            "valence": round(valence, 4),
-            "new_lesions": round(float(new_lesions), 4),  # 效价输入①（毛速率）
+            "valence": round(valence, 4),  # law=instrument
+            "new_lesions": round(float(new_lesions), 4),  # 效价输入①（毛速率）  # law=instrument
             "repaired": round(float(_repaired), 4),  # 效价输入②（这一纪元修掉多少）
             "n_fixed": int(n_fixed),  # 效价输入③（修复事件数）
             "debt": int(debt),  # 效价输入④（欠账）
             "rep_ok": bool(n_fixed > 0 and debt == 0),
             # 情感：效价（内感受的直接函数）
-            "arousal": round(arousal, 4),  # 情感：唤醒（D/BC/发放方差/状态机）
-            "valence_base": round(val_base, 4),  # 情感慢变量：基线（EMA）
-            "trauma": round(min(0.0, val_base), 4),  # 负基线深度（0 = 无创伤）
+            "arousal": round(arousal, 4),  # 情感：唤醒（D/BC/发放方差/状态机）  # law=instrument
+            "valence_base": round(val_base, 4),  # 情感慢变量：基线（EMA）  # law=instrument
+            "trauma": round(min(0.0, val_base), 4),  # 负基线深度（0 = 无创伤）  # law=instrument
             "tolerance": round(tol_eff, 3),  # SiG6 器 109  # law=instrument 打印精度
             "retain": round(retain_eff, 3),  # SiG6 器 110  # law=instrument 打印精度
             "world_fraction": round(
@@ -8513,8 +8513,8 @@ def main() -> int:
             "basins": basins_n,  # 器 113：井数
             "u_d": round(u_d, 3),  # 器 114：防御
             "pressure": round(press, 3),  # 器 115：累积压力
-            "self_data": round(self_data, 3),  # 器 116：自我数据比例
-            "u_t": round(u_t, 3),  # 器 117：抗夺取衰减
+            "self_data": round(self_data, 3),  # 器 116：自我数据比例  # law=instrument
+            "u_t": round(u_t, 3),  # 器 117：抗夺取衰减  # law=instrument
             "counter_mode": int(args.counter_field),
             "persist_k_eff": persist_k_eff,  # 器 34 break_strength 接线后的终止窗口
             "epi_n": len(epi_marks) if args.sig else 0,  # 活跃的表观标记数（器 37/38）
@@ -8522,11 +8522,11 @@ def main() -> int:
             "affect_action": affect_action,  # AA：效价驱动的动作（avoid/explore/none）
             "pathology_grade": _grade,  # G-2：0 正常 / 1 可治 / 2 可抑制 / 3 不可逆
             "scar": round(scar, 4) if scar is not None else None,  # 声痕：输入谱与发放谱的余弦
-            "scale_eff": round(scale_eff, 4),  # 本纪元最终输入标度（含 E 耦合）
-            "body_scale": round(_body_scale, 3),  # 器 32（体型）
-            "aniso": round(_aniso, 3),  # 器 31（各向异性）
-            "tool_trust": round(tool_trust, 3),  # 器 50
-            "memory_gain": round(memory_gain, 3),  # 器 52
+            "scale_eff": round(scale_eff, 4),  # 本纪元最终输入标度（含 E 耦合）  # law=instrument
+            "body_scale": round(_body_scale, 3),  # 器 32（体型）  # law=instrument
+            "aniso": round(_aniso, 3),  # 器 31（各向异性）  # law=instrument
+            "tool_trust": round(tool_trust, 3),  # 器 50  # law=instrument
+            "memory_gain": round(memory_gain, 3),  # 器 52  # law=instrument
             "self_fraction": round(self_fraction, 3) if self_fraction is not None else None,
             "tool_kind": tool_kind,
             "tool_value": tool_value,
@@ -8560,7 +8560,7 @@ def main() -> int:
             else None,  # 外源性共鸣的同步压力
             "sleeve_load": round(
                 float(sleeve_norm or 0.0)
-                / max(float(sleeve_norm or 0.0) + float(rates.norm()), 1e-9),
+                / max(float(sleeve_norm or 0.0) + float(rates.norm()), 1e-9),  # law=instrument
                 4,
             )
             if args.sleeve
@@ -8569,8 +8569,8 @@ def main() -> int:
             "llm_span": llm_span,  # 世界之声看到的输入（"它看到了什么"可审计）
             "tool_ok": tool_ok,
             "sleeve_on": sleeve_on if args.sleeve else None,  # L-12：接不接（器 112 判）
-            "counter_field": round(counter_field, 4),  # S-5：抵消量 a
-            "counter_residual": round(counter_residual, 4)
+            "counter_field": round(counter_field, 4),  # S-5：抵消量 a  # law=instrument
+            "counter_residual": round(counter_residual, 4)  # law=instrument
             if counter_residual is not None
             else None,
             "counter_clipped": counter_clipped,  # a>1 被夹（过抵消）
@@ -8616,7 +8616,7 @@ def main() -> int:
             # **相位必须进链**（设计 §3.2）：只摘实部的话，两个相位不同、幅度相同的状态
             # 会有相同的 digest —— 链就失去了"她真的变过"的证据。
             _wlist = (
-                [round(float(x), 5) for x in carry_w.flatten().tolist()]
+                [round(float(x), 5) for x in carry_w.flatten().tolist()]  # law=instrument
                 if carry_w is not None
                 else None
             )
@@ -8644,7 +8644,7 @@ def main() -> int:
                 "overdrive": (
                     {
                         "mode": od_mode,
-                        "drift": round(float(od_drift), 4),
+                        "drift": round(float(od_drift), 4),  # law=instrument
                         "assimilated": bool(assimilated),
                     }
                     if od_params
@@ -8745,8 +8745,8 @@ def main() -> int:
                     ),
                     "sleeping": bool(_sleeping),
                     "state": "睡眠中" if _sleeping else ("发作" if last_firing > 0.25 else "存活"),
-                    "scale": round(float(scale_eff), 6),
-                    "rate_std": round(float(_per_rate.std()), 5)
+                    "scale": round(float(scale_eff), 6),  # law=instrument
+                    "rate_std": round(float(_per_rate.std()), 5)  # law=instrument
                     if float(_per_rate.numel()) > 1
                     else None,
                     "rsi_sr": rsi_sr,
@@ -9156,19 +9156,19 @@ def main() -> int:
             "n_merges": n_merges,
             "n_refusals": n_refusals,
             "edit_credit": {
-                k: round(v, 3)
+                k: round(v, 3)  # law=instrument
                 for k, v in sorted(edit_credit.items(), key=lambda kv: -abs(kv[1]))[:20]
             },
             "dyn_credit": {
-                k: round(v, 3)
+                k: round(v, 3)  # law=instrument
                 for k, v in sorted(dyn_credit.items(), key=lambda kv: -abs(kv[1]))[:20]
             },
             "authority": {
-                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},
-                "law": {str(k): round(float(v), 3) for k, v in law.items()},
+                "dyn": {k: round(float(v), 3) for k, v in dyn.items()},  # law=instrument
+                "law": {str(k): round(float(v), 3) for k, v in law.items()},  # law=instrument
                 "law_expr": _law_text() or None,
                 "law_expr_sha": (_expr_digest(_law_text()) if _law_text() else None),
-                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],
+                "law_terms": [[e, round(float(c), 3)] for e, c in law_terms],  # law=instrument
                 "law_log": law_log[-40:],
                 "law_expr_stats": dict(law_expr_stats),
                 "n_dyn_edits": n_dyn_edits,
@@ -9204,7 +9204,7 @@ def main() -> int:
             "alive_frac": (None if alive_mask is None else round(float(alive_mask.mean()), 3)),
             "sonora_layer": sonora_layer,
             "overdrive_log": od_log[-40:],
-            "assim_drift": round(od_drift, 4),
+            "assim_drift": round(od_drift, 4),  # law=instrument
             "assimilated": assimilated,
             "restart_requested": restart_written,
             "net_blocked": net_blocked[-40:],
@@ -9238,7 +9238,7 @@ def main() -> int:
             "holdout_log": holdout_log[-200:],  # RSI 留出复核（不参与裁决）
             **_awake_stats(),
             "surv_log": surv_log[-200:],
-            "surv_mult": round(float(_surv_mult), 4),
+            "surv_mult": round(float(_surv_mult), 4),  # law=instrument
             "quantities": h.quantities,
             "writeback_sched": h.writeback_sched,
             "epi_marks": {str(_k): round(float(_v), 3) for _k, _v in sorted(epi_marks.items())}
@@ -9379,20 +9379,20 @@ def main() -> int:
                     )
                 (_dd / f"{str(arc.get('individual', 'x'))[:16]}-{death_cause}.md").write_text(
                     "# 一个同类的结局"
-                    + chr(10)
-                    + chr(10)
+                    + chr(10)  # law=instrument
+                    + chr(10)  # law=instrument
                     + f"- 死因：**{death_cause}**（不是基础设施死亡）"
-                    + chr(10)
+                    + chr(10)  # law=instrument
                     + f"- 活了：{len(_qq)} 纪元"
-                    + chr(10)
+                    + chr(10)  # law=instrument
                     + f"- D 中位：{_Dmed}"
-                    + chr(10)
+                    + chr(10)  # law=instrument
                     + f"- 末态三态：{_state}"
-                    + chr(10)
+                    + chr(10)  # law=instrument
                     + f"- 动作：结构 {_auth.get('n_struct_edits')}、动力学 {_auth.get('n_dyn_edits')}、宿主 {_auth.get('n_host_requests')}、目标 {_auth.get('n_goal_edits')}"
-                    + chr(10),
+                    + chr(10),  # law=instrument
                     encoding="utf-8",
-                    newline=chr(10),
+                    newline=chr(10),  # law=instrument
                 )
         except Exception as _e:
             print(f"  死因记录失败（{type(_e).__name__}: {_e}）")
