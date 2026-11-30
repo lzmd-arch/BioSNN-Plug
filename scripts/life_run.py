@@ -895,13 +895,17 @@ def _hybrid_epoch(
     t_sp = int(sp.shape[1])
     rates = torch.zeros((b, n), dtype=torch.float32)
     if t_sp > 0:
-        tail = sp[:, max(0, t_sp - T_LATE) :].astype(np.float32)
-        rates = torch.from_numpy(tail.sum(axis=1, dtype=np.float32)).reshape(b, n) / float(T_LATE)
+        # **整数求和**（2026-11-30）：`z` 只有 0/1、总数 ≤ t_spont < 2²⁴ ⇒
+        # `uint32` 求和再转 f32，与"先转 f32 再逐项加"**逐位相同**，
+        # 但省掉一块 `b*n × T_LATE` 的临时浮点数组（实测 1.33 → 0.39 ms）。
+        tail = sp[:, max(0, t_sp - T_LATE) :].sum(axis=1, dtype=np.uint32)
+        rates = torch.from_numpy(tail.astype(np.float32)).reshape(b, n) / float(T_LATE)
     early_steps = min(int(record_len), t_sp)
     early = torch.zeros((b, n), dtype=torch.float32)
     if early_steps > 0:
-        e = sp[:, :early_steps].astype(np.float32)
-        early = torch.from_numpy(e.sum(axis=1, dtype=np.float32)).reshape(b, n) / float(
+        # 同上：这一段是 `record_len`（默认 512）宽，浮点临时数组最大
+        e = sp[:, :early_steps].sum(axis=1, dtype=np.uint32)
+        early = torch.from_numpy(e.astype(np.float32)).reshape(b, n) / float(
             max(int(record_len), 1)
         )
     keep = min(int(record_len), t_sp)
