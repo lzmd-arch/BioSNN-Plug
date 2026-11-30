@@ -33,8 +33,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.audit_lawfulness import (
+    BASELINE_PATH,
     LAYER,
-    load_baseline,
     new_unowned,
     offenders,
     summary,
@@ -63,12 +63,19 @@ from scripts.audit_lawfulness import (
 #: - 2026-12-01 **A 批次 2d**（`main()` 再 64 个逐条判；另把 21 条超长的 `ap.add_argument` 拆行标注）：**172**。
 #: - 2026-12-01 **A 批次 2e**（`main()` 剩下 75 个短行一次判完，41 仪器 / 34 速率）：**214**。
 #: - 2026-12-01 **A 批次 2f**（剩 94 个全是超长行，改用上方独行注释）：**222**。
-RATE_BUDGET = 222
+#: - 2026-12-01 **A 批次 2g 收尾**：四个文件的未归属清零，**存量基线文件变空**；
+#:   真实 rate 在 236 —— 这才是「我们拍的常数」的实际规模，棘轮从这儿重新起算。
+RATE_BUDGET = 236
 
 
 def test_baseline_exists() -> None:
-    """基线文件必须在。缺了它棘轮就退化成"永远通过"。"""
-    assert load_baseline(), "缺少存量基线：跑 `python scripts/audit_lawfulness.py --rebaseline`"
+    """基线**文件**必须在——内容可以是空的，存量还清之后它本来就该是空的。
+
+    要防的是"有人把文件删了让比对无处可依"，不是"文件里还有没有欠账"。
+    """
+    assert BASELINE_PATH.exists(), (
+        f"缺少 {BASELINE_PATH.name}：跑 `python scripts/audit_lawfulness.py --rebaseline`"
+    )
 
 
 def test_no_new_unowned_numbers() -> None:
