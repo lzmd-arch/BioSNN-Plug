@@ -5864,10 +5864,10 @@ def main() -> int:
             # 判据见 `scripts/gpu_law_parity.py`：恒零律 18 条、函数逐位 54 点、
             # 以及 10 条真实律与 CUDA 上 `run_spont` 的发放逐位相同。
             # 字典式律项能不能进内核（五个固定项，顺序敏感 ⇒ 按 dict 次序传）
+            # **`tanh`/`drive2` 不能进 GPU 内核**（2026-11-30）：CUDA 的 `tanhf` 与 CPU 的
+            # 不是同一实现，实测 16% 的输入差 1–2 ulp；`sq`/`cub`/`bias` 只有乘加，0 ulp。
             _law_dict_ok = (
-                bool(law)
-                and all(k in ("tanh", "sq", "cub", "drive2", "bias") for k in law)
-                and len(law) <= 8
+                bool(law) and all(k in ("sq", "cub", "bias") for k in law) and len(law) <= 8
             )
             _law_prog = None
             if law_expr_fn is not None:

@@ -273,6 +273,12 @@ def _reject(net, hist, cfg) -> str:
         return "law 里有内核不认识的项"
     if len(_known) > 8:
         return f"law 项数 {len(_known)} > 8（K 里只有 8 格）"
+    # **`tanh` 项进不了 GPU**（2026-11-30）：CUDA 的 `tanhf` 与 CPU（Rust 的
+    # `f32::tanh`）不是同一个实现——实测 16% 的输入差 1–2 ulp，律里一旦有它，
+    # 24 步之后 `v` 就差到 180 ulp（`tanh` 项）/ 55 ulp（`drive2` 是 `tanh(c)**2`）。
+    # `sq` / `cub` / `bias` 只有乘加，实测 **0 ulp**，可以进。
+    if any(t in ("tanh", "drive2") for t in _known):
+        return "law 含 tanh（CUDA 与 CPU 的 tanhf 不是同一实现，无法逐位）"
     _lp = cfg.get("law_prog")
     if _lp is not None:
         # **内核侧的解释器已写好，但还没有对拍仪器**（参考侧只能用 `run_spont`：
