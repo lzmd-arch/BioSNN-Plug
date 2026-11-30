@@ -424,7 +424,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 上一行的逐池计数（`g_cnt` 的一格）。b ≤ 8、nk ≤ 32 ⇒ 最多 272 个 int。
     // **必须走共享**：线程 0 若直接从全局串行读 b*nk 格，每格各等一整个 L2 延迟
     // （b=8、nk=4 实测多花 ~1 µs）；并行搬进来之后它只读 LDS。
-    __shared__ int s_gcnt[272];
+    // （`s_gcnt` 已删：相位 A 直接按 `cur ^ 1` 去全局读那 b×(nk+2) 个 int，
+    // 少一次「搬进共享 + 一道屏障」的往返。）
     // 卷积的源（z 的 f32 版）搬到共享内存：32 宽的环面上，同一条 warp 的 32 条 lane
     // 在同一抽头上读的是 32 个**连续且互不同余**的地址 ⇒ 无 bank 冲突，且不再挤 L1。
     // **双缓冲**：卷积读 `cur`、神经元写 `nxt` ⇒ 两个相位可以并成一个（见下面的注释）
@@ -500,15 +501,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         }
         __syncthreads();
     }
+    // **初始计数写进 slot 1**（第 0 步的 `cur ^ 1`）：相位 A 直接按 `cur ^ 1` 去全局读，
+    // 不再需要第三格，也不再需要把整份计数搬进共享。
     if (i == 0) {
-        const int cb0 = (2 * k.b + bb) * (k.nk + 2);
+        const int cb0 = (1 * k.b + bb) * (k.nk + 2);
         for (int q = 0; q < k.nk; ++q) g_cnt[cb0 + q] = sp[q];
         g_cnt[cb0 + k.nk] = sp_phi;
         g_cnt[cb0 + k.nk + 1] = sp_zc;
     }
-    cl.sync();  // 让别的行也看到第 2 格（b==1 时是块内屏障）
-    for (int q = i; q < k.b * (k.nk + 2); q += n)
-        s_gcnt[q] = g_cnt[2 * k.b * (k.nk + 2) + q];
+    cl.sync();  // 让别的行也看到 slot 1（b==1 时是块内屏障）
 
     // **相位划分（合并后只剩 3 道屏障）**：
     //   A 拿到 zf / 计数 / f_run；B 逐池量算完；然后**一个大相位**里做完
@@ -555,7 +556,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
         const int nxt = cur ^ 1;
-        __syncthreads();  // ── A ──
+        // **没有 ── A ──**（2026-11-30）：它原来只为「把 `s_gcnt` 搬进共享」服务。
+        // 现在相位 A 直接读全局 `g_cnt`（`cl.sync()` 的释放/获取已经覆盖），
+        // 而相位 A 写的东西由 ── B ── 交给大相位 ⇒ 这一步不需要再等一次。
         // **相位 A 摊到两条 warp 上**（2026-11-30）：屏障等的是「最慢那条 warp」而不是
         // 「所有 warp 加起来」。原来 phk/shfl 与 f64/phi_g 都串在 warp 0 上；现在
         // warp 1 做 sp[] 那一侧、warp 0 做 f64 与 phi_g 那一侧，两者并行 ⇒ 等的时间
@@ -613,17 +616,18 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // `1/(b*nk)`——都是整数，顺序无关，各块算出来逐位相同。
             float pg;
             if (k.n_slow > 0) {
+                // 上一步（`cur ^ 1`）的计数。8 个 int 彼此独立 ⇒ 一次访存往返。
                 int cntg = 0;
                 for (int bb2 = 0; bb2 < k.b; ++bb2)
-                    cntg += s_gcnt[bb2 * (k.nk + 2) + k.nk];
+                    cntg += g_cnt[((cur ^ 1) * k.b + bb2) * (k.nk + 2) + k.nk];
                 pg = __fdiv_rn(__int2float_rn(cntg), (float)(k.b * (n - k.n_slow)));
             } else {
                 float accg = 0.0f;
                 for (int bb2 = 0; bb2 < k.b; ++bb2) {
-                    const int cb2 = bb2 * (k.nk + 2);
+                    const int cb2 = ((cur ^ 1) * k.b + bb2) * (k.nk + 2);
                     for (int q = 0; q < k.nk; ++q)
                         accg = __fadd_rn(
-                            accg, __fmul_rn(__int2float_rn(s_gcnt[cb2 + q]), recip[q]));
+                            accg, __fmul_rn(__int2float_rn(g_cnt[cb2 + q]), recip[q]));
                 }
                 pg = __fmul_rn(accg, 1.0f / (float)(k.b * k.nk));
             }
@@ -1002,9 +1006,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float m = __fdiv_rn(__int2float_rn(szc), (float)(k.b * n));
             s_frun = 0.9 * s_frun + 0.1 * (double)m;
         }
-        // 本步刚写的那一格并行搬进共享（下一步的相位 A 读它，中间隔着循环顶端的屏障）
-        for (int q = i; q < k.b * (k.nk + 2); q += n)
-            s_gcnt[q] = g_cnt[cur * k.b * (k.nk + 2) + q];
         cur = nxt;  // 全线程一致地翻转双缓冲
     }
     // 整段循环里状态只在寄存器；**纪元末尾一次性写回**（下一次启动从这里接着走）。
