@@ -80,6 +80,11 @@ struct K {
     int cplx;
     const float* cwx;
     const float* swx;
+    // **`log2(side)`**（2026-11-30）：`side` 是 2 的幂时 `i / side` 就是右移。
+    // 运行期整数除法在 SASS 里是 MUFU.RCP + 一长串 Newton（十几条），而卷积与局部场
+    // **每步各算一次**。`side` 不是 2 的幂时置 -1，退回除法（两种写法逐位相同：
+    // `i >> s == i / 2^s`、`i & (2^s-1) == i - (i/2^s)*2^s` 对非负整数恒等）。
+    int side_sh;
 };
 
 
@@ -93,10 +98,13 @@ __constant__ float g_ck[81];
 // 常量广播、零 LSU。椭圆邻域在环面上是固定模板（每个神经元同一组偏移），
 // 所以不需要 n×nidx_k 的索引表；主机侧从 `make_near_idx` 的第 0 行提出来即可。
 __constant__ int g_nb[512];
-// **每行的半宽**（2026-11-30）：椭圆 `a²/ax² + b² ≤ r²` 在每一行 `a` 上是**连续**的
-// 列区间 `[-hw(a), hw(a)]`（已核：aniso = 0/0.1/0.25/0.5 都成立）。于是 133 次
-// 共享读可以换成 `2r+1` 次「取一行的位图 → 移位 → popc」。`g_hw[ky]` 对应 `a = ky - r`。
-__constant__ unsigned char g_hw[64];
+// **每行的半宽 + 窗口掩码**（2026-11-30）：椭圆 `a²/ax² + b² ≤ r²` 在每一行 `a` 上是
+// **连续**的列区间 `[-hw(a), hw(a)]`（已核：aniso = 0/0.1/0.25/0.5 都成立）。于是 133 次
+// 共享读可以换成 `2r+1` 次「取一行的位图 → 移位 → popc」。`g_hm[ky]` 对应 `a = ky - r`，
+// 打包成 `(窗口掩码 << 8) | 半宽`：**一条常量读同时拿到两个量**，省掉每行
+// `2*hw+1` / 比较 / 变长左移 / 选择四条 ALU（13 行 × 每条 lane 每步都要算）。
+// `g_hw[ky] = g_hm[ky] & 0xFF`、`wsel = g_hm[ky] >> 8`（`2*hw+1 ≥ 32` 时全 1）。
+__constant__ unsigned g_hm[64];
 
 // 环面卷积的一个输出：`acc = Σ_ky Σ_kx zf[wrapped]·k[ky][kx]`，**累加顺序 ky→kx、
 // 从 0.0 起**（与 Rust / `run_spont` 逐位相同）。`K2` 是编译期常量 ⇒ 内层能全展开，
@@ -385,6 +393,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     cg::cluster_group cl = cg::this_cluster();  // b==1 时退化成块内屏障
 
     const int side = k.side;
+    // `i / side` 的移位版（`side` 是 2 的幂时）。放成常量而不是提到循环外：
+    // **提到循环外要多养两个活值，而这颗内核寄存器正好卡在 64，一多就溢到 local**
+    // （实测把 `yy/xx` 提出循环反而慢 0.65 µs）。
+    const int side_sh = k.side_sh;
+    const int side_m1 = side - 1;
     const int lane = i & 31;
     // **并行归约**：三处跨元素归约都是整数计数（`z` 只有 0/1 ⇒ 加法可结合），
     // 所以用共享内存上的 `atomicAdd` 做，顺序无关、逐位不变。
@@ -570,11 +583,17 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 s3 = __fadd_rn(s3, __shfl_sync(0xffffffffu, myfat, q));
             }
             if (i == 0) {
-                const double fr = s_frun;
-                const double frr = fr / k.f_target_d;
-                s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
-                s_local_sh = (k.glocal_d == 0.0) ? 0.0f
-                           : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
+                // **`frr` 只在输入期用得上**：自发期两个结果与它无关，而 f64 除法
+                // 在 SASS 里是 MUFU.RCP64H + 一串 DFMA（这颗卡的 FP64 是 1/64 速率）。
+                // 3032 步里只有 8 步是输入期 ⇒ 直接跳过（跳过与算完不用**逐位等价**）。
+                if (is_in) {
+                    const double frr = s_frun / k.f_target_d;
+                    s_field_sh = (float)(k.gf_d * frr);
+                    s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)(k.glocal_d * frr);
+                } else {
+                    s_field_sh = (float)k.gf_d;
+                    s_local_sh = (k.glocal_d == 0.0) ? 0.0f : (float)k.glocal_d;
+                }
                 s_pmean = __fmul_rn(acc, 1.0f / (float)k.nk);
                 s_fsum = s3;
                 // **`phi_g` 是全网（所有行 × 所有池）的量**：n_slow>0 时是整数计数除以
@@ -618,8 +637,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             if (k.conv_gain != 0.0f && k.r > 0) {
                 // 环面回绕只用加减（`%` 在 GPU 上是软除法）；累加顺序仍是 ky→kx、从 0.0 起
                 // ⇒ **逐位不变**（`z=0` 时加 0 是精确的，跳过与加上完全等价）。
-                const int yy = i / side;
-                const int xx = i - yy * side;
+                const int yy = (side_sh >= 0) ? (i >> side_sh) : (i / side);
+                const int xx = (side_sh >= 0) ? (i & side_m1) : (i - yy * side);
                 float acc = 0.0f;
                 if (k.k2 == 7 && (side & (side - 1)) == 0) {
                     // 常见路径（r=3、side 是 2 的幂）：每行一次掩码广播 + 7 条谓词加。
@@ -761,20 +780,37 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 // 把窗口旋到低位、取 `2*hw+1` 位、popc ⇒ 一个整数计数。
                 // `z` 只有 0/1 ⇒ 与逐个累加**逐位相同**，只是不再做 133 次 LDS。
                 const int msk = k.side_mask;  // side 是 2 的幂（`_reject` 保证）
-                const int yy0 = i / side;
-                const int xx0 = i - yy0 * side;
+                const int yy0 = i >> side_sh;
+                const int xx0 = i & side_m1;
                 int cnt_nb = 0;
-                for (int ky = 0; ky < 2 * k.nidx_r + 1; ++ky) {
-                    const int hw = (int)g_hw[ky];
-                    // `side` 是 2 的幂 ⇒ `(yy0 + ky - r) & msk` 就是环面回绕（补码下负数也对），
-                    // 省掉每行两条带分支的 `ISETP`。
-                    const int ry = (yy0 + ky - k.nidx_r) & msk;
-                    const unsigned wrow = __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
-                                                          (unsigned)((xx0 - hw) & msk));
-                    const int nb = 2 * hw + 1;
-                    const unsigned wsel =
-                        (nb >= 32) ? 0xFFFFFFFFu : ((1u << (unsigned)nb) - 1u);
-                    cnt_nb += __popc(wrow & wsel);
+                const int nrows = 2 * k.nidx_r + 1;
+                if (nrows <= 16) {
+                    // **定长展开 + 提前退出**：运行期上界的循环编译器不展开，13 行就变成
+                    // 13 条串起来的「取常量 → 取行 → 移位 → popc → 加」，实测这一步 0.70 µs。
+                    const int r0 = k.nidx_r;
+#pragma unroll
+                    for (int ky = 0; ky < 16; ++ky) {
+                        if (ky >= nrows) break;
+                        const unsigned hm = g_hm[ky];
+                        const int hw = (int)(hm & 0xFFu);
+                        const int ry = (yy0 + ky - r0) & msk;
+                        const unsigned wrow =
+                            __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
+                                            (unsigned)((xx0 - hw) & msk));
+                        cnt_nb += __popc(wrow & (hm >> 8));
+                    }
+                } else {
+                    for (int ky = 0; ky < nrows; ++ky) {
+                        const unsigned hm = g_hm[ky];
+                        const int hw = (int)(hm & 0xFFu);
+                        // `side` 是 2 的幂 ⇒ `(yy0 + ky - r) & msk` 就是环面回绕（补码下负数也对），
+                        // 省掉每行两条带分支的 `ISETP`。
+                        const int ry = (yy0 + ky - k.nidx_r) & msk;
+                        const unsigned wrow =
+                            __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
+                                            (unsigned)((xx0 - hw) & msk));
+                        cnt_nb += __popc(wrow & (hm >> 8));
+                    }
                 }
                 loc = __fdiv_rn(__int2float_rn(cnt_nb), (float)k.nidx_k);
             }

@@ -117,6 +117,8 @@ class K(ctypes.Structure):
         ("cplx", ctypes.c_int),
         ("cwx", ctypes.c_void_p),
         ("swx", ctypes.c_void_p),
+        # `log2(side)`；`side` 不是 2 的幂时 -1（内核退回 `i / side`）。逐位等价。
+        ("side_sh", ctypes.c_int),
     ]
 
 
@@ -127,30 +129,37 @@ _FN: dict = {}
 _NB: dict = {}
 
 
-#: `g_hw` 的上传签名
+#: `g_hm` 的上传签名
 _HW: dict = {}
 
 
 def upload_hw(cu, mod, hw) -> None:
-    """把每行半宽写进 `__constant__ unsigned char g_hw[64]`。"""
-    a = np.ascontiguousarray(np.asarray(hw, np.uint8).reshape(-1))
-    sig = hash(a.tobytes())
+    """把每行的「半宽 + 窗口掩码」打包写进 `__constant__ unsigned g_hm[64]`。
+
+    打包成 `(掩码 << 8) | 半宽`：内核一条常量读同时拿到两个量，省掉每行
+    `2*hw+1` / 比较 / 变长左移 / 选择四条 ALU（13 行、每条 lane 每步都要算）。
+    """
+    a = np.ascontiguousarray(np.asarray(hw, np.uint8).reshape(-1).astype(np.uint64))
+    wid = 2 * a + 1
+    ws = np.where(wid >= 32, np.uint64(0xFFFFFFFF), (np.uint64(1) << wid) - np.uint64(1))
+    packed = ((ws << 8) | a).astype(np.uint32)
+    sig = hash(packed[:64].tobytes())
     if _HW.get("sig") == sig:
         return
     cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
     dptr = ctypes.c_void_p()
-    nb = ctypes.c_size_t()
-    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_hw")
+    nby = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nby), mod, b"g_hm")
     if rc != 0:
-        raise RuntimeError(f"找不到 g_hw 符号（rc={rc}）")
-    buf = np.zeros(64, np.uint8)
-    buf[: min(64, a.size)] = a[:64]
+        raise RuntimeError(f"找不到 g_hm 符号（rc={rc}）")
+    buf = np.zeros(64, np.uint32)
+    buf[: min(64, packed.size)] = packed[:64]
     cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
     cp.restype = ctypes.c_int
     cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
-    rc = cp(dptr, buf.ctypes.data_as(ctypes.c_void_p), 64)
+    rc = cp(dptr, buf.ctypes.data_as(ctypes.c_void_p), 256)
     if rc != 0:
-        raise RuntimeError(f"g_hw 上传失败（rc={rc}）")
+        raise RuntimeError(f"g_hm 上传失败（rc={rc}）")
     _HW["sig"] = sig
 
 
@@ -378,7 +387,7 @@ def _reject(net, hist, cfg) -> str:
         if _nk < 1:
             return f"nidx_k={_nk} < 1"
         if _nk > 256:
-            return f"nidx_k={_nk} > 256（常量内存 g_hw 只有 64 行）"
+            return f"nidx_k={_nk} > 256（常量内存 g_hm 只有 64 行）"
         # **行掩码快路要求 `side` 是 2 的幂**（环面回绕用 `& (side-1)`）
         _sd = round(n**0.5)
         if _sd & (_sd - 1):
@@ -862,6 +871,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         kp.nidx_k = 0
         kp.nidx_r = 0
     kp.side_mask = int(round(n**0.5)) - 1
+    # `side` 是 2 的幂 ⇒ 内核里 `i / side` 换成右移（SASS 里少一整条整数除法序列）。
+    _sd = int(round(n**0.5))
+    kp.side_sh = (_sd.bit_length() - 1) if (_sd & (_sd - 1)) == 0 and _sd > 0 else -1
     _ck = sess.get("conv_k_np")
     if _ck is not None:
         for _q in range(min(81, _ck.size)):
