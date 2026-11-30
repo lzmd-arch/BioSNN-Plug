@@ -533,8 +533,7 @@ def _build_session(
         else t32(cur_np),
         # **回读通道**：`Tensor.cpu()` 每次都要新建页锁定失败是可避免的——用常驻的
         # pinned 缓冲 + 一次同步。实测 `.cpu()` 占每纪元 ~3 ms（10 纪元 34 ms）。
-        hsnaps=torch.empty(steps * bn, dtype=torch.uint8, pin_memory=True),
-        # **转置在 GPU 上做**：numpy 对 (steps, bn) 的 uint8 做跨步转置是逐元素的，
+        # **转置在 GPU 上做**（`hsnaps` 那块 25 MB 页锁定缓冲因此不再需要，已删）：numpy 对 (steps, bn) 的 uint8 做跨步转置是逐元素的，
         # b=8 实测 4.79 ms —— 比内核本身还贵 4 倍。torch 的 `T` 拷贝走专用内核。
         zin=torch.empty(bn, steps_in, dtype=torch.uint8, device=dev),
         zsp=torch.empty(bn, steps - steps_in, dtype=torch.uint8, device=dev),
@@ -884,14 +883,36 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _t0 = _time.perf_counter()
     # **一次同步拿全**：状态已经在一块缓冲里，三次 pinned 拷贝 + 一次同步收工。
     sess["zin"].copy_(sess["snaps"][:steps_in].T)
-    sess["zsp"].copy_(sess["snaps"][steps_in:].T)
+    # **读出在 GPU 上算**（2026-11-30）：只传尾部 `record_len` 列与两个整数和。
+    # 原来要搬 `(steps, bn)` 的整块（她的配置 25 MB），CPU 侧还要再拷一次（4.8 ms）；
+    # 现在 D2H 只传 ~4 MB，两个和是 uint32 归约（`z` 只有 0/1 ⇒ 与逐项加逐位相同）。
+    _rdo = int(cfg.get("_readout_n", 0) or 0)
+    _keep = 0
+    if _rdo > 0:
+        from scripts.m6_pools import T_LATE as _TL
+
+        _tsp = int(steps) - steps_in
+        _keep = min(_rdo, _tsp)
+        _late = min(int(_TL), _tsp)
+        _zz = sess["snaps"][steps_in:]
+        _rates_g = _zz[_tsp - _late :].sum(0, dtype=torch.int32).float() / float(_TL)
+        _early_g = _zz[:_keep].sum(0, dtype=torch.int32).float() / float(max(_rdo, 1))
+        sess["hsp_sp"][: bn * _keep].copy_(
+            _zz[_tsp - _keep :].T.contiguous().reshape(-1), non_blocking=True
+        )
+    else:
+        sess["zsp"].copy_(sess["snaps"][steps_in:].T)
+        sess["hsp_sp"].copy_(sess["zsp"].reshape(-1), non_blocking=True)
     sess["hsp_in"].copy_(sess["zin"].reshape(-1), non_blocking=True)
-    sess["hsp_sp"].copy_(sess["zsp"].reshape(-1), non_blocking=True)
     sess["hbuf"].copy_(sess["stbuf"], non_blocking=True)
     sess["hz"].copy_(sess["z"], non_blocking=True)
     torch.cuda.synchronize()
     sp_in = sess["hsp_in"].numpy().reshape(bn, steps_in).copy()
-    sp_sp = sess["hsp_sp"].numpy().reshape(bn, steps - steps_in).copy()
+    sp_sp = (
+        sess["hsp_sp"].numpy()[: bn * _keep].reshape(bn, _keep).copy()
+        if _rdo > 0
+        else sess["hsp_sp"].numpy().reshape(bn, steps - steps_in).copy()
+    )
     pack = sess["hbuf"].numpy()
     fr_val = float(sess["f_run"].item())
     _ce = 3 * bn + 2 * n + b * nk  # 与 `_build_session` 的 `_ce` 同一个式子
@@ -917,6 +938,13 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         "snaps_sp": sp_sp if steps_sp else np.zeros((bn, 0), np.uint8),
         "state": out_state,
         "f_i": torch.from_numpy(np.array(out_state["f_i"])),
+        # **预先算好的读出**（`cfg["_readout_n"] > 0` 时才有）：(rates, early, snaps 尾窗)。
+        # `_hybrid_epoch` 见到它就跳过"从全量 snaps 再算一遍"那条路。
+        "readout": (
+            (_rates_g.reshape(b, n).cpu(), _early_g.reshape(b, n).cpu(), sp_sp)
+            if _rdo > 0
+            else None
+        ),
     }
 
 

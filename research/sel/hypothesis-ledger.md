@@ -3074,3 +3074,32 @@ early = sp[:, :record_len].astype(np.float32).sum(axis=1, dtype=np.float32) / re
 余下 8.7 ms 里最大的一块还是 `snaps` 的 float 转换（`8192×512×4 = 16.8 MB`）。
 它能不能省取决于下游要不要 float —— `vec_strength` 自己会 `.float()`，要省就得连
 `spectral` 一起改，属于改契约，这轮没动。
+
+## v82（2026-11-30）：读出搬到 GPU —— 宿主侧再来一刀，纪元路径 **43.5 → 32.6 ms**
+
+v81 之后剩下最大的一块是"**把整块 `(steps, bn)` 的 snaps 搬回来，再在 CPU 上切**"。
+她那里是 25 MB D2H + 25 MB 的 `.copy()`。
+
+但下游要的东西只有三样：尾部 `record_len` 列、最近 `T_LATE` 步的和、最前 `record_len` 步的和。
+于是给 `gpu_step.run_epoch` 加一条快路（`cfg["_readout_n"] > 0`，由 `_hybrid_epoch` 填）：
+
+- 两个和用 **`sum(dim=0, dtype=int32)` 在 GPU 上算**，再 `/T_LATE`、`/record_len`；
+  `z` 只有 0/1 ⇒ 与"先转 f32 再逐项加"逐位相同；
+- 尾窗在 GPU 上转置成 `(bn, keep)` 的**连续**块，D2H 只有 4 MB；
+- `_hybrid_epoch` 见到 `out["readout"]` 就直接用，不再切全量数组。
+
+Rust / py 通道不认这个键 ⇒ 走原来的路，行为不变。
+
+| | ms |
+| :--- | ---: |
+| 旧（全量回传） | **29.71** |
+| 新（GPU 算读出） | **23.86** |
+
+合上 v81 的 4.76 ms，纪元路径 **43.5 → 32.6 ms（−25%）**。
+她的 `step_s` 从 0.05–0.06 s 降到 **0.04 s**。
+
+顺带清掉一块死缓冲：`hsnaps`（25 MB 页锁定）在 v75 改成 `hsp_in/hsp_sp` 之后就没用了。
+
+**判据**：六套逐位全绿（`gpu_parity` 15/15、`hybrid_parity` 43/43、b 4/4、复值 8/8、
+局部场 6/6、律路由 6/6）；`tests/` **615 passed**（2 条 `test_lawfulness` 既有失败）；
+她的纪元读数与 Rust 引擎**逐字段 0 处不同**。

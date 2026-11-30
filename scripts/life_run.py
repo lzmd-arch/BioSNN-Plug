@@ -802,6 +802,9 @@ def _hybrid_epoch(
     # （放行与否由 `refuse["law"]` / `refuse["law_expr"]` 决定）。
     cfg["law"] = dict(law) if law else {}
     cfg["law_prog"] = law_prog
+    # 读出窗口（2026-11-30）：告诉 GPU 通道只要尾部 `record_len` 列 + 两个整数和，
+    # 别把 `(steps, bn)` 的整块搬回来。Rust/py 通道不认这个键，行为不变。
+    cfg["_readout_n"] = int(record_len)
     # **她到底跑在哪条步进路径上**（2026-11-30）：`QS_STEP_BACKEND` 的默认是 `cpu`，
     # 不设 `auto` 时一直走 Rust 内核——这件事以前在本纪元的日志里**看不出来**
     # （只有"回落 py"会打印，走 Rust 内核时一声不响）。每个进程说一次。
@@ -891,6 +894,16 @@ def _hybrid_epoch(
                 "py": np.zeros(bn, np.float32),
             }
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
+    _rdo = out.get("readout")
+    if _rdo is not None:
+        # **GPU 通道已经把读出算好了**（尾部窗口 + 两个整数和），不再从全量 snaps 重算。
+        # 数值与下面那条路逐位相同：`z` 只有 0/1 ⇒ 整数求和与浮点逐项加等价。
+        rates, early, _tail = _rdo
+        snaps = torch.from_numpy(_tail.astype(np.float32)).reshape(b, n, -1)
+        trio = (rates, snaps, early)
+        if return_state:
+            return (*trio, torch.from_numpy(out["state"]["v"]).reshape(b, n))
+        return trio
     sp = out["snaps_sp"]  # (b*n, t_spont) uint8，批次主序
     t_sp = int(sp.shape[1])
     rates = torch.zeros((b, n), dtype=torch.float32)
