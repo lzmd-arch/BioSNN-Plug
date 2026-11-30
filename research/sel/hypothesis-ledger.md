@@ -2536,3 +2536,32 @@ n=1600 上 7 条（`relu` / `tanh+cur²` / `sign` / `clip` / `v²` / `v%1` / cla
 这两个要单独解决——它们每步都要更新。
 
 预期量级：步进 1.21 s → 数十 ms，纪元 1.5 s → ~0.3 s。
+
+## v70（2026-11-30）：b>1 的可行性 —— 协作启动能编、能跑，但要过两道坎
+
+v69 把下一个杠杆指到"GPU 支持 b>1"：她 b=8、步进占纪元 83%（1.21 s / 1.50 s）。
+先验最不确定的那一步——**这台机器能不能用 `grid.sync()`**。
+
+- 驱动导出 `cuLaunchCooperativeKernel` / `cuDeviceGetAttribute` ✓；
+- 裸 `nvcc -rdc=true` **编不过**，两道坎都不显然：
+  1. CUDA 13.5 的 CCCL 拒绝 MSVC 的传统预处理器 ⇒ 必须 `-Xcompiler /Zc:preprocessor`；
+  2. 同一个头文件要求 **C++17** ⇒ 必须 `-std=c++17`。
+- 两条都加上之后，`cooperative_groups` 的 `this_grid().sync()` **编出了 cubin**：
+
+```
+nvcc -rdc=true -arch=sm_120 -fmad=false -Xcompiler /Zc:preprocessor -std=c++17 -cubin
+```
+
+**方案（下一步照这个做）**：
+
+1. `K` 加 `int b`；`grid = (b,1,1)`、`block = (n,1,1)`，`bb = blockIdx.x`；
+2. 逐神经元全局数组按 `bb*n` 偏置（内核里 40 处 `[i]`，其中一半是共享内存、**不能**跟着偏）；
+3. **唯一的跨行量是 `f_i` 与 `f_run`**（`z.mean(0)` 与全局均值）：每个 gain 更新点
+   （每 4 步）做一次全局归约 + `this_grid().sync()`；
+4. 启动改 `cuLaunchCooperativeKernel`；要求所有 block **同时驻留**——
+   8×1024 线程在 RTX 5060 上没问题（30+ SM × 2048 线程），但要用
+   `cuOccupancyMaxActiveBlocksPerMultiprocessor` 复核；
+5. 判据：b=1 的 `gpu_parity` **15/15 必须逐位不变**（这是回归红线），再补 b>1 的用例。
+
+**风险**：`-rdc=true` 会让整个内核的编译路径变（设备端链接），而 `-fmad=false` 的逐位契约
+不能破——所以第一件事不是写 b>1，是**用新 flag 重编现有内核、跑 15/15**，确认链接方式没改变数值。
