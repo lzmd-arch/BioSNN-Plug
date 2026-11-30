@@ -186,6 +186,11 @@ class ESArbiter:
         objective is mounted here** — this is a tool standing by, not a weapon in service.
         Do not read any arbitration conclusion as coming from it.
 
+        The line is now closed. R1 (static optimum: alpha* = 0.5) and R2 (slow adaptation,
+        paired +0.0029 < delta = 0.05) both came back negative under the pre-registered
+        two-arm cap, so this question is a *measured* negative rather than "unmeasurable" —
+        see the "Implementation outcome" section of `docs/adr/ADR-0013-synergy-benchmark-*`.
+
         Args:
             updates_a: rule A's proposed update at each training step.
             updates_b: rule B's proposed update at each training step (same shapes).

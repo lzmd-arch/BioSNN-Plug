@@ -13,8 +13,9 @@
 | :--- | :--- | :--- |
 | `pytest` → `tests/test_lawfulness.py` | **2 条红** | `rate = 77 > 预算 73`；**542 个数字无归属**（`life_run.py` 497 / `silicon_genome.py` 44 / `selfmodel.py` 1）。把 `origin/main` 的四个文件取出来跑同一审计得 `rate 77 / 未归属 541` |
 | `ruff check .` | **10 条红** | `scripts/gpu_step.py` 5 + `scripts/gpu_prof.py` 5，均在 `origin/main` 上就有 |
+| `scripts/check_translations.py` | **2 条红** | `research/sel/gpu/README.md` 缺 `.en.md` / `.ja.md`；`origin/main` 上同样缺 |
 
-CI 的 job 跑的是 `pytest -q packages/biosnn-bus/tests tests` 与 `ruff check .` ⇒ **远端两道门都红**。
+CI 的 job 分别跑这三样（`ci.yml` 第 43 / 128 / 198 行）⇒ **远端三道门都红**。
 （远端实际状态查不到——本机不出外网。）
 
 ### 两条测试互锁（这决定还债的做法）

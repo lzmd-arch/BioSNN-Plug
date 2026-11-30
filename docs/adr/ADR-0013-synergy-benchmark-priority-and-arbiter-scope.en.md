@@ -2,7 +2,7 @@
 
 [中文](ADR-0013-synergy-benchmark-priority-and-arbiter-scope.md) · [日本語](ADR-0013-synergy-benchmark-priority-and-arbiter-scope.ja.md)
 
-- **Status**: Accepted
+- **Status**: Accepted · **experiments closed 2026-10-24** (see "Implementation outcome")
 - **Date**: 2026-10-18 (ruling) · 2026-10-24 (recorded)
 - **Related**: plan §12.7 (external references); [`sweep_results/arbiter_synergy_task_spec.md`](../../sweep_results/arbiter_synergy_task_spec.md) (task spec and criterion evolution); [research/arbiter](../../research/arbiter/README.en.md) (implementation and results); [ADR-0010](ADR-0010-eprop-quadratic-storage-and-trace-propagation.en.md)
 
@@ -55,3 +55,69 @@ retention **joint reporting** of conflict adjudication stays.
 benchmark's own numbers live in
 [`sweep_results/arbiter_synergy_task_spec.md`](../../sweep_results/arbiter_synergy_task_spec.md)
 and the results directory.
+
+## Implementation outcome (closed 2026-10-24)
+
+⚠️ **Written after the data**: this records execution and the terminal state only. It changes
+neither the three decisions above nor any criterion text.
+
+### Baseline (v3, five seeds)
+
+| Arm | Fisher | Synergy |
+| :--- | ---: | :--- |
+| H | 0.472 | — |
+| E | 0.331 | — |
+| **MIX (fixed 50/50)** | **0.651** | **+0.179** (δ = 0.05; both criteria pass) |
+
+### The adaptive arm never ran: no objective passed its own pre-check
+
+The ruling was pre-registered first (2026-10-24); then two candidate objectives were tested, and
+each failed its own check:
+
+| Candidate | Check | Result |
+| :--- | :--- | :--- |
+| Fisher directly as the objective | α sweep on 8 / 50 / 200 / 800-step probes | Range 0.026–0.039, not growing with steps and not monotone in α ⇒ **noise**. Seeing α's effect needs a probe close to a full run (37,480 steps) ⇒ 32 evaluations ≈ 7 h, 15× over budget |
+| Continuous proxy (mean cosine to both arms) | Spearman ρ ≥ 0.5 against Fisher, positive direction | **Peaks at α = 0.9** (Fisher peaks at 0.5); worse, α = 0 and α = 1 give the same value 0.501 while the two endpoints differ by 0.14 in Fisher ⇒ **no resolution where it matters** |
+
+⇒ The accurate wording at the time was "**not measurable**", never "falsified" (see
+[ADR-0014](ADR-0014-adaptive-arbitration-unmeasurable-and-fit-retained.en.md)).
+
+### That evening: R1 / R2 (each pre-registered **before** its data)
+
+| α (R1, static) | median Fisher | [q1, q3] |
+| ---: | ---: | :--- |
+| 0.3 | 0.3640 | [0.3606, 0.4501] |
+| 0.4 | 0.5767 | [0.5631, 0.6270] |
+| **0.5** | **0.6506** | [0.6356, 0.6515] |
+| 0.6 | 0.6430 | [0.6388, 0.6432] |
+| 0.7 | 0.6211 | [0.6044, 0.6219] |
+
+- **R1 (static optimal α)**: α\* = **0.5**, 5/5 seeds clear the gate ⇒ per the pre-registered
+  branch, the conclusion is "**equal-proportion mixing is optimal on this benchmark**".
+  ⚠️ The paired 0.6 − 0.5 median is −0.008 with overlapping intervals, i.e. **statistically
+  indistinguishable**; both sentences must be written together.
+- **R2 (slow adaptation: α(t) rides the routine validation, zero extra training cost)**:
+  0.6417 [0.6390, 0.6428]; same-split control (α ≡ 0.5) 0.6323. Paired **+0.0029 < δ = 0.05
+  ⇒ fails**; versus MIX_frozen it is −0.0087. Trajectory: all five seeds drove α **monotonically
+  to the upper bound 0.75–0.80** — the slow drift chased the *instantaneous* validation signal
+  during training, **the opposite direction** from R1's static optimum.
+
+### Closed
+
+Per the pre-registered cap — "**two arms only**; no third rescue arm after R1/R2":
+
+> **On this benchmark, no adaptive arbitration scheme beats fixed 50/50 mixing; the static
+> optimum itself is 0.5.**
+
+This is a **measured negative**, no longer "not measurable". P4 closes as a methodology paper.
+
+### Disposition of the two carry-overs this ADR promised
+
+1. **`Decision ②`: the e-prop ↔ R-STDP counterfactual arm "comes after the baseline, designed
+   once baseline results exist".** The baseline results exist and the adaptive question is closed
+   ⇒ **its design precondition is met, yet it has never been designed or run.** It is not a
+   "rescue arm" (the two-arm cap does not cover it) but an independent counterfactual experiment;
+   per `Decision ①` it **may never enter the main conclusion**. Current state: **not done, and
+   blocking nothing**.
+2. **`Decision ③` "three-way mixing and the scheduling dimension stay in phase five"**: still
+   holds; untouched by this line.

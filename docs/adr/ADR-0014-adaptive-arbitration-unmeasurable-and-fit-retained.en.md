@@ -67,6 +67,13 @@ state survive without being rejected?*
 
 - "Does adaptive alpha beat static 0.5" stays **open**, now with an explicit price tag: an upgrade
   from "infeasible" to "priced", not a negative finding.
+  ⚠️ **Corrected the evening of 2026-10-24 (post-data; status only, no criterion changed)**: that
+  evening's R1 (static optimal alpha, alpha\* = 0.5) and R2 (slow adaptation, paired +0.0029 <
+  δ = 0.05) **both came back negative**, and the line was closed under the pre-registered "two
+  arms only" cap. So this question moves from **"open"** to **"measured negative"** — see
+  [ADR-0013](ADR-0013-synergy-benchmark-priority-and-arbiter-scope.en.md) "Implementation outcome".
+  Decision ① above (the wording red line "not measurable ≠ falsified") held *before* R1/R2;
+  **for this question it no longer applies** — R1/R2 are measurable, and negative is negative.
 - The arbiter's three-language READMEs, `DESIGN.md`, the results record and the task spec are
   brought to the new wording; the preregistration text stays untouched and the wording change is
   marked with a **post-data date**, changing no criterion.
