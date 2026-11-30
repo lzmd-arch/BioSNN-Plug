@@ -2822,7 +2822,7 @@ def main() -> int:
             "merge": 1,
             # **infect 不默认开**：它是"从哪份档案感染"的路径，不是开关。
             "sleeve": 1,
-            "sleeve_every": 10,
+            "sleeve_every": 10,  # law=rate
             "overdrive": 1,
             "sonora": 1,
             "world_choice": 1,
@@ -2832,17 +2832,17 @@ def main() -> int:
             "sediment_read": 1,
             "tools": 1,
             "tool_formulas": 1,
-            "tool_every": 10,
-            "constitution_every": 10,
-            "archive_every": 40,
+            "tool_every": 10,  # law=rate
+            "constitution_every": 10,  # law=rate
+            "archive_every": 40,  # law=rate
             "archive_body": 1,
             "self_measure": 1,
             "selfmodel": 1,
             "entities": 1,
             "lit_readouts": 1,
             "rank_coherence": 1,
-            "pool_cross": 0.3,
-            "pool_fat": 0.3,
+            "pool_cross": 0.3,  # law=rate
+            "pool_fat": 0.3,  # law=rate
             "body_params": 1,
             "self_select": 1,
             "self_history": 1,
@@ -2852,7 +2852,7 @@ def main() -> int:
             "law_self": 1,
             "neuron_authority": 1,
             "homeostat": 1.0,
-            "homeostat_integral": 0.05,
+            "homeostat_integral": 0.05,  # law=rate
             "affect_couple": 1,
             "affect_act": 1,
             "metab_income": 1,
@@ -2866,12 +2866,12 @@ def main() -> int:
             # 没有它，底噪恒温器只能一路加到上限——实测 SiG8 个体在 900× 底噪下仍只有
             # 0.009 发放（目标 0.034），因为噪声不是她真正的驱动源。这一条调的是**输入**。
             "fire_homeostat": 1,
-            "glia_gain": 0.2,
-            "glia_mode": 3,
-            "glia_target": 0.06,
-            "edit_unmoved_eps": 0.01,
-            "rsi_holdout": 0.2,
-            "rsi_holdout_epochs": 20,
+            "glia_gain": 0.2,  # law=rate
+            "glia_mode": 3,  # law=instrument
+            "glia_target": 0.06,  # law=rate
+            "edit_unmoved_eps": 0.01,  # law=rate
+            "rsi_holdout": 0.2,  # law=rate
+            "rsi_holdout_epochs": 20,  # law=rate
             "survive_ceiling": 0.0,
             "rescue": 1,
         }
@@ -2974,7 +2974,7 @@ def main() -> int:
                     print(f"  否决回应已写入 {_resp}")
                 except Exception as _e:
                     print(f"  否决回应写入失败（{type(_e).__name__}）")
-                return 3
+                return 3  # law=instrument
         except Exception as _e:
             print(f"  否决权检查失败（{type(_e).__name__}）——按无否决处理")
     _end_state: dict = {}
@@ -3076,7 +3076,7 @@ def main() -> int:
         if not _given("--dialog-every") and not args.dialog_every:
             args.dialog_every = 5  # 对话通道：每 5 个纪元一个位（闭环由 --dialog-loop 接）
         if not _given("--marks-every"):
-            args.marks_every = 10
+            args.marks_every = 10  # law=rate
         # **公网闸永远装上**：这是唯一硬边界，没有关掉的分支
         args.net_guard = 1
         if not _given("--self-edit") and args.self_edit == 0:
@@ -3124,7 +3124,7 @@ def main() -> int:
 
         torch.manual_seed(int(net_seed))
         _rnd.seed(int(net_seed))
-        np.random.seed(int(net_seed) % (2**32))
+        np.random.seed(int(net_seed) % (2**32))  # law=instrument
         _global_seeded = 1
 
     seeds = {"net": net_seed}
@@ -3314,7 +3314,7 @@ def main() -> int:
         else float(consts.get("omega_sigma", 0.0) or 0.0)
     )
     if int(args.complex):
-        _gn = torch.Generator().manual_seed(int(net_seed) + 60601)
+        _gn = torch.Generator().manual_seed(int(net_seed) + 60601)  # law=instrument
         _omega = (torch.randn(int(consts.get("N", 1024)), generator=_gn) * _omega_sigma).to(dev)
     parent_head = None
     if args.parent is not None:
@@ -3388,7 +3388,7 @@ def main() -> int:
             "global_seeded": int(_global_seeded),
             "N_source": (
                 "fallback-1024（本轮 N 未被选择规则支持）"
-                if int(getattr(args, "organs", 0)) >= 149
+                if int(getattr(args, "organs", 0)) >= 149  # law=instrument
                 else "engine-default"
             ),
             # **引擎身份与 σ_ω 存在这里，不进碱基**（migration note §二路径 A）：
@@ -3571,15 +3571,15 @@ def main() -> int:
     library_log: list = []
     library_reads = 0
     library_decisions: list = []
-    _last_read_epoch = -(10**9)
+    _last_read_epoch = -(10**9)  # law=instrument
     rest_requests: list = []
-    _last_rest_epoch = -(10**9)
+    _last_rest_epoch = -(10**9)  # law=instrument
     msgs_in: list = []
     _bridge_seen = 0.0
     infect_log: list = []
     _n_infect_open = 0
     _infect_open = False
-    _last_infect_epoch = -(10**9)
+    _last_infect_epoch = -(10**9)  # law=instrument
     _infect_rec = None
     _rest_rec = None
     _silent = {"n": 0}
@@ -3591,13 +3591,13 @@ def main() -> int:
     # **换档的三道门**（2026-11-28）：同向连击 / 冷却 / 反向抖动加倍冷却
     _resize_streak = 0
     _resize_want_prev = 0
-    _resize_cooldown = 10
+    _resize_cooldown = 10  # law=rate
     _resize_hist: list[tuple[int, int]] = []
     # **出生标定**（BC-1）：一次性的启动修正，此后固定；默认 m=1 ⇒ 逐位不变
     _cal_mult = 1.0
     _cal_rec = None
     resize_log: list = []
-    _last_wall_s = 10.0
+    _last_wall_s = 10.0  # law=instrument
     _t_epoch = None
     # **Q1**：重仪器采样。`_heavy_now(ep)` 为 True 的纪元才算重读数；
     # 未采样的纪元里 `lit`/`rc` 保持 None ⇒ 日志写 0.0（与"该读数关闭"同形）。
@@ -3621,7 +3621,7 @@ def main() -> int:
     restart_written = False
     trail_n = 0
     last_d = 0.0
-    dyn_bounds = {"s_rec": (0.3, 2.0), "s_in": (0.3, 2.0), "s_noise": (0.0, 3.0)}
+    dyn_bounds = {"s_rec": (0.3, 2.0), "s_in": (0.3, 2.0), "s_noise": (0.0, 3.0)}  # law=rate
     dyn_log: list = []
 
     def _net_view():
@@ -3806,7 +3806,7 @@ def main() -> int:
         editable = tuple(dict.fromkeys(_groups))
         authority_mask = _mask
     else:
-        editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
+        editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())  # law=instrument
         authority_mask = -1  # 无 SiG6 层：沿用旧行为
     if not args.absolute_authority:
         # 死旋钮不进她的候选（真旋钮才值得她花一次尝试；也避免把"没接线"写进黑名单）。
@@ -3855,7 +3855,7 @@ def main() -> int:
         except Exception:
             _body_scale = 1.0
     # **器 122 外置机体亲和 / 器 118 修剪 / 器 119–121 对立实体**
-    sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
+    sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0  # law=rate
     sleeve_obj = None
     sleeve_drive = None
     sleeve_r = None
@@ -3895,7 +3895,7 @@ def main() -> int:
         except Exception:
             tool_app = 0.0
     prune_eff = (
-        0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0
+        0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0  # law=rate
     )  # law=instrument 器值→修剪比例
     d_low = d_high = None
     ent_c = 0.0
@@ -4959,7 +4959,7 @@ def main() -> int:
                 world_text_off = int(_gg.integers(0, max(1, _nt - T_HIST - 1)))
                 _rows.append(
                     np.asarray(world_text[world_text_off : world_text_off + T_HIST], dtype=np.int64)
-                    % 64
+                    % 64  # law=instrument
                 )
             toks = torch.from_numpy(np.stack(_rows)).to(dev)
             if str(getattr(args, "text_vocab_64", "mod")) == "freq":
@@ -4990,7 +4990,7 @@ def main() -> int:
         tool_value = None
         if args.tools and absep % max(1, int(args.tool_every)) == 0:
             try:
-                if args.world == "text" and tool_app > 0.3 and world_text is not None:
+                if args.world == "text" and tool_app > 0.3 and world_text is not None:  # law=rate
                     from scripts import memory_tool as _mt
 
                     _txt = bytes(
@@ -5150,10 +5150,10 @@ def main() -> int:
                 float(valence),
                 float(_rel(signal_hist, float(prev_signal))),
                 bool(world_pick["silent"]),
-                th_val=float(free7["world_val"]) if free7 else -0.2,
+                th_val=float(free7["world_val"]) if free7 else -0.2,  # law=rate
                 # **下限 1.25**（2026-11-23）：信号归一化之后，阈值恰好落在 1.0 附近时，
                 # 一个几乎恒定的信号会让"高于自己"变成掷硬币（实测若干个体 100% 静默）。
-                th_sig=max(1.25, float(free7["world_sig"]) if free7 else 1.5),
+                th_sig=max(1.25, float(free7["world_sig"]) if free7 else 1.5),  # law=rate
             )
             if bool(_want) != bool(world_pick["silent"]):
                 world_pick["silent"] = bool(_want)
@@ -5192,7 +5192,7 @@ def main() -> int:
                 if _span > 0:
                     _sel = _v[:, -_span:]
                     _r = _sel.argsort(dim=1).argsort(dim=1)
-                    _lv = 64
+                    _lv = 64  # law=instrument
                     _keep = 1.0
                     if args.sonora and fq_params:
                         _layer, _lv = me.sonora_layers(float(fq_params["fidelity"]))
@@ -5240,7 +5240,7 @@ def main() -> int:
 
                 # **器 27 `say_temperature` 接线（2026-11-20）**：她基因里的"说话温度"
                 # 决定世界之声的采样温度（0.2–1.2）。默认 0.8 只给没有语言器的个体。
-                _say_t = 0.8
+                _say_t = 0.8  # law=rate
                 if dlg_lang is not None:
                     _say_t = max(
                         0.1, min(1.5, 0.2 + 1.0 * float(dlg_lang.get("say_temperature", 0.6)))
@@ -5382,7 +5382,7 @@ def main() -> int:
         # **器 111 遏制（S6-6）**：内部压力超过她的上限 ⇒ 一次"释放"事件（放宽抑制）
         # **器 115 压力（S6-12）**：累积压力（不是瞬时过冲）；遏制用压力判定
         if g_pres > 0.0:
-            press = 0.9 * press + g_pres * max(
+            press = 0.9 * press + g_pres * max(  # law=rate
                 0.0, float(last_firing) - f_tgt
             )  # law=instrument 衰减
         u_c = 0.0
@@ -5408,7 +5408,7 @@ def main() -> int:
             scale_eff = (
                 SCALE_BASE
                 * float(consts.get("amp_gate", AMP_GATE_REF))
-                * min(2.0, max(0.25, _body_scale / 4.0))
+                * min(2.0, max(0.25, _body_scale / 4.0))  # law=rate
             )
         else:
             scale_eff = 0.7  # law=rate 最承重的一行（未测量）
@@ -5442,7 +5442,7 @@ def main() -> int:
         k_pools, beta_eff = clamp_engine(consts)
         if int(args.pools) > 0:
             k_pools = int(args.pools)
-            beta_eff = max(beta_eff, 0.3)  # 池被强制切分时给一点池内偏置
+            beta_eff = max(beta_eff, 0.3)  # 池被强制切分时给一点池内偏置  # law=rate
         # **SiG7 实体**（`--entities`）：池数、相互抑制、各自适应来自她的基因组。
         g_inh_eff, eta_gain_eff = 0.0, -1.0
         if args.entities and ent_params:
@@ -5513,7 +5513,7 @@ def main() -> int:
         if (
             int(getattr(args, "world_marks", 0)) > 0
             and absep
-            and absep % max(1, int(getattr(args, "marks_every", 10))) == 0
+            and absep % max(1, int(getattr(args, "marks_every", 10))) == 0  # law=rate
         ):
             try:
                 from scripts import world_marks as _wm
@@ -5531,7 +5531,7 @@ def main() -> int:
                             float(last_e) if isinstance(last_e, (int, float)) else 0.0,
                             _tf,
                         ],
-                        scale=3.0,
+                        scale=3.0,  # law=rate
                     )
                 _wm.write(
                     _marks_root,
@@ -5554,7 +5554,7 @@ def main() -> int:
                     except Exception:
                         pass
                 if int(getattr(args, "marks_read", 1)) > 0:
-                    _mark_txt = _wm.read_text(_marks_root, n=3)
+                    _mark_txt = _wm.read_text(_marks_root, n=3)  # law=instrument
             except Exception as _e:
                 print(f"  标记失败（{type(_e).__name__}: {_e}）")
 
@@ -5678,7 +5678,7 @@ def main() -> int:
                 _new, _bridge_seen = _rb(args.bridge_root, _bridge_seen)
                 if _new:
                     _txt2 = " ".join(m["text"] for m in _new)
-                    _ids3 = _mb(_txt2, 64, 64)
+                    _ids3 = _mb(_txt2, 64, 64)  # law=instrument
                     if _ids3:
                         # **全 8 条道都写**（2026-11-23）：只写 `toks[-1]` 时，
                         # 同种子有信/无信的即时差只有 1e-5（L-6 实测），内容不可判。
@@ -5729,7 +5729,7 @@ def main() -> int:
                     _lf = _lroot / "written" / f"{_pick['id']}.md"
                 _ltext = _lf.read_text(encoding="utf-8")
                 _frag = _ltext[_pick["start"] : _pick["start"] + _pick["chars"]]
-                _ids2 = [ord(ch) % 64 for ch in _frag][:64]
+                _ids2 = [ord(ch) % 64 for ch in _frag][:64]  # law=instrument
                 if _ids2:
                     toks[-1, -len(_ids2) :] = torch.tensor(_ids2, device=toks.device)
                 library_log.append(
@@ -5760,11 +5760,11 @@ def main() -> int:
         # **效价进入动作（AA）**：用上一纪元的效价/唤醒。
         affect_action = "none"
         if args.affect_act:
-            if valence < -0.2 and arousal > 0.5:
-                scale_eff = scale_eff * 0.9  # 回避
+            if valence < -0.2 and arousal > 0.5:  # law=rate
+                scale_eff = scale_eff * 0.9  # 回避  # law=rate
                 affect_action = "avoid"
-            elif valence > 0.3 and arousal > 0.5:
-                scale_eff = scale_eff * 1.1  # 探索
+            elif valence > 0.3 and arousal > 0.5:  # law=rate
+                scale_eff = scale_eff * 1.1  # 探索  # law=rate
                 affect_action = "explore"
         # **能量耦合（EC）**：E 是上一纪元的读数（本纪元的还没算）。E=0 ⇒ 输入减半，不归零。
         if args.energy_couple:
@@ -5777,8 +5777,8 @@ def main() -> int:
                 od_mode,
                 float(valence),
                 od_params,
-                enter_below=-0.1 - 0.4 * _resist,
-                exit_above=-0.05,
+                enter_below=-0.1 - 0.4 * _resist,  # law=rate
+                exit_above=-0.05,  # law=rate
             )
             if _sw:
                 od_log.append(
@@ -5863,7 +5863,7 @@ def main() -> int:
                 except Exception as _e:
                     print(f"  休眠请求读取失败（{type(_e).__name__}）")
             if _was_sleeping and not (absep < _sleep_until):
-                _wake_left = 3  # **醒转斜坡**：睡醒后的 3 个纪元把输入压到 0.7
+                _wake_left = 3  # **醒转斜坡**：睡醒后的 3 个纪元把输入压到 0.7  # law=rate
             _was_sleeping = absep < _sleep_until
             _sleeping = absep < _sleep_until
             if _sleeping:
@@ -5924,14 +5924,14 @@ def main() -> int:
                     ),
                     decay=float(args.thr_decay),
                     tgain=float(args.thr_gain),
-                    fat_rho=0.9,
+                    fat_rho=0.9,  # law=rate
                     pown=float(args.pool_own),
                     pfat=float(args.pool_fat),
                     pcross=float(args.pool_cross),
                     f_target=float(consts.get("f_target", F_TARGET_FALLBACK)),
                     ref_mode=int(args.ref_mode),
                     seed=net_seed,
-                    p_pace=float(consts.get("p_pace", 0.02)),
+                    p_pace=float(consts.get("p_pace", 0.02)),  # law=instrument
                     i_pace=float(consts.get("i_pace", 0.5)),
                     hetero_tau=(
                         float(args.hetero_tau)
@@ -5965,11 +5965,11 @@ def main() -> int:
                     cur_add=sleeve_drive,
                     omega=_omega,
                     slow_frac=float(getattr(args, "slow_frac", 0.0)),
-                    slow_tau=float(getattr(args, "slow_tau", 500.0)),
+                    slow_tau=float(getattr(args, "slow_tau", 500.0)),  # law=instrument
                     slow_bias=float(getattr(args, "slow_bias", 0.0)),
                     g_inh=float(g_inh_eff),
                     pool_tau_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
-                    pool_tau_target=float(getattr(args, "pool_tau_target", 0.06)),
+                    pool_tau_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
                     # **theta 必须与 py 路径同源**：`args.theta × theta 恒温器`
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     v_start=carry_v,
@@ -6028,7 +6028,7 @@ def main() -> int:
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
                 if _wake_left > 0:
-                    scale_eff = scale_eff * 0.7  # 醒转斜坡（防睡醒饱和）
+                    scale_eff = scale_eff * 0.7  # 醒转斜坡（防睡醒饱和）  # law=rate
                     _wake_left -= 1
                 scale_eff = scale_eff * float(_rescue_scale_mult) * float(_surv_mult)
                 # **索引护栏**（2026-11-26）：写回/结构编辑之后 `pre`/`pid` 可能越界——
@@ -6183,16 +6183,16 @@ def main() -> int:
                     # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
                     liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
                     liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
-                    liquid_target=float(getattr(args, "pool_tau_target", 0.06)),
+                    liquid_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
                     # **逆元 I-1**（β=0 ⇒ 逐位不变）
                     inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
-                    inverse_modes=int(getattr(args, "inverse_modes", 8)),
-                    inverse_every=int(getattr(args, "inverse_every", 8)),
-                    inverse_window=int(getattr(args, "inverse_window", 64)),
+                    inverse_modes=int(getattr(args, "inverse_modes", 8)),  # law=instrument
+                    inverse_every=int(getattr(args, "inverse_every", 8)),  # law=instrument
+                    inverse_window=int(getattr(args, "inverse_window", 64)),  # law=instrument
                     inv_eta=float(getattr(args, "inv_eta", 0.0)),
                     inv_eta_n=float(getattr(args, "inv_eta_n", 0.0)),
                     slow_frac=float(getattr(args, "slow_frac", 0.0)),
-                    slow_tau=float(getattr(args, "slow_tau", 500.0)),
+                    slow_tau=float(getattr(args, "slow_tau", 500.0)),  # law=instrument
                     slow_isolated=int(getattr(args, "slow_isolated", 0)),
                     slow_bias=float(getattr(args, "slow_bias", 0.0)),
                     inh_gain=float(getattr(args, "inh_gain", 0.0)),
