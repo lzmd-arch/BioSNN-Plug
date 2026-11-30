@@ -414,7 +414,14 @@ def _f32(x) -> float:
 #: **会话缓存**：静态量（`pre`/`wrec`/`pid`/`w_in`/`leak`/`pace`/`conv_k`/噪声）和
 #: 工作缓冲只建一次。第一版每纪元重建 20 多个张量 + 把 1 MB 噪声重新拷上显存，
 #: 摊到每步 10 µs，把 3.9× 吃成 1.6×（实测）。
+#: 会话表：**按键存**（2026-11-30）。原来只有一个 `_SESS["s"]`，两个个体一起跑会互相覆盖。
+#: 每个个体有自己的 `w_in/pre/wrec/pid` 指针 ⇒ `_session_key` 天然不同 ⇒ 会话也天然分开。
 _SESS: dict = {}
+_SESS_MAX = 4  # 一份会话的显存里最大的是噪声（b=8 时 100 MB），4 份足够
+_SESS_LOCK = __import__("threading").Lock()
+#: 常量内存（卷积核 / 邻域 / 掩码）是**模块级**的，多个会话必须一致；
+#: 记下当前装的是哪一套，不一致就明确报错而不是静默串味。
+_INSTALLED: dict = {}
 #: 分段计时（`QS_GPU_PROF=1` 时才累加；用来找那 ~1 ms/纪元 的固定开销）
 _T: dict = {}
 _PROF = os.environ.get("QS_GPU_PROF") == "1"
@@ -612,7 +619,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     # 而 σ 会被底噪恒温器逐纪元微调——带上它就是每纪元重建一次会话（含 100 MB 重传）。
     noise_sig = steps if _sigma != 0.0 else None
     key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b)
-    sess = _SESS.get("s")
+    with _SESS_LOCK:
+        sess = _SESS.get(key)
     if sess is None or sess["key"] != key:
         # `pace` / 卷积核是**静态量**，只在重建时算（每纪元重算约多花 0.3 ms）
         pace = HE.make_pace(seed, n, cfg["p_pace"], cfg["i_pace"])
@@ -628,7 +636,11 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         )
         sess["conv_k_np"] = np.ascontiguousarray(conv_k, np.float32).reshape(-1)
         sess["key"] = key
-        _SESS["s"] = sess
+        with _SESS_LOCK:
+            _SESS[key] = _SESS.pop(key) if key in _SESS else sess
+            while len(_SESS) > _SESS_MAX:  # 先建的先淘汰
+                _SESS.pop(next(iter(_SESS)))
+            _SESS[key] = _SESS.pop(key) if key in _SESS else sess  # 命中就提到队尾
 
     _tick("session", _t0)
     _t0 = _time.perf_counter()
@@ -918,7 +930,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     sess["hsp_in"].copy_(sess["zin"].reshape(-1), non_blocking=True)
     sess["hbuf"].copy_(sess["stbuf"], non_blocking=True)
     sess["hz"].copy_(sess["z"], non_blocking=True)
-    torch.cuda.synchronize()
+    # **只同步本条流**（2026-11-30）：原来的 `torch.cuda.synchronize()` 是设备级的，
+    # 会把并发跑的另一条流一起等掉 ⇒ 两个个体永远排成串行。
+    torch.cuda.current_stream().synchronize()
     sp_in = sess["hsp_in"].numpy().reshape(bn, steps_in).copy()
     sp_sp = (
         sess["hsp_sp"].numpy()[: bn * _keep].reshape(bn, _keep).copy()
@@ -958,6 +972,86 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
             else None
         ),
     }
+
+
+def _task_ident(task) -> tuple:
+    """并发任务"是不是同一个个体"的判据：权重指针 + 种子 + 批大小。"""
+    net, hist, cfg, _state = task
+    return (
+        int(net[0].data_ptr()),
+        int(net[1].data_ptr()),
+        int(net[2].data_ptr()),
+        int(net[3].data_ptr()),
+        int(cfg.get("seed", 0)),
+        int(hist.shape[0]),
+    )
+
+
+def _task_arch(task) -> tuple:
+    """并发任务是否共用同一套**模块级常量内存**（卷积核 / 邻域 / 掩码）。
+
+    这些是 `__constant__`，一个 CUDA 模块只有一份 ⇒ 架构参数必须一致。
+    """
+    net, _hist, cfg, _state = task
+    ni = cfg.get("near_idx")
+    return (
+        int(net[3].numel()),
+        int(cfg.get("conv_radius", 0)),
+        float(cfg.get("conv_gain", 0.0)),
+        None if ni is None else hash(np.ascontiguousarray(np.asarray(ni, np.uint32)).tobytes()),
+    )
+
+
+def run_epoch_many(tasks, max_conc: int = 3):
+    """把若干个**互相独立**的个体并发跑完，返回与 `tasks` 同序的结果。
+
+    `tasks` 是 `(net, hist, cfg, state)`，`state` 可为 `None`。
+    每个任务在自己的 CUDA stream 上跑；`run_epoch` 末尾只同步**自己那条流**
+    （设备级同步会把并发的另一条流一起等掉，等于白并发）。
+
+    **结果与逐个顺序跑逐位相同**（`tests/test_gpu_parallel.py` 守着）。
+    这正是它要保证的性质：并发只是把 GPU 用满，**不改变任何一个个体**；
+    所以两个个体的输出可以互为交叉验证。
+
+    `max_conc` 默认 3：内核一次占 8 个 SM（一块一行 × b 块），这张卡 30 个 SM，
+    实测正好放得下 3 个 cluster，第 4 个开始翻倍（台账 v98）。
+
+    两个前置条件会**明确报错**而不是静默串味：任务不能指向同一个个体
+    （同一套权重 + 种子 + 批大小），架构参数（n / conv_radius / conv_gain / near_idx）
+    必须一致（它们占的是模块级常量内存）。
+    """
+    import concurrent.futures as _cf
+
+    if not tasks:
+        return []
+    if len(tasks) == 1:
+        # 单个任务不值得起线程/流：实测多 2 ms（0.89×）。直接跑。
+        return [run_epoch(*tasks[0])]
+    ids = [_task_ident(t) for t in tasks]
+    if len(set(ids)) != len(ids):
+        raise ValueError("两个任务指的是同一个个体（同一套权重/种子/批大小）：并发会互相覆盖缓冲。")
+    if len({_task_arch(t) for t in tasks}) != 1:
+        raise ValueError(
+            "并发个体必须共用同一套架构参数（n / conv_radius / conv_gain / near_idx）："
+            "卷积核、邻域、掩码是 `__constant__`，一个模块只有一份。"
+        )
+    k = max(1, min(int(max_conc), len(tasks)))
+    streams = [torch.cuda.Stream() for _ in range(len(tasks))]
+    out: list = [None] * len(tasks)
+
+    def _one(i: int) -> None:
+        # **worker 线程必须自己绑定上下文**：`run_epoch` 里有一批走驱动 API 的
+        # ctypes 调用（`cuMemcpyHtoD` / `cuLaunchKernel`），它们看的是**线程局部**的
+        # 当前上下文；`torch.cuda.stream()` 不保证新线程已经绑定 ⇒ 首次会话构建会
+        # `rc=201`（无效上下文）。
+        torch.cuda.set_device(torch.cuda.current_device())
+        with torch.cuda.stream(streams[i]):
+            out[i] = run_epoch(*tasks[i])
+
+    with _cf.ThreadPoolExecutor(max_workers=k) as ex:
+        for fut in [ex.submit(_one, i) for i in range(len(tasks))]:
+            fut.result()
+    return out
 
 
 def main(argv: list[str]) -> int:
