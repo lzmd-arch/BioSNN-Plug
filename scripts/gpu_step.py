@@ -97,6 +97,8 @@ class K(ctypes.Structure):
         ("do_reset", ctypes.c_int),
         ("nidx_r", ctypes.c_int),
         ("nidx_k", ctypes.c_int),
+        # 局部场的环面回绕掩码（`side - 1`）
+        ("side_mask", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
         # **她的更新律**（2026-11-30）：字节码 + 常量池 + 每步的标量槽。
         # `law_on == 0` 时内核整段跳过 ⇒ 与没有律时逐位相同。
@@ -123,6 +125,33 @@ _FN: dict = {}
 
 #: 邻域偏移表的上传签名（同一份表只传一次）
 _NB: dict = {}
+
+
+#: `g_hw` 的上传签名
+_HW: dict = {}
+
+
+def upload_hw(cu, mod, hw) -> None:
+    """把每行半宽写进 `__constant__ unsigned char g_hw[64]`。"""
+    a = np.ascontiguousarray(np.asarray(hw, np.uint8).reshape(-1))
+    sig = hash(a.tobytes())
+    if _HW.get("sig") == sig:
+        return
+    cu.cuModuleGetGlobal_v2.restype = ctypes.c_int
+    dptr = ctypes.c_void_p()
+    nb = ctypes.c_size_t()
+    rc = cu.cuModuleGetGlobal_v2(ctypes.byref(dptr), ctypes.byref(nb), mod, b"g_hw")
+    if rc != 0:
+        raise RuntimeError(f"找不到 g_hw 符号（rc={rc}）")
+    buf = np.zeros(64, np.uint8)
+    buf[: min(64, a.size)] = a[:64]
+    cp = getattr(cu, "cuMemcpyHtoD_v2", None) or getattr(cu, "cuMemcpyHtoD")  # noqa: B009
+    cp.restype = ctypes.c_int
+    cp.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    rc = cp(dptr, buf.ctypes.data_as(ctypes.c_void_p), 64)
+    if rc != 0:
+        raise RuntimeError(f"g_hw 上传失败（rc={rc}）")
+    _HW["sig"] = sig
 
 
 def upload_nb(cu, mod, offs) -> None:
@@ -349,7 +378,11 @@ def _reject(net, hist, cfg) -> str:
         if _nk < 1:
             return f"nidx_k={_nk} < 1"
         if _nk > 256:
-            return f"nidx_k={_nk} > 256（常量内存 g_nb 只有 256 对）"
+            return f"nidx_k={_nk} > 256（常量内存 g_hw 只有 64 行）"
+        # **行掩码快路要求 `side` 是 2 的幂**（环面回绕用 `& (side-1)`）
+        _sd = round(n**0.5)
+        if _sd & (_sd - 1):
+            return f"side={_sd} 不是 2 的幂（局部场用行掩码，需要 2 的幂）"
     if int(cfg.get("glia_mode", 3)) == 2:
         return "glia_mode == 2（Rust 侧也拒绝）"
     cr = int(cfg.get("conv_radius", 0))
@@ -788,15 +821,27 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     if _ni is not None:
         _nia = np.ascontiguousarray(np.asarray(_ni, np.uint32).reshape(-1))
         kp.nidx_k = int(_nia.size // n)
-        kp.nidx_r = (int(round(kp.nidx_k**0.5)) - 1) // 2
-        # 邻域是**固定模板** ⇒ 从第 0 行提出 (dy,dx) 对，进常量内存
+        # 邻域是**固定模板** ⇒ 从第 0 行还原 (a,b)，算每行的**半宽**
         _L = int(round(n**0.5))
-        _r0 = _nia[: kp.nidx_k]
+        _r0 = _nia[: kp.nidx_k].astype(np.int64)
+        _dy = _r0 // _L
+        _dx = _r0 % _L
+        _a = np.where(_dy <= _L // 2, _dy, _dy - _L)
+        _b = np.where(_dx <= _L // 2, _dx, _dx - _L)
+        _r = int(np.abs(_a).max())
+        _hw = np.zeros(2 * _r + 1, np.uint8)
+        for _aa, _bb in zip(_a, _b):
+            _w = abs(int(_bb))
+            if _w > int(_hw[int(_aa) + _r]):
+                _hw[int(_aa) + _r] = _w
+        kp.nidx_r = _r
+        kp.side_mask = _L - 1
         _cun, _ = _load()
-        upload_nb(_cun, _FN["mod"], np.stack([_r0 // _L, _r0 % _L], axis=1).reshape(-1))
+        upload_hw(_cun, _FN["mod"], _hw)
     else:
         kp.nidx_k = 0
         kp.nidx_r = 0
+    kp.side_mask = int(round(n**0.5)) - 1
     _ck = sess.get("conv_k_np")
     if _ck is not None:
         for _q in range(min(81, _ck.size)):

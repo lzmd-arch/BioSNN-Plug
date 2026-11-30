@@ -48,6 +48,8 @@ struct K {
     // **索引式局部场**：`nidx_k = (2*nidx_r+1)²` 时（方形邻域、aniso=0）走掩码快路，
     // 否则宿主会把这份配置挡在门外（`gpu_step._reject`）。
     int nidx_r, nidx_k;
+    // `side - 1`（`side` 是 2 的幂时就是环面回绕掩码）
+    int side_mask;
     // **卷积权重直接进内核参数**（k2 ≤ 9 ⇒ 最多 81 个 float ≈ 324 字节，参数空间足够）。
     // 这样 SASS 可以把 `c[0x0][偏移]` 直接当 FADD 的操作数 ⇒ **连那条常量读都没了**；
     // 原来放 `__constant__` 时每个抽头要多一条 `LDC`（SASS 里 122 条 `LDCU`）。
@@ -91,6 +93,10 @@ __constant__ float g_ck[81];
 // 常量广播、零 LSU。椭圆邻域在环面上是固定模板（每个神经元同一组偏移），
 // 所以不需要 n×nidx_k 的索引表；主机侧从 `make_near_idx` 的第 0 行提出来即可。
 __constant__ int g_nb[512];
+// **每行的半宽**（2026-11-30）：椭圆 `a²/ax² + b² ≤ r²` 在每一行 `a` 上是**连续**的
+// 列区间 `[-hw(a), hw(a)]`（已核：aniso = 0/0.1/0.25/0.5 都成立）。于是 133 次
+// 共享读可以换成 `2r+1` 次「取一行的位图 → 移位 → popc」。`g_hw[ky]` 对应 `a = ky - r`。
+__constant__ unsigned char g_hw[64];
 
 // 环面卷积的一个输出：`acc = Σ_ky Σ_kx zf[wrapped]·k[ky][kx]`，**累加顺序 ky→kx、
 // 从 0.0 起**（与 Rust / `run_spont` 逐位相同）。`K2` 是编译期常量 ⇒ 内层能全展开，
@@ -749,15 +755,24 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // 按任意顺序数（Rust 用 `nidx` 表，这里用固定模板）。
             float loc = lpg;
             if (k.nidx_k > 0) {
+                // **行掩码 + popc**：`rmask[cur][ry]` 是那一行 32 个神经元的发放位图。
+                // 把窗口旋到低位、取 `2*hw+1` 位、popc ⇒ 一个整数计数。
+                // `z` 只有 0/1 ⇒ 与逐个累加**逐位相同**，只是不再做 133 次 LDS。
+                const int msk = k.side_mask;  // side 是 2 的幂（`_reject` 保证）
                 const int yy0 = i / side;
                 const int xx0 = i - yy0 * side;
                 int cnt_nb = 0;
-                for (int q = 0; q < k.nidx_k; ++q) {
-                    int ry = yy0 + g_nb[2 * q];
-                    int rx = xx0 + g_nb[2 * q + 1];
-                    if (ry >= side) ry -= side;
-                    if (rx >= side) rx -= side;
-                    cnt_nb += (szc[ry * side + rx] != 0.0f) ? 1 : 0;
+                for (int ky = 0; ky < 2 * k.nidx_r + 1; ++ky) {
+                    const int hw = (int)g_hw[ky];
+                    int ry = yy0 + ky - k.nidx_r;
+                    if (ry < 0) ry += side;
+                    else if (ry >= side) ry -= side;
+                    const unsigned wrow = __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
+                                                          (unsigned)((xx0 - hw) & msk));
+                    const int nb = 2 * hw + 1;
+                    const unsigned wsel =
+                        (nb >= 32) ? 0xFFFFFFFFu : ((1u << (unsigned)nb) - 1u);
+                    cnt_nb += __popc(wrow & wsel);
                 }
                 loc = __fdiv_rn(__int2float_rn(cnt_nb), (float)k.nidx_k);
             }

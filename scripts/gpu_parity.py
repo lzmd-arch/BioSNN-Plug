@@ -101,6 +101,8 @@ class K(ctypes.Structure):
         ("do_reset", ctypes.c_int),
         ("nidx_r", ctypes.c_int),
         ("nidx_k", ctypes.c_int),
+        # 局部场的环面回绕掩码（`side - 1`）
+        ("side_mask", ctypes.c_int),
         ("ck", ctypes.c_float * 81),
         # **她的更新律**（2026-11-30）：字节码 + 常量池 + 每步的标量槽。
         # `law_on == 0` 时内核整段跳过 ⇒ 与没有律时逐位相同。
