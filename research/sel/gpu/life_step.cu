@@ -446,7 +446,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     __shared__ float s_ndiv[257];
     // 两个"常数倒数"也不必每步现算。
     __shared__ float s_rnk, s_rbn;
-    int t_in = 0, t_sp = 0;
 
     // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
     if (k.do_reset) {
@@ -785,6 +784,36 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // 一次访存延迟；混在依赖链里则每个 load 各等一次。依据：一步耗时对 n **完全
             // 不敏感**（256/512/1024 神经元都是 2.56 µs）⇒ 瓶颈就是"每线程十几次串行访存"，
             // 不是 SM、不是 warp 数、也不是指令数。
+            // **延后一步的 f_i**（见循环末尾的注释）：读第 `t-1` 步的 `g_z`，
+            // 跨块可见性由**上一步**的 `cl.sync()` 覆盖，这里不需要任何屏障。
+            if (t > 0 && (((t - 1) < k.steps_in) || k.gain_spont)) {
+                // Rust：`acc = 0f32; for bb { acc += z[bb*n+i] as f32 }`，按 bb 升序
+                float accz = 0.0f;
+                for (int bb2 = 0; bb2 < k.b; ++bb2)
+                    accz = __fadd_rn(
+                        accz,
+                        __int2float_rn((int)g_z[(cur ^ 1) * (k.b * n) + bb2 * n + i]));
+                rfi = __fadd_rn(__fmul_rn(0.9f, rfi), __fmul_rn(0.1f, s_bdiv[(int)accz]));
+                const int tph = ((t - 1) < k.steps_in) ? (t - 1) : (t - 1 - k.steps_in);
+                if ((tph % 4) == 3) {
+                    float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
+                    x = fminf(fmaxf(x, -8.0f), 8.0f);
+                    const float tt = __fmul_rn(x, 0.125f);
+                    float p = 1.0f / 40320.0f;
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 5040.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 720.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 120.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 24.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 6.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 0.5f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
+                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
+                    const float p2 = __fmul_rn(p, p);
+                    const float p4 = __fmul_rn(p2, p2);
+                    const float e = __fmul_rn(p4, p4);
+                    rg = fminf(fmaxf(__fmul_rn(rg, e), 0.2f), 5.0f);
+                }
+            }
             const int kk = kk0;
             const float lv = rv;
             const float lrc = rrc;
@@ -991,15 +1020,33 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             g_cnt[cb + k.nk + 1] = sp_zc;
         }
         cl.sync();  // ── 跨块 ──（**所有线程**都要到，不能放进 if 里）
-        // **跨行的四样**：f_i（z 的批均值）、池计数、`phi_g`、`f_run`。
-        // 前三样都由每个块**各算一遍**（输入相同 ⇒ 结果逐位相同），所以只有一道屏障。
-        if (i < n && (is_in || k.gain_spont)) {
-            // Rust：`acc = 0f32; for bb { acc += z[bb*n+i] as f32 }`，按 bb 升序 —— 顺序照抄
+        // **f_i（z 的批均值）延后一步、挪进下一步的大相位**（2026-11-30）：
+        // 它读的是上一步的 `g_z`（`cl.sync()` 之后才齐），本身与下一步的卷积/递推
+        // **互不依赖**，放进大相位就能被那里的访存空转槽吸收；留在这一步末尾则是一条
+        // 纯串行的尾巴（实测 0.286 µs）。**数与加法顺序都不变**，只是晚一步算。
+        // `tph` 也不再靠计数器，直接由步号推（第 `t-1` 步：输入期是 `t-1`，
+        // 自发期是 `t-1-steps_in` —— 参考侧两个循环的 `t` 都从 0 起）。
+        if (i == 0) {
+            int szc = 0;
+            for (int bb2 = 0; bb2 < k.b; ++bb2)
+                szc += g_cnt[(cur * k.b + bb2) * (k.nk + 2) + k.nk + 1];
+            // `m` 是 f32 除法（照 Rust：`(zc as f32) / (bn as f32)`），EMA 本身在 **f64** 里算
+            const float m = __fdiv_rn(__int2float_rn(szc), (float)(k.b * n));
+            s_frun = 0.9 * s_frun + 0.1 * (double)m;
+        }
+        cur = nxt;  // 全线程一致地翻转双缓冲
+    }
+    // **补最后一步的 f_i**（它被延后了一步，循环里没人算它）。
+    // 循环末尾 `cur = nxt` 已翻过一次，所以最后一步的数据仍在 `g_z[cur ^ 1]`。
+    if (i < n) {
+        const int tl = k.steps_in + k.steps_sp;
+        if (tl > 0 && (((tl - 1) < k.steps_in) || k.gain_spont)) {
             float accz = 0.0f;
             for (int bb2 = 0; bb2 < k.b; ++bb2)
-                accz = __fadd_rn(accz, __int2float_rn((int)g_z[cur * (k.b * n) + bb2 * n + i]));
+                accz = __fadd_rn(
+                    accz, __int2float_rn((int)g_z[(cur ^ 1) * (k.b * n) + bb2 * n + i]));
             rfi = __fadd_rn(__fmul_rn(0.9f, rfi), __fmul_rn(0.1f, s_bdiv[(int)accz]));
-            const int tph = is_in ? t_in : t_sp;
+            const int tph = ((tl - 1) < k.steps_in) ? (tl - 1) : (tl - 1 - k.steps_in);
             if ((tph % 4) == 3) {
                 float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
                 x = fminf(fmaxf(x, -8.0f), 8.0f);
@@ -1019,17 +1066,6 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 rg = fminf(fmaxf(__fmul_rn(rg, e), 0.2f), 5.0f);
             }
         }
-        // `t_in`/`t_sp` 的推进必须**在 f_i 那一段之后**（它靠 `tph % 4` 取相位）
-        if (is_in) ++t_in; else ++t_sp;
-        if (i == 0) {
-            int szc = 0;
-            for (int bb2 = 0; bb2 < k.b; ++bb2)
-                szc += g_cnt[(cur * k.b + bb2) * (k.nk + 2) + k.nk + 1];
-            // `m` 是 f32 除法（照 Rust：`(zc as f32) / (bn as f32)`），EMA 本身在 **f64** 里算
-            const float m = __fdiv_rn(__int2float_rn(szc), (float)(k.b * n));
-            s_frun = 0.9 * s_frun + 0.1 * (double)m;
-        }
-        cur = nxt;  // 全线程一致地翻转双缓冲
     }
     // 整段循环里状态只在寄存器；**纪元末尾一次性写回**（下一次启动从这里接着走）。
     if (i < n) {
