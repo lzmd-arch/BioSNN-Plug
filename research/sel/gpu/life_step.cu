@@ -438,6 +438,14 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 无冲突），而不是每个神经元读 49 次浮点。依据：SASS 里 240/293 条 `LDS` 是**孤立**的
     //（按行批量被编译器拆回去了）⇒ 49 次共享读每次都在白等一整个 LDS 延迟。
     __shared__ unsigned rmask[2][32];
+    // **除法表**（2026-11-30）：`/b` 与 `/nidx_k` 这两个除法的**被除数都是整数且有界**
+    // （`accz ∈ [0, b]`、`cnt_nb ∈ [0, nidx_k]`）⇒ 每格用**同一句 `__fdiv_rn`** 在建表时
+    // 算好，之后每步只做一次 `LDS`。结果与逐线程现算**逐位相同**（IEEE 除法是确定的），
+    // 但每线程每步各少一条 10–20 条指令的除法序列。`nidx_k ≤ 256` 由 `_reject` 保证。
+    __shared__ float s_bdiv[33];
+    __shared__ float s_ndiv[257];
+    // 两个"常数倒数"也不必每步现算。
+    __shared__ float s_rnk, s_rbn;
     int t_in = 0, t_sp = 0;
 
     // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
@@ -508,6 +516,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         for (int q = 0; q < k.nk; ++q) g_cnt[cb0 + q] = sp[q];
         g_cnt[cb0 + k.nk] = sp_phi;
         g_cnt[cb0 + k.nk + 1] = sp_zc;
+    }
+    // 建除法表（`cl.sync()` 之前，它本身就是一道块内屏障）
+    for (int q = i; q < 33; q += n) s_bdiv[q] = __fdiv_rn(__int2float_rn(q), (float)k.b);
+    if (k.nidx_k > 0)
+        for (int q = i; q <= k.nidx_k && q < 257; q += n)
+            s_ndiv[q] = __fdiv_rn(__int2float_rn(q), (float)k.nidx_k);
+    if (i == 0) {
+        s_rnk = 1.0f / (float)k.nk;
+        s_rbn = 1.0f / (float)(k.b * k.nk);
     }
     cl.sync();  // 让别的行也看到 slot 1（b==1 时是块内屏障）
 
@@ -588,7 +605,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 s3 = __fadd_rn(s3, __shfl_sync(0xffffffffu, myfat, q));
             }
             if (i == 32) {
-                s_pmean = __fmul_rn(acc, 1.0f / (float)k.nk);
+                s_pmean = __fmul_rn(acc, s_rnk);
                 s_fsum = s3;
                 // `sp[]` 的读在**本 warp**（上面那条 `if`），复位也留在本 warp：
                 // `__shfl_sync` 把 32 条 lane 收在一起，读一定已经落地 ⇒ 不需要额外屏障。
@@ -629,7 +646,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                         accg = __fadd_rn(
                             accg, __fmul_rn(__int2float_rn(g_cnt[cb2 + q]), recip[q]));
                 }
-                pg = __fmul_rn(accg, 1.0f / (float)(k.b * k.nk));
+                pg = __fmul_rn(accg, s_rbn);
             }
             s_phk[k.nk] = pg;
         }
@@ -824,7 +841,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                         cnt_nb += __popc(wrow & (hm >> 8));
                     }
                 }
-                loc = __fdiv_rn(__int2float_rn(cnt_nb), (float)k.nidx_k);
+                loc = s_ndiv[cnt_nb];
             }
             const float sb = (k.n_slow > 0 && i < k.n_slow) ? k.slow_bias : 0.0f;
             float c;
@@ -974,8 +991,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float accz = 0.0f;
             for (int bb2 = 0; bb2 < k.b; ++bb2)
                 accz = __fadd_rn(accz, __int2float_rn((int)g_z[cur * (k.b * n) + bb2 * n + i]));
-            rfi = __fadd_rn(__fmul_rn(0.9f, rfi),
-                            __fmul_rn(0.1f, __fdiv_rn(accz, (float)k.b)));
+            rfi = __fadd_rn(__fmul_rn(0.9f, rfi), __fmul_rn(0.1f, s_bdiv[(int)accz]));
             const int tph = is_in ? t_in : t_sp;
             if ((tph % 4) == 3) {
                 float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
