@@ -4863,8 +4863,19 @@ def main() -> int:
     _fire_hs = 1.0  # **水平恒温器**的乘子（1.0 = 不介入）
     _gf_hs = 1.0  # **场恒温器**的乘子：调的是抑制，不是驱动
     _th_hs = 1.0  # **阈值恒温器**的乘子：调的是"多少膜电位算发放"
+    # **纪元分段计时的回显**（2026-11-30）：`QS_EPOCH_TIMING=1` 时每纪元一行
+    # 「总 / 步进 / 其余」。`wall_s` 与 `step_s` 现在**总是写进档案**，所以这个
+    # 分解不用开开关也能事后算；这一行只是让长跑时能当场看见。
+    _EP_ECHO = __import__("os").environ.get("QS_EPOCH_TIMING") == "1"
+    _step_s = 0.0
     for ep in range(args.epochs):
         _last_wall_s = round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
+        if _EP_ECHO and ep > 0:
+            print(
+                f"[epoch] 纪元 {ep0 + ep - 1}: 总 {_last_wall_s:.2f} s"
+                f" | 步进 {_step_s:.2f} s | 其余 {_last_wall_s - _step_s:.2f} s",
+                flush=True,
+            )
         _t_epoch = _time.perf_counter()
         _c_epoch = _time.process_time()
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
@@ -8411,7 +8422,7 @@ def main() -> int:
             "self_drift": self_drift,
             "self_drift_ref": self_drift_ref,
             "wall_s": _last_wall_s,
-            "step_s": (round(_step_s, 3) if args.seg_timing else None),
+            "step_s": round(_step_s, 3),
             "d_unique_20": (len(set(_recent_D)) if len(_recent_D) >= 20 else None),
             "d_moved_20": (
                 sum(
