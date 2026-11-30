@@ -113,7 +113,50 @@ class K(ctypes.Structure):
         ("ldict_n", ctypes.c_int),
         ("ldict_ty", ctypes.c_ubyte * 8),
         ("ldict_co", ctypes.c_float * 8),
+        # b>1：grid=b 块、一块一行、集群一起同步（2026-11-30）
+        ("b", ctypes.c_int),
     ]
+
+
+class _CluDim(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_uint), ("y", ctypes.c_uint), ("z", ctypes.c_uint)]
+
+
+class _AttrVal(ctypes.Union):
+    _fields_ = [("pad", ctypes.c_char * 64), ("clusterDim", _CluDim)]
+
+
+class _LaunchAttr(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_int), ("pad", ctypes.c_char * 4), ("value", _AttrVal)]
+
+
+class _LaunchCfg(ctypes.Structure):
+    _fields_ = [
+        ("gridDimX", ctypes.c_uint),
+        ("gridDimY", ctypes.c_uint),
+        ("gridDimZ", ctypes.c_uint),
+        ("blockDimX", ctypes.c_uint),
+        ("blockDimY", ctypes.c_uint),
+        ("blockDimZ", ctypes.c_uint),
+        ("sharedMemBytes", ctypes.c_uint),
+        ("hStream", ctypes.c_void_p),
+        ("attrs", ctypes.POINTER(_LaunchAttr)),
+        ("numAttrs", ctypes.c_uint),
+    ]
+
+
+def launch_kernel(cu, fn, b, n, stream, arr):
+    """b==1 走普通启动（集群维度默认 1）；b>1 用 `cuLaunchKernelEx` 把
+    集群维度设成 b —— 这样内核里的 `this_cluster().sync()` 才真的跨块。"""
+    if b <= 1:
+        return cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, stream, arr, None)
+    at = _LaunchAttr()
+    at.id = 4  # CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION
+    at.value.clusterDim.x = b
+    at.value.clusterDim.y = 1
+    at.value.clusterDim.z = 1
+    cf = _LaunchCfg(b, 1, 1, n, 1, 1, 0, stream, ctypes.pointer(at), 1)
+    return cu.cuLaunchKernelEx(ctypes.byref(cf), fn, arr, None)
 
 
 def upload_ck(cu, mod, ck_np) -> None:
@@ -148,7 +191,7 @@ def build_ptx() -> pathlib.Path:
         "@echo off\n"
         f'call "{VCVARS}" >nul 2>&1\n'
         f"cd /d {ROOT}\n"
-        "nvcc -cubin -arch=sm_120 -fmad=false -o life.cubin life.cu\n"
+        "nvcc -cubin -arch=sm_120 -fmad=false -Xcompiler /Zc:preprocessor -std=c++17 -o life.cubin life.cu\n"
         "if errorlevel 1 (echo NVCC_FAIL)\n",
         encoding="utf-8",
         newline="\n",
@@ -210,6 +253,7 @@ def run_case(
     steps_in: int = 1,
     ts: int = 256,
     law_prog=None,
+    b: int = 1,
 ) -> dict:
     """跑一例：参考侧 `HE.run_epoch`（Rust 内核） vs GPU 持久内核，逐位比。"""
     torch.manual_seed(0)
@@ -235,7 +279,7 @@ def run_case(
     f_target = 0.08
     cfg["f_target"] = f_target
     hist = torch.randint(
-        0, w_in.shape[0], (1, steps_in), generator=torch.Generator().manual_seed(7)
+        0, w_in.shape[0], (b, steps_in), generator=torch.Generator().manual_seed(7)
     )
 
     # ── 参考侧：**必须显式走 Rust 内核** ──
@@ -280,18 +324,20 @@ def run_case(
     _b_pi = float(np.float32(math.pi * float(cfg["basins"])))
     _g_gain = float(cfg["glia_gain"])
     if _sigma != 0.0:
-        noise_np = HE._noise_seq(seed, 1, n, steps_in + ts)
+        noise_np = HE._noise_seq(seed, b, n, steps_in + ts)
     else:
         noise_np = np.zeros(1, np.float32)
 
-    v = torch.zeros(n, dtype=torch.float32, device=dev)
-    refc = torch.zeros(n, dtype=torch.float32, device=dev)
-    z = torch.zeros(n, dtype=torch.uint8, device=dev)
+    bn = b * n
+    v = torch.zeros(bn, dtype=torch.float32, device=dev)
+    refc = torch.zeros(bn, dtype=torch.float32, device=dev)
+    z = torch.zeros(bn, dtype=torch.uint8, device=dev)
+    # `gain` / `f_i` 是 **n 长**：跨行共享、按批均值更新（照 Rust 的 `hist_gain_*`）
     gain = torch.ones(n, dtype=torch.float32, device=dev)
-    g_slow = torch.zeros(n, dtype=torch.float32, device=dev)
-    gfac = torch.ones(n, dtype=torch.float32, device=dev)
+    g_slow = torch.zeros(bn, dtype=torch.float32, device=dev)
+    gfac = torch.ones(bn, dtype=torch.float32, device=dev)
     f_i = torch.full((n,), f_target, dtype=torch.float32, device=dev)
-    fat = torch.zeros(nk, dtype=torch.float32, device=dev)
+    fat = torch.zeros(b * nk, dtype=torch.float32, device=dev)
     # **f64**：Rust 的 `f_run` 是 f64，EMA 也在 f64 里算
     f_run = torch.tensor([f_target], dtype=torch.float64, device=dev)
     conv_k = t32(conv_k_np)
@@ -305,15 +351,18 @@ def run_case(
         if _cur is None
         else t32(np.asarray(_cur, np.float32).reshape(-1))
     )
-    zf = torch.zeros(2 * n, dtype=torch.float32, device=dev)  # 双缓冲（见 .cu）
+    zf = torch.zeros(2 * bn, dtype=torch.float32, device=dev)  # 双缓冲（见 .cu）
     conv_sm = torch.zeros(n, dtype=torch.float32, device=dev)
     rec = torch.zeros(n, dtype=torch.float32, device=dev)
     psum = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
     phk = torch.zeros(nk + 1, dtype=torch.float32, device=dev)
     pmean = torch.zeros(1, dtype=torch.float32, device=dev)
     fsum = torch.zeros(1, dtype=torch.float32, device=dev)
-    basin_buf = torch.zeros(n, dtype=torch.float32, device=dev)
-    snaps = torch.zeros(steps_in + ts, n, dtype=torch.uint8, device=dev)
+    basin_buf = torch.zeros(bn, dtype=torch.float32, device=dev)
+    snaps = torch.zeros(steps_in + ts, bn, dtype=torch.uint8, device=dev)
+    # 跨行交换缓冲（双缓冲，奇偶按步号）
+    g_cnt = torch.zeros(3 * b * (nk + 2), dtype=torch.int32, device=dev)
+    g_z = torch.zeros(2 * bn, dtype=torch.uint8, device=dev)
 
     kp = K(
         n=n,
@@ -389,6 +438,7 @@ def run_case(
         _law_hold = (_lcode, _lcnst, _lslot)  # 必须活到 launch 之后（别名即引用）
     else:
         kp.law_on = 0
+    kp.b = b
 
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
@@ -439,6 +489,8 @@ def run_case(
         fsum,
         basin_buf,
         snaps,
+        g_cnt,
+        g_z,
     ]
     holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
     kv = ctypes.cast(ctypes.byref(kp), ctypes.c_void_p)
@@ -450,7 +502,7 @@ def run_case(
     # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
     # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。
     _st = ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)
-    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
+    rc = launch_kernel(cu, fn, b, n, _st, arr)
     assert rc == 0, f"cuLaunchKernel rc={rc}"
     torch.cuda.synchronize()
     gpu_sp = snaps[steps_in:].T.cpu().numpy()
@@ -471,7 +523,7 @@ def run_case(
     for _ in range(int(os.environ.get("QS_GPU_REPS", "9"))):
         e0, e1 = torch.cuda.Event(True), torch.cuda.Event(True)
         e0.record()
-        rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
+        rc = launch_kernel(cu, fn, b, n, _st, arr)
         e1.record()
         torch.cuda.synchronize()
         assert rc == 0, f"cuLaunchKernel rc={rc}"

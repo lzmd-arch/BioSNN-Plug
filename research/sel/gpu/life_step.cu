@@ -22,6 +22,9 @@
 // **不在本内核覆盖范围内的配置一律回落 Rust 内核**（见 `gpu_step.should_use`），
 // 绝不静默少算任何一项机制。
 
+#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+
 struct K {
     int n, steps_in, steps_sp, fan, k2, r, side, nk, n_slow;
     float theta, reset, rr, rho;
@@ -66,6 +69,9 @@ struct K {
     int ldict_n;
     unsigned char ldict_ty[8];
     float ldict_co[8];
+    // **批大小**（2026-11-30）：grid = b 块，一块一行，用 cluster 一起同步。
+    // `b == 1` 时集群只有一块，整条交换路径退化成原来的样子。
+    int b;
 };
 
 
@@ -349,10 +355,17 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     const float* recip, const float* conv_k, const float* noise, const float* cur_add,
     // ── 本步中间量（每步复用） ──
     float* zf, float* conv_sm, float* rec, float* psum, float* phk, float* pmean,
-    float* fsum, float* basin_buf, unsigned char* snaps, const K k
+    float* fsum, float* basin_buf, unsigned char* snaps,
+    // **跨行交换缓冲**（2026-11-30）：`g_cnt` 是 2×b×(nk+2) 个 int，
+    // `g_z` 是 2×b×n 字节。双缓冲 = 奇偶按步号，这样一次屏障就够。
+    int* g_cnt, unsigned char* g_z, const K k
 ) {
     const int n = k.n;
+    const int bb = (int)blockIdx.x;   // 这一块负责哪一行
+    const int base = bb * n;
     const int i = (int)threadIdx.x;
+    cg::cluster_group cl = cg::this_cluster();  // b==1 时退化成块内屏障
+
     const int side = k.side;
     const int lane = i & 31;
     // **并行归约**：三处跨元素归约都是整数计数（`z` 只有 0/1 ⇒ 加法可结合），
@@ -374,6 +387,13 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     __shared__ float s_fsum;
     __shared__ float s_field_sh;
     __shared__ float s_local_sh;
+    // `f_run` 是 f64 → f64→f32 的除法只让 0 号线程做。b>1 时各块算出的值
+    // 完全相同（同一批整数和），所以各块各存一份即可，不必跨块广播。
+    __shared__ double s_frun;
+    // 上一行的逐池计数（`g_cnt` 的一格）。b ≤ 8、nk ≤ 32 ⇒ 最多 272 个 int。
+    // **必须走共享**：线程 0 若直接从全局串行读 b*nk 格，每格各等一整个 L2 延迟
+    // （b=8、nk=4 实测多花 ~1 µs）；并行搬进来之后它只读 LDS。
+    __shared__ int s_gcnt[272];
     // 卷积的源（z 的 f32 版）搬到共享内存：32 宽的环面上，同一条 warp 的 32 条 lane
     // 在同一抽头上读的是 32 个**连续且互不同余**的地址 ⇒ 无 bank 冲突，且不再挤 L1。
     // **双缓冲**：卷积读 `cur`、神经元写 `nxt` ⇒ 两个相位可以并成一个（见下面的注释）
@@ -388,30 +408,40 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // **状态复位**（新纪元）：原来宿主每纪元要发 8 次 `zero_`/`fill_` 小内核（合计 ~0.2 ms）。
     if (k.do_reset) {
         if (i < n) {
-            v[i] = 0.0f;
-            refc[i] = 0.0f;
-            z[i] = 0;
-            g_slow[i] = 0.0f;
-            gfac[i] = 1.0f;
+            v[base + i] = 0.0f;
+            refc[base + i] = 0.0f;
+            z[base + i] = 0;
+            g_slow[base + i] = 0.0f;
+            gfac[base + i] = 1.0f;
+            // `gain`/`f_i` 是 **n 长**（跨行共享、按批均值更新）⇒ 各块写同样的值，
+            // 各块读回自己刚写的，不需要屏障。
             gain[i] = 1.0f;
             f_i[i] = k.f_target;
         }
         if (i == 0)
-            for (int q = 0; q < k.nk; ++q) fat[q] = 0.0f;
+            for (int q = 0; q < k.nk; ++q) fat[bb * k.nk + q] = 0.0f;
     }
     // `zf` 初值。**之后由神经元阶段自己维护**（不再每步单独拷一遍）——
     // 原来那遍拷贝要多一道屏障，而屏障是这个内核最贵的东西。
-    if (i < n) { zf[i] = __int2float_rn((int)z[i]); szf[0][i] = zf[i]; }
+    if (i < n) {
+        zf[base + i] = __int2float_rn((int)z[base + i]);
+        szf[0][i] = zf[base + i];
+    }
     {
         const unsigned am0 = __activemask();
-        const unsigned a0 = __ballot_sync(am0, (i < n) && (z[i] != 0));
+        const unsigned a0 = __ballot_sync(am0, (i < n) && (z[base + i] != 0));
         if ((i & 31) == 0) rmask[0][i >> 5] = a0;
     }
     if (i == 0) {
         for (int q = 0; q < k.nk; ++q) sp[q] = 0;
         sp_phi = 0;
         sp_zc = 0;
+        s_frun = *f_run;
     }
+    // **初始计数槽（第 2 格）**：`phi_g` 与 `f_run` 要的是**全网络**的量，
+    // 而 `sp[]` 是**逐行**的（`lphk`/`pmean`/`fsum` 都用它）。所以每步把各行的
+    // 计数写进 `g_cnt`，屏障后再各自求和 —— `sp[]` 本身不动。
+    // 第 2 格留给"上一步"：新纪元是 0，续跑时是上面数出来的那份。
     // **续跑（`do_reset == 0`）时先把结转的 z 数一遍**：Rust 是**每一步开头**用当前的 `z`
     // 算逐池量，而这里是在**上一步末尾**数的。新纪元第一帧的 `z` 是上个纪元留下的非零值
     // ⇒ 不补这一遍，第一帧的 `phi_g`/`phk` 就是 0（实测：纪元 0 一致、纪元 1 起全错）。
@@ -419,7 +449,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         __syncthreads();
         if (i < n) {
             const unsigned am0 = __activemask();
-            const bool on0 = (z[i] != 0);
+            const bool on0 = (z[base + i] != 0);
             const unsigned a0 = __ballot_sync(am0, on0);
             const unsigned a0p = __ballot_sync(am0, on0 && (k.n_slow > 0) && (i >= k.n_slow));
             const int q0 = pid[i & ~31];
@@ -432,6 +462,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         }
         __syncthreads();
     }
+    if (i == 0) {
+        const int cb0 = (2 * k.b + bb) * (k.nk + 2);
+        for (int q = 0; q < k.nk; ++q) g_cnt[cb0 + q] = sp[q];
+        g_cnt[cb0 + k.nk] = sp_phi;
+        g_cnt[cb0 + k.nk + 1] = sp_zc;
+    }
+    cl.sync();  // 让别的行也看到第 2 格（b==1 时是块内屏障）
+    for (int q = i; q < k.b * (k.nk + 2); q += n)
+        s_gcnt[q] = g_cnt[2 * k.b * (k.nk + 2) + q];
 
     // **相位划分（合并后只剩 3 道屏障）**：
     //   A 拿到 zf / 计数 / f_run；B 逐池量算完；然后**一个大相位**里做完
@@ -457,15 +496,15 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     const unsigned m_ge = __ballot_sync(0xffffffffu, (int)i >= k.n_slow);
     const float leakk = leak[i];
     const float pacek = pace[i];
-    float rv = (i < n) ? v[i] : 0.0f;
-    float rrc = (i < n) ? refc[i] : 0.0f;
+    float rv = (i < n) ? v[base + i] : 0.0f;
+    float rrc = (i < n) ? refc[base + i] : 0.0f;
     float rg = (i < n) ? gain[i] : 1.0f;
     float rfi = (i < n) ? f_i[i] : 0.0f;
-    float rgs = (i < n) ? g_slow[i] : 0.0f;
-    float rzf = (i < n) ? __int2float_rn((int)z[i]) : 0.0f;
+    float rgs = (i < n) ? g_slow[base + i] : 0.0f;
+    float rzf = (i < n) ? __int2float_rn((int)z[base + i]) : 0.0f;
     // `snaps`/`noise` 的地址每步都要算一次 `t*n+i`；改成指针每步前进 `n`。
-    unsigned char* snaps_p = snaps + i;
-    const float* noise_p = noise + i;  // 本线程的 z（f32，常驻）
+    unsigned char* snaps_p = snaps + base + i;
+    const float* noise_p = noise + base + i;  // 本线程的 z（f32，常驻）
     int cur = 0;
     for (int t = 0; t < k.steps_in + k.steps_sp; ++t) {
         const int is_in = (t < k.steps_in) ? 1 : 0;
@@ -479,11 +518,12 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             myphk = __fmul_rn(__int2float_rn(sp[i]), recip[i]);
             s_phk[i] = myphk;
             if (k.pfat > 0.0f || k.pcross > 0.0f) {
-                myfat = __fadd_rn(__fmul_rn(k.fat_rho, fat[i]), __fmul_rn(k.om_fat, myphk));
+                myfat = __fadd_rn(__fmul_rn(k.fat_rho, fat[bb * k.nk + i]),
+                                  __fmul_rn(k.om_fat, myphk));
                 s_fat[i] = myfat;
-                fat[i] = myfat;
+                fat[bb * k.nk + i] = myfat;
             } else {
-                myfat = fat[i];
+                myfat = fat[bb * k.nk + i];
                 s_fat[i] = myfat;
             }
         }
@@ -497,18 +537,31 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 s3 = __fadd_rn(s3, __shfl_sync(0xffffffffu, myfat, q));
             }
             if (i == 0) {
-                const double fr = *f_run;
+                const double fr = s_frun;
                 const double frr = fr / k.f_target_d;
                 s_field_sh = is_in ? (float)(k.gf_d * frr) : (float)k.gf_d;
                 s_local_sh = (k.glocal_d == 0.0) ? 0.0f
                            : (is_in ? (float)(k.glocal_d * frr) : (float)k.glocal_d);
                 s_pmean = __fmul_rn(acc, 1.0f / (float)k.nk);
                 s_fsum = s3;
+                // **`phi_g` 是全网（所有行 × 所有池）的量**：n_slow>0 时是整数计数除以
+                // `b*(n-n_slow)`；否则是 `Σ_j phk[j]`（j = bb*nk+q，**bb 主序**）乘
+                // `1/(b*nk)`——都是整数，顺序无关，各块算出来逐位相同。
                 float pg;
                 if (k.n_slow > 0) {
-                    pg = __fdiv_rn(__int2float_rn(sp_phi), (float)(n - k.n_slow));
+                    int cntg = 0;
+                    for (int bb2 = 0; bb2 < k.b; ++bb2)
+                        cntg += s_gcnt[bb2 * (k.nk + 2) + k.nk];
+                    pg = __fdiv_rn(__int2float_rn(cntg), (float)(k.b * (n - k.n_slow)));
                 } else {
-                    pg = __fmul_rn(acc, 1.0f / (float)k.nk);
+                    float accg = 0.0f;
+                    for (int bb2 = 0; bb2 < k.b; ++bb2) {
+                        const int cb2 = bb2 * (k.nk + 2);
+                        for (int q = 0; q < k.nk; ++q)
+                            accg = __fadd_rn(
+                                accg, __fmul_rn(__int2float_rn(s_gcnt[cb2 + q]), recip[q]));
+                    }
+                    pg = __fmul_rn(accg, 1.0f / (float)(k.b * k.nk));
                 }
                 s_phk[k.nk] = pg;
                 for (int q = 0; q < k.nk; ++q) sp[q] = 0;
@@ -627,7 +680,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                     fac = fminf(fmaxf(__fsub_rn(1.0f, __fmul_rn(k.glia_gain,
                                                         fminf(fmaxf(gv, 0.0f), 1.0f))), 0.05f), 2.0f);
                 }
-                gfac[i] = fac;
+                gfac[base + i] = fac;
                 // **mode 3（复发回路增益）**：Rust 在胶质之后做 `rec[j] *= gfac[j]`。
                 if (k.glia_mode == 3) v_rec = __fmul_rn(v_rec, fac);  // 复发回路增益
                 if (k.glia_mode == 1) g1 = fac;
@@ -651,7 +704,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lk0 = leakk;
             const float lrec = v_rec;
 
-            const float lnoise = (k.noise_sigma != 0.0f) ? noise[t * n + i] : 0.0f;
+            const float lnoise =
+                (k.noise_sigma != 0.0f) ? noise[t * (k.b * n) + base + i] : 0.0f;
             const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
 
             const float fld = k.scope_pool ? lphk : lpg;
@@ -660,7 +714,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float c;
             if (is_in) {
                 // **只在输入期读**：这条 load 原来是无条件的，而 264 步里只有 8 步用得上。
-                c = __fmul_rn(__fmul_rn(w_in[hist[t] * n + i], lgain), g1);
+                c = __fmul_rn(__fmul_rn(w_in[hist[bb * k.steps_in + t] * n + i], lgain), g1);
                 c = __fsub_rn(c, __fmul_rn(s_field, fld));
                 c = __fadd_rn(__fsub_rn(c, __fmul_rn(s_local, loc)), sb);
             } else {
@@ -738,32 +792,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // **下一层**的 z 只写共享（卷积用）；`rec` 也从共享取数 ⇒ 全局 `zf` 不必再写。
             szn[i] = nz;
             rzf = nz;
-            snaps[t * n + i] = (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
+            snaps[t * (k.b * n) + base + i] =
+                (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
 
-            // ── f_i 的 EMA + 相位内每 4 步的增益（门不同，照 Rust） ──
-            // **用本步的新 z（`nz`）**：Rust 的 `hist_gain_*` 拿的是神经元循环**之后**的 `z`。
-            if (is_in || k.gain_spont) {
-                rfi = __fadd_rn(__fmul_rn(0.9f, rfi), __fmul_rn(0.1f, nz));
-                const int tph = is_in ? t_in : t_sp;
-                if ((tph % 4) == 3) {
-                    float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
-                    x = fminf(fmaxf(x, -8.0f), 8.0f);
-                    const float tt = __fmul_rn(x, 0.125f);
-                    float p = 1.0f / 40320.0f;
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 5040.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 720.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 120.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 24.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 6.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 0.5f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
-                    p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
-                    const float p2 = __fmul_rn(p, p);
-                    const float p4 = __fmul_rn(p2, p2);
-                    const float e = __fmul_rn(p4, p4);
-                    rg = fminf(fmaxf(__fmul_rn(rg, e), 0.2f), 5.0f);
-                }
-            }
+            // **f_i 的 EMA 挪到集群屏障之后**（b>1 要读所有行的 z）。b=1 时
+            // `accz = 0 + nz`、`accz / 1.0f == nz` ⇒ 与原来的 `0.1f * nz` 逐位相同。
 
             // ── 计数：warp ballot + popc，每 warp 一次原子加（原来是每线程一次） ──
             // 整数加法可结合 ⇒ 归约顺序无关，**逐位不变**。
@@ -780,24 +813,71 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 atomicAdd(&sp_phi, __popc(act_phi));
             }
             if (!same) atomicAdd(&sp[pid[i]], on ? 1 : 0);
+            // 本行的 z 写进交换缓冲（双缓冲按 `cur`，与 szf/rmask 同一套奇偶）
+            g_z[cur * (k.b * n) + base + i] =
+                (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
         }
-        if (is_in) ++t_in; else ++t_sp;
-        __syncthreads();  // ── C ──
+        __syncthreads();  // ── C ──（本块的 sp[] 到这里才齐）
         if (i == 0) {
-            // `m` 是 f32 除法（照 Rust：`(zc as f32) / (bn as f32)`），
-            // 但 EMA 本身在 **f64** 里算——Rust 是 `0.9f64 * f_run + 0.1f64 * (m as f64)`。
-            const float m = __fdiv_rn(__int2float_rn(sp_zc), (float)n);
-            *f_run = 0.9 * *f_run + 0.1 * (double)m;
+            const int cb = (cur * k.b + bb) * (k.nk + 2);
+            for (int q = 0; q < k.nk; ++q) g_cnt[cb + q] = sp[q];
+            g_cnt[cb + k.nk] = sp_phi;
+            g_cnt[cb + k.nk + 1] = sp_zc;
         }
+        cl.sync();  // ── 跨块 ──（**所有线程**都要到，不能放进 if 里）
+        // **跨行的四样**：f_i（z 的批均值）、池计数、`phi_g`、`f_run`。
+        // 前三样都由每个块**各算一遍**（输入相同 ⇒ 结果逐位相同），所以只有一道屏障。
+        if (i < n && (is_in || k.gain_spont)) {
+            // Rust：`acc = 0f32; for bb { acc += z[bb*n+i] as f32 }`，按 bb 升序 —— 顺序照抄
+            float accz = 0.0f;
+            for (int bb2 = 0; bb2 < k.b; ++bb2)
+                accz = __fadd_rn(accz, __int2float_rn((int)g_z[cur * (k.b * n) + bb2 * n + i]));
+            rfi = __fadd_rn(__fmul_rn(0.9f, rfi),
+                            __fmul_rn(0.1f, __fdiv_rn(accz, (float)k.b)));
+            const int tph = is_in ? t_in : t_sp;
+            if ((tph % 4) == 3) {
+                float x = __fmul_rn(k.eta_hist, __fsub_rn(k.f_target, rfi));
+                x = fminf(fmaxf(x, -8.0f), 8.0f);
+                const float tt = __fmul_rn(x, 0.125f);
+                float p = 1.0f / 40320.0f;
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 5040.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 720.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 120.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 24.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f / 6.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 0.5f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
+                p = __fadd_rn(__fmul_rn(p, tt), 1.0f);
+                const float p2 = __fmul_rn(p, p);
+                const float p4 = __fmul_rn(p2, p2);
+                const float e = __fmul_rn(p4, p4);
+                rg = fminf(fmaxf(__fmul_rn(rg, e), 0.2f), 5.0f);
+            }
+        }
+        // `t_in`/`t_sp` 的推进必须**在 f_i 那一段之后**（它靠 `tph % 4` 取相位）
+        if (is_in) ++t_in; else ++t_sp;
+        if (i == 0) {
+            int szc = 0;
+            for (int bb2 = 0; bb2 < k.b; ++bb2)
+                szc += g_cnt[(cur * k.b + bb2) * (k.nk + 2) + k.nk + 1];
+            // `m` 是 f32 除法（照 Rust：`(zc as f32) / (bn as f32)`），EMA 本身在 **f64** 里算
+            const float m = __fdiv_rn(__int2float_rn(szc), (float)(k.b * n));
+            s_frun = 0.9 * s_frun + 0.1 * (double)m;
+        }
+        // 本步刚写的那一格并行搬进共享（下一步的相位 A 读它，中间隔着循环顶端的屏障）
+        for (int q = i; q < k.b * (k.nk + 2); q += n)
+            s_gcnt[q] = g_cnt[cur * k.b * (k.nk + 2) + q];
         cur = nxt;  // 全线程一致地翻转双缓冲
     }
     // 整段循环里状态只在寄存器；**纪元末尾一次性写回**（下一次启动从这里接着走）。
     if (i < n) {
-        v[i] = rv;
-        refc[i] = rrc;
+        v[base + i] = rv;
+        refc[base + i] = rrc;
         gain[i] = rg;
         f_i[i] = rfi;
-        g_slow[i] = rgs;
-        z[i] = (rzf != 0.0f) ? (unsigned char)1 : (unsigned char)0;
+        g_slow[base + i] = rgs;
+        z[base + i] = (rzf != 0.0f) ? (unsigned char)1 : (unsigned char)0;
     }
+    // `f_run` 是全局状态：各块的值相同，只让 0 号块写
+    if (bb == 0 && i == 0) *f_run = s_frun;
 }

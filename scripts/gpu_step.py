@@ -109,6 +109,8 @@ class K(ctypes.Structure):
         ("ldict_n", ctypes.c_int),
         ("ldict_ty", ctypes.c_ubyte * 8),
         ("ldict_co", ctypes.c_float * 8),
+        # b>1：grid=b 块、一块一行、集群一起同步（2026-11-30）
+        ("b", ctypes.c_int),
     ]
 
 
@@ -152,7 +154,7 @@ def _build() -> pathlib.Path:
         "@echo off\n"
         f'call "{_VCVARS}" >nul 2>&1\n'
         f"cd /d {_BUILD}\n"
-        "nvcc -cubin -arch=sm_120 -fmad=false -o life_prod.cubin life_prod.cu\n"
+        "nvcc -cubin -arch=sm_120 -fmad=false -Xcompiler /Zc:preprocessor -std=c++17 -o life_prod.cubin life_prod.cu\n"
         "if errorlevel 1 (echo NVCC_FAIL)\n",
         encoding="utf-8",
         newline="\n",
@@ -344,6 +346,9 @@ def _build_session(
         fsum=torch.zeros(1, dtype=torch.float32, device=dev),
         basin_buf=torch.zeros(n, dtype=torch.float32, device=dev),
         snaps=torch.zeros(steps, n, dtype=torch.uint8, device=dev),
+        # 跨行交换缓冲（双缓冲 + 一格"初始"）
+        g_cnt=torch.zeros(3 * (nk + 2), dtype=torch.int32, device=dev),
+        g_z=torch.zeros(2 * n, dtype=torch.uint8, device=dev),
         hist=torch.zeros(steps_in, dtype=torch.uint32, device=dev),
         leak_d=t32(leak),
         pace_d=t32(pace),
@@ -560,6 +565,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
                 "fsum",
                 "basin_buf",
                 "snaps",
+                "g_cnt",
+                "g_z",
             )
         ]
         holders = [ctypes.c_void_p(int(a.data_ptr())) for a in args]
@@ -621,6 +628,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         kp.ldict_co[_n_ld] = _f32(_lv_)
         _n_ld += 1
     kp.ldict_n = _n_ld
+    kp.b = 1
 
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
