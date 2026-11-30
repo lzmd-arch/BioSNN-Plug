@@ -1,4 +1,4 @@
-# ruff: noqa: T201
+# ruff: noqa: N812, C408
 """找"最佳耦合点与数量"：扫 `b × g_local × gf × eta_gain`，按个体自己的标准判。
 
 判据（**写于跑之前**，见 `research/sel/hypothesis-ledger.md` v102 预注册）：
@@ -125,7 +125,9 @@ def main() -> int:
         if not rs:
             continue
         fr = [x for r in rs for x in r["firing"]]
-        sd_ = [x for r in rs for x, f in zip(r["rate_sd"], r["firing"]) if LO <= f <= HI]
+        sd_ = [
+            x for r in rs for x, f in zip(r["rate_sd"], r["firing"], strict=True) if LO <= f <= HI
+        ]
         inband = [LO <= x <= HI for x in fr]
         cells.append(
             {

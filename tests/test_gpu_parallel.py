@@ -115,7 +115,7 @@ def test_parallel_matches_sequential(k):
     seq = [gpu_step.run_epoch(*t) for t in tasks]
     par = gpu_step.run_epoch_many(tasks)
     assert len(par) == len(tasks)
-    for i, (a, b) in enumerate(zip(seq, par, strict=True)):
+    for a, b in zip(seq, par, strict=True):
         _assert_same(a, b)
 
 

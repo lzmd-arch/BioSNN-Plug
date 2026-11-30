@@ -1,4 +1,4 @@
-# ruff: noqa: T201
+# ruff: noqa: N812, C408
 """步进内核的**主基准**：一次内核启动的 µs/步。
 
 ## 主基准的配置（写死在这里，别在别处另立一套）
@@ -119,7 +119,7 @@ def main() -> None:
     print(f"cplx=1  b={args.b}  n={n}  steps={steps}")
     print(f"当前内核  中位 {statistics.median(base):.3f}  最小 {min(base):.3f}  µs/步")
     if args.ab is not None:
-        d = sorted(x - y for x, y in zip(base, other))
+        d = sorted(x - y for x, y in zip(base, other, strict=True))
         print(
             f"对照      中位 {statistics.median(other):.3f}  最小 {min(other):.3f}\n"
             f"当前−对照 中位 {statistics.median(d):+.3f}  最小 {d[0]:+.3f}  最大 {d[-1]:+.3f}"
