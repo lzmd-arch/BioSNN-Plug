@@ -766,9 +766,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 int cnt_nb = 0;
                 for (int ky = 0; ky < 2 * k.nidx_r + 1; ++ky) {
                     const int hw = (int)g_hw[ky];
-                    int ry = yy0 + ky - k.nidx_r;
-                    if (ry < 0) ry += side;
-                    else if (ry >= side) ry -= side;
+                    // `side` 是 2 的幂 ⇒ `(yy0 + ky - r) & msk` 就是环面回绕（补码下负数也对），
+                    // 省掉每行两条带分支的 `ISETP`。
+                    const int ry = (yy0 + ky - k.nidx_r) & msk;
                     const unsigned wrow = __funnelshift_r(rmask[cur][ry], rmask[cur][ry],
                                                           (unsigned)((xx0 - hw) & msk));
                     const int nb = 2 * hw + 1;
