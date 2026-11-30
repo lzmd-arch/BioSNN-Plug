@@ -60,7 +60,8 @@ from scripts.audit_lawfulness import (
 #:   只有 1 条走了 `law=measured:sig7-200seeds`（有实测出处）。另有 1 行混着结构计数与量程端点，**按更严的一侧记成 rate**（宁可多计）。
 #: - 2026-11-30 **A 批次 2b**（`main()` 之外那 63 个逐条判：42 仪器 / 21 速率，17 个因行长先跳过）：**131**。
 #: - 2026-11-30 **A 批次 2c**（`main()` 前 72 个逐条判：24 仪器 / 36 速率，10 个因行长跳过）：**167**。
-RATE_BUDGET = 167
+#: - 2026-12-01 **A 批次 2d**（`main()` 再 64 个逐条判；另把 21 条超长的 `ap.add_argument` 拆行标注）：**172**。
+RATE_BUDGET = 172
 
 
 def test_baseline_exists() -> None:

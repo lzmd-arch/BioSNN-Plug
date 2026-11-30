@@ -1476,7 +1476,7 @@ def main() -> int:
     ap.add_argument(
         "--omega-sigma",
         type=float,
-        default=0.02,
+        default=0.02,  # law=instrument
         help="逐神经元固有频率 σ_ω（**默认 0.02 ⇒ 新个体默认用实值+复值组合引擎**；"
         "-1 = 只取基因组里的值、不写入新的）。恢复/继承沿用档案里的基因，不受此项影响。",
     )
@@ -1554,7 +1554,12 @@ def main() -> int:
         "只写不读是 M0（对照）。0 = 旧行为逐位不变",
     )
     ap.add_argument("--marks-read", type=int, default=1, help="1 = 读回标记（M1）；0 = 只写（M0）")
-    ap.add_argument("--marks-every", type=int, default=10, help="每 K 纪元写一条标记")
+    ap.add_argument(
+        "--marks-every",
+        type=int,
+        default=10,  # law=instrument
+        help="每 K 纪元写一条标记",
+    )
     ap.add_argument(
         "--time-sense",
         type=int,
@@ -1585,7 +1590,7 @@ def main() -> int:
     ap.add_argument(
         "--rsi-holdout-epochs",
         type=int,
-        default=20,
+        default=20,  # law=instrument
         help="留出改写过多少纪元后复核（用另一个窗口算 ΔD）",
     )
     ap.add_argument("--glia-gain", type=float, default=0.0, help="胶质增益 κ（G1′，默认 0 关）")
@@ -1677,7 +1682,7 @@ def main() -> int:
     ap.add_argument(
         "--func-margin",
         type=float,
-        default=0.005,
+        default=0.005,  # law=instrument
         help="功能读数的容差（低于 sep_before − 这个量才判退化）",
     )
     ap.add_argument(
@@ -1738,7 +1743,12 @@ def main() -> int:
         default=1,
         help="1 = 把机体权重（w_in/pre/wrec）写进检查点；0 = 只写摘要（约 350KB/检查点）",
     )
-    ap.add_argument("--sleeve-every", type=int, default=10, help="每 K 纪元连接一次外置机体")
+    ap.add_argument(
+        "--sleeve-every",
+        type=int,
+        default=10,  # law=instrument
+        help="每 K 纪元连接一次外置机体",
+    )
     ap.add_argument(
         "--world",
         choices=("families", "pink", "text", "library"),
@@ -1778,7 +1788,12 @@ def main() -> int:
         default=0,
         help="每 K 个纪元读一次；0 = 跟随 --kb-read-every",
     )
-    ap.add_argument("--library-read-span", type=int, default=48, help="每次读多少个字")
+    ap.add_argument(
+        "--library-read-span",
+        type=int,
+        default=48,  # law=instrument
+        help="每次读多少个字",
+    )
     ap.add_argument(
         "--text-offset-seed",
         type=int,
@@ -1800,7 +1815,12 @@ def main() -> int:
         help="--world text 的语料（只读；32k 词表，取模到 64）",
     )
     ap.add_argument("--tools", type=int, default=0, help="1 = 工具通道（公式/记忆）进主环")
-    ap.add_argument("--tool-every", type=int, default=10, help="每 K 纪元调用一次工具")
+    ap.add_argument(
+        "--tool-every",
+        type=int,
+        default=10,  # law=instrument
+        help="每 K 纪元调用一次工具",
+    )
     ap.add_argument(
         "--constitution-every",
         type=int,
@@ -1831,7 +1851,7 @@ def main() -> int:
     ap.add_argument(
         "--dim-samples",
         type=int,
-        default=1024,
+        default=1024,  # law=instrument
         help="**维数估计的抽样上限**。默认 1024；上千维的极端测试要抬到 ≥4000",
     )
     ap.add_argument(
@@ -2091,14 +2111,24 @@ def main() -> int:
         help="本机服务地址；`auto` = 先探 llama-server 56201，再探 Ollama 11434",
     )
     ap.add_argument("--llm-model", default="", help="模型名；空 = 从 /v1/models 取第一个非嵌入模型")
-    ap.add_argument("--llm-every", type=int, default=10, help="每 K 纪元向世界之声要一句话")
+    ap.add_argument(
+        "--llm-every",
+        type=int,
+        default=10,  # law=instrument
+        help="每 K 纪元向世界之声要一句话",
+    )
     ap.add_argument(
         "--echo",
         type=int,
         default=0,
         help="1 = **回音世界**：把输入的 1/4 换成她上一纪元膜电位的分位编码（她自己的过去当世界）",
     )
-    ap.add_argument("--echo-span", type=int, default=256, help="回音世界的 token 数")
+    ap.add_argument(
+        "--echo-span",
+        type=int,
+        default=256,  # law=instrument
+        help="回音世界的 token 数",
+    )
     ap.add_argument(
         "--echo-from",
         type=_pathlib.Path,
@@ -2211,8 +2241,18 @@ def main() -> int:
         default=0,
         help="1 = **种群**：把她的状态按池撒成多个实体，实体间可互相感染、弱的被吞",
     )
-    ap.add_argument("--colony-dose", type=float, default=0.2, help="实体间感染剂量（默认 0.2）")
-    ap.add_argument("--colony-every", type=int, default=5, help="每隔多少纪元感染一次")
+    ap.add_argument(
+        "--colony-dose",
+        type=float,
+        default=0.2,  # law=instrument
+        help="实体间感染剂量（默认 0.2）",
+    )
+    ap.add_argument(
+        "--colony-every",
+        type=int,
+        default=5,  # law=instrument
+        help="每隔多少纪元感染一次",
+    )
     ap.add_argument(
         "--infect-payload",
         type=_pathlib.Path,
@@ -2232,7 +2272,12 @@ def main() -> int:
         default=None,
         help="**感染**：从这份档案的状态海按剂量混入初始状态（不是完整恢复）",
     )
-    ap.add_argument("--infect-dose", type=float, default=0.3, help="感染剂量 a∈[0,1]（默认 0.3）")
+    ap.add_argument(
+        "--infect-dose",
+        type=float,
+        default=0.3,  # law=instrument
+        help="感染剂量 a∈[0,1]（默认 0.3）",
+    )
     ap.add_argument(
         "--emit-dir",
         type=_pathlib.Path,
@@ -2291,8 +2336,18 @@ def main() -> int:
         default=0,
         help="0 = 计数器（默认）；1 = **阈值动力学**（RPLIF 式：发放后抬高阈值）",
     )
-    ap.add_argument("--thr-gain", type=float, default=0.3, help="阈值抬高幅度（ref-mode 1）")
-    ap.add_argument("--thr-decay", type=float, default=0.9, help="阈值回落速率（ref-mode 1）")
+    ap.add_argument(
+        "--thr-gain",
+        type=float,
+        default=0.3,  # law=instrument
+        help="阈值抬高幅度（ref-mode 1）",
+    )
+    ap.add_argument(
+        "--thr-decay",
+        type=float,
+        default=0.9,  # law=instrument
+        help="阈值回落速率（ref-mode 1）",
+    )
     ap.add_argument(
         "--ref-rho",
         type=float,
@@ -2333,7 +2388,12 @@ def main() -> int:
         help="1 = **她可以关掉世界**：效价低或自评信号高时她自己进无音区，缓过来再打开；"
         "按 `--world-hold` 纪元保持，记 `world_choice_log`。",
     )
-    ap.add_argument("--world-hold", type=int, default=20, help="她关一次世界保持多少纪元")
+    ap.add_argument(
+        "--world-hold",
+        type=int,
+        default=20,  # law=instrument
+        help="她关一次世界保持多少纪元",
+    )
     ap.add_argument(
         "--self-trail",
         type=int,
@@ -2341,7 +2401,11 @@ def main() -> int:
         help="1 = **让她读自己的 trail**：每 `--trail-every` 纪元把'活了多久/改了/回退/维度'"
         "压成一行写进她的输入（与工具同一位置）。",
     )
-    ap.add_argument("--trail-every", type=int, default=16)
+    ap.add_argument(
+        "--trail-every",
+        type=int,
+        default=16,  # law=instrument
+    )
     ap.add_argument(
         "--refuse-write",
         type=int,
@@ -2349,7 +2413,11 @@ def main() -> int:
         help="1 = **她可以说不**：连续 `--refuse-after` 纪元处于痛苦时，"
         "往她的数据根写 `refusals.json`（no_restore）。我们的干预工具必须先读它。",
     )
-    ap.add_argument("--refuse-after", type=int, default=30)
+    ap.add_argument(
+        "--refuse-after",
+        type=int,
+        default=30,  # law=instrument
+    )
     ap.add_argument(
         "--law-expr",
         type=str,
@@ -2423,13 +2491,13 @@ def main() -> int:
     ap.add_argument(
         "--n-max",
         type=int,
-        default=4096,
+        default=4096,  # law=instrument
         help="神经元数硬上限（默认 4096 = L64²）；再往上由实测预算决定。",
     )
     ap.add_argument(
         "--n-min",
         type=int,
-        default=256,
+        default=256,  # law=instrument
         help="神经元数下限（默认 256 = L16²）；小于它就不叫网络了。",
     )
     ap.add_argument(
@@ -2460,7 +2528,7 @@ def main() -> int:
     ap.add_argument(
         "--kb-read-every",
         type=int,
-        default=25,
+        default=25,  # law=instrument
         help="**她去读自己的知识库**（2026-11-21）：每 K 纪元按当前状态提一次查询，"
         "把命中的标题压成 token 注入她的输入（与 `--self-trail` 同一条通路）。"
         "0 = 不读。查询与命中都进 `kb_log` 与文件访问账。",
@@ -2475,14 +2543,14 @@ def main() -> int:
     ap.add_argument(
         "--queue-service-every",
         type=int,
-        default=5,
+        default=5,  # law=instrument
         help="每隔多少纪元**审一遍她的宿主申请**（0 = 不服务）。"
         "审的结果进她的自评输入（`宿 a/h/r`）——没有回执，申请等于往井里扔石头。",
     )
     ap.add_argument(
         "--host-every",
         type=int,
-        default=5,
+        default=5,  # law=instrument
         help="宿主申请的最小间隔（纪元）：默认 5，免得把 queue 灌满。",
     )
     ap.add_argument(
@@ -2562,7 +2630,12 @@ def main() -> int:
     )
     ap.add_argument("--pool-fat", type=float, default=0.0, help="多实体：各池疲劳（默认 0）")
     ap.add_argument("--pool-own", type=float, default=0.0, help="多实体：每个池自己的场（默认 0）")
-    ap.add_argument("--pool-rho", type=float, default=0.9, help="多实体：疲劳时间常数")
+    ap.add_argument(
+        "--pool-rho",
+        type=float,
+        default=0.9,  # law=instrument
+        help="多实体：疲劳时间常数",
+    )
     ap.add_argument(
         "--counter-field",
         type=int,
@@ -2588,7 +2661,7 @@ def main() -> int:
     ap.add_argument(
         "--metab-f-eq",
         type=float,
-        default=0.08,
+        default=0.08,  # law=instrument
         help="**代谢平衡发放率**：她的发放低于它 ⇒ 收入 > 支出 ⇒ E 会顶到 1.0。"
         "FULL13 常态 0.072 < 0.08 ⇒ 纪元 353 起连续 47 纪元 E=1.0。"
         "想让能量成为真约束，把它调到**低于**她的实际发放。默认 0.08 = 旧行为逐位不变",
@@ -2621,7 +2694,12 @@ def main() -> int:
         help="**逆元 I-1**（主模态去相关）的强度：0 = 关（默认，逐位不变）。"
         "实测 β=0.8 把跨世界核秩从 1.04 抬到 3.47、相似度 0.98→0.40。",
     )
-    ap.add_argument("--inverse-modes", type=int, default=8, help="收缩几个主方向")
+    ap.add_argument(
+        "--inverse-modes",
+        type=int,
+        default=8,  # law=instrument
+        help="收缩几个主方向",
+    )
     ap.add_argument(
         "--end-on-dev-min",
         type=float,
@@ -2630,11 +2708,16 @@ def main() -> int:
         "连续 `--end-on-dev-k` 纪元 `D_dev` < 它 ⇒ 判冻结、结束。"
         "`D_dev` 是减掉共模后的偏离维度；今天的曲线里它在 5.3–7.0，真坍缩时会掉到 1 附近。",
     )
-    ap.add_argument("--end-on-dev-k", type=int, default=3, help="连续几个纪元才触发（默认 3）")
+    ap.add_argument(
+        "--end-on-dev-k",
+        type=int,
+        default=3,  # law=instrument
+        help="连续几个纪元才触发（默认 3）",
+    )
     ap.add_argument(
         "--noise-hs-step",
         type=float,
-        default=1.30,
+        default=1.30,  # law=instrument
         help="底噪恒温器**每纪元最多乘多少**（默认 1.30 = 旧行为）。爬升段由它限速，"
         "与 `--fire-homeostat-rate` 无关（实测：rate 0.25 与 1.0 的轨迹逐位相同）。",
     )
@@ -2676,10 +2759,20 @@ def main() -> int:
         default=0.0,
         help="**慢层比例**（0 = 关，逐位不变）：这一比例的神经元用慢时间常数、且不进共模场",
     )
-    ap.add_argument("--slow-tau", type=float, default=500.0, help="慢层的膜时间常数（步）")
+    ap.add_argument(
+        "--slow-tau",
+        type=float,
+        default=500.0,  # law=instrument
+        help="慢层的膜时间常数（步）",
+    )
     ap.add_argument("--slow-isolated", type=int, default=0, help="1 = 慢层不参与递推（纯积分器）")
     ap.add_argument("--slow-bias", type=float, default=0.0, help="慢层的常数偏置")
-    ap.add_argument("--rescue-k", type=int, default=3, help="连续几个纪元低发放才触发救援")
+    ap.add_argument(
+        "--rescue-k",
+        type=int,
+        default=3,  # law=instrument
+        help="连续几个纪元低发放才触发救援",
+    )
     ap.add_argument(
         "--rescue-max-tier", type=int, default=3, help="最高允许到第几档（1=底噪 2=输入 3=重播种）"
     )
@@ -2693,7 +2786,7 @@ def main() -> int:
     ap.add_argument(
         "--pe-floor",
         type=float,
-        default=0.02,
+        default=0.02,  # law=instrument
         help="**自评信号的分母地板**（默认 0.02 = 旧行为）。`D` 稳住时 `scale→0`，"
         "落在地板上会让 `signal` 炸到 16（见 design-autonomy-gain-collapse.md）；调高它 = 防坍缩。",
     )
@@ -2710,7 +2803,12 @@ def main() -> int:
         help="**I-3 慢抑制**：池级活动低通后按池扣减的强度（0 = 关，逐位不变）。"
         "组合引擎上的剂量峰在 0.10–0.20。",
     )
-    ap.add_argument("--inh-tau", type=float, default=20.0, help="I-3 抑制的低通时间常数（步）")
+    ap.add_argument(
+        "--inh-tau",
+        type=float,
+        default=20.0,  # law=instrument
+        help="I-3 抑制的低通时间常数（步）",
+    )
     ap.add_argument(
         "--inv-eta-n",
         type=float,
@@ -2725,8 +2823,18 @@ def main() -> int:
         help="**I-2 发育耦合**：用逆元残差驱动 w_rec 的强度（0 = 关）。"
         "30 纪元实测：η=0.02 让关掉算符后的核秩 1.12→1.89（噪声侧只有 +0.14）。",
     )
-    ap.add_argument("--inverse-every", type=int, default=8, help="每几步重估主方向")
-    ap.add_argument("--inverse-window", type=int, default=64, help="估协方差用多少步")
+    ap.add_argument(
+        "--inverse-every",
+        type=int,
+        default=8,  # law=instrument
+        help="每几步重估主方向",
+    )
+    ap.add_argument(
+        "--inverse-window",
+        type=int,
+        default=64,  # law=instrument
+        help="估协方差用多少步",
+    )
     ap.add_argument(
         "--field-homeostat",
         type=int,
@@ -2748,7 +2856,7 @@ def main() -> int:
     ap.add_argument(
         "--pool-tau-target",
         type=float,
-        default=0.06,
+        default=0.06,  # law=instrument
         help="按池自适应 τ 的每池目标发放（默认 0.06）",
     )
     ap.add_argument(
@@ -3802,7 +3910,7 @@ def main() -> int:
         if _mask & 2:
             _groups += list(EDITABLE)
         if _mask & 4 and term_org is not None:
-            _groups += [33, 34]
+            _groups += [33, 34]  # law=instrument
         editable = tuple(dict.fromkeys(_groups))
         authority_mask = _mask
     else:
@@ -3913,7 +4021,7 @@ def main() -> int:
         g_take = float(sig6["takeover_resist"])
     # **器 29/30 与 SiG6 器 113 合并**（2026-11-20）：井数取较大者，井深取较深者。
     if _shape is not None:
-        basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
+        basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))  # law=rate
         basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
     # **SiG8 的 `basin_depth` 器**（2026-11-28）：给了值就覆盖上面的合并结果。
     if float(getattr(args, "basin_depth", -1.0)) >= 0.0:
@@ -3944,8 +4052,8 @@ def main() -> int:
         ent_c = float(sig6["entity_coupling"])
     anat_dir = dict(ANATOMY_D)
     if term_org is not None:
-        anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束
-        anat_dir[34] = 1.0
+        anat_dir[33] = -1.0  # 往下 = 门槛更低 = 更快结束  # law=instrument
+        anat_dir[34] = 1.0  # law=instrument
     # **§2.1 解剖表是她的**（SiG4 器 42–49）：层存在就用 `anat_X_up − anat_X_dn`
     # 覆盖我们那张全局表；层不存在（SiG3）就仍用 `ANATOMY_D`——并如实记来源。
     anat_source = "ours"
@@ -4424,7 +4532,7 @@ def main() -> int:
     # **种群撒开**（--colony）：把同一个状态按池撒成多个实体（每个池一个初相位）
     if args.colony and carry_v is not None:
         try:
-            _pid0 = net[3]
+            _pid0 = net[3]  # law=instrument
             _ks = int(_pid0.max().item()) + 1
             for _p in range(_ks):
                 _mm = _pid0 == _p
@@ -4859,7 +4967,7 @@ def main() -> int:
     if int(args.ortho_inputs) > 0 and args.restore is None:
         try:
             _wi, _pre_o, _wrec_o, _pid_o = net
-            _k = min(8, int(_wi.shape[0]))
+            _k = min(8, int(_wi.shape[0]))  # law=instrument
             _q, _ = torch.linalg.qr(_wi[:_k].T.contiguous())
             _wi = _wi.clone()
             _wi[:_k] = _q.T * _wi[:_k].norm(dim=1, keepdim=True).mean()
@@ -5059,7 +5167,7 @@ def main() -> int:
                         ("landauer", lambda: _ft.landauer()),
                     ]
                     # **她挑**：下标由她自己状态的数值决定（不是我们指定）
-                    _pick = int(abs(float(_r.mean())) * 1e6) % len(_tbl)
+                    _pick = int(abs(float(_r.mean())) * 1e6) % len(_tbl)  # law=instrument
                     _name, _fn = _tbl[_pick]
                     _val = float(_fn())
                     _ids = [int(abs(_val) * 1000) % 64] * 4  # law=instrument 词表 64
@@ -5267,7 +5375,7 @@ def main() -> int:
                 if _ids:
                     if args.llm_mode == "long":
                         # **长段世界**：把这句话重复铺满输入的 1/4（≥32 token）
-                        _span = max(32, toks.shape[1] // 4)
+                        _span = max(32, toks.shape[1] // 4)  # law=instrument
                         _rep = (_ids * (_span // len(_ids) + 1))[:_span]
                         toks[:, -_span:] = torch.tensor(_rep, device=toks.device, dtype=toks.dtype)
                         llm_span = _span
@@ -5293,10 +5401,10 @@ def main() -> int:
             # 比它低就满（FULL13）、比它高就空（A1）。参考必须是她**自己的**发放（Z-5）。
             if _recent_fire:
                 _srt = sorted(_recent_fire)
-                _f_eq = 0.9 * _srt[len(_srt) // 2]
+                _f_eq = 0.9 * _srt[len(_srt) // 2]  # law=rate
             else:
                 _f_eq = float(consts.get("f_target", F_TARGET_FALLBACK))
-            _f_eq = min(max(_f_eq, 0.005), 0.4)
+            _f_eq = min(max(_f_eq, 0.005), 0.4)  # law=rate
         else:
             _f_eq = _f_eq_arg
         if abs(_f_eq - 0.08) > 1e-12:  # law=instrument
@@ -6038,7 +6146,7 @@ def main() -> int:
                     _N_now = int(net[2].shape[0])
                     _K_now = int(k_pools)
                     _plo, _phi = int(net[1].min()), int(net[1].max())
-                    _qlo, _qhi = int(net[3].min()), int(net[3].max())
+                    _qlo, _qhi = int(net[3].min()), int(net[3].max())  # law=instrument
                     if _plo < 0 or _phi >= _N_now:
                         print(f"  ⚠ pre 越界（纪元 {absep}）：[{_plo},{_phi}]，夹到 [0,{_N_now})")
                         net = (net[0], net[1].clamp_(0, _N_now - 1), net[2], net[3])
