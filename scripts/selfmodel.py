@@ -125,7 +125,7 @@ class SelfModel:
         life: float = 1.0,
         lesion_scale: float = 1.0,
         retain: float = 1.0,
-        pe_floor: float = 0.02,
+        pe_floor: float = 0.02,  # law=rate
         signal_cap: float = 0.0,
     ) -> Reading:
         """吃进**这一刻**的读数，返回她对自己的判断（预测是给**下一步**的）。"""

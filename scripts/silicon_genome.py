@@ -305,8 +305,8 @@ OMEGA_MAGIC = "GGGGGG"
 
 def encode_omega(seq: str, sigma: float) -> str:
     """把 `σ_ω` 写进基因组。`σ_ω = 0` 即实值个体（与旧基因组等价）。"""
-    v = max(0, min(255, round(float(sigma) * 1000)))
-    return append_to_carrier(seq, "b", 0, OMEGA_MAGIC + _enc(v, 4))
+    v = max(0, min(255, round(float(sigma) * 1000)))  # law=instrument
+    return append_to_carrier(seq, "b", 0, OMEGA_MAGIC + _enc(v, 4))  # law=instrument
 
 
 def read_omega(seq: str) -> float:
@@ -316,10 +316,10 @@ def read_omega(seq: str) -> float:
         carry = info["rail_b"][0].get("carrier") or ""
     except Exception:
         return 0.0
-    step = len(OMEGA_MAGIC) + 4
+    step = len(OMEGA_MAGIC) + 4  # law=instrument
     for i in range(0, max(0, len(carry) - step + 1), 2):
         if carry[i : i + len(OMEGA_MAGIC)] == OMEGA_MAGIC:
-            return int(_n(carry[i + len(OMEGA_MAGIC) : i + step])) / 1000.0
+            return int(_n(carry[i + len(OMEGA_MAGIC) : i + step])) / 1000.0  # law=instrument
     return 0.0
 
 
@@ -599,7 +599,7 @@ def _stretch(v: float) -> float:
     直接当 0–1 用，最高档永远用不到（暗能增益上限只到 0.70）。
     这里按经验区间 [0.02, 0.55] 线性铺满：p5→0.06、中位→0.30、p95→0.91。
     """
-    return max(0.0, min(1.0, (float(v) - 0.02) / 0.53))
+    return max(0.0, min(1.0, (float(v) - 0.02) / 0.53))  # law=measured:sig7-200seeds
 
 
 def restart_of(segment: str):
@@ -607,9 +607,9 @@ def restart_of(segment: str):
     if v is None:
         return None
     return {
-        "threshold": 0.3 + 0.6 * _stretch(v["restart_threshold"]),
+        "threshold": 0.3 + 0.6 * _stretch(v["restart_threshold"]),  # law=rate
         "fragment_rate": _stretch(v["fragment_rate"]),
-        "fragment_span": round(4 + 28 * _stretch(v["fragment_span"])),
+        "fragment_span": round(4 + 28 * _stretch(v["fragment_span"])),  # law=rate
     }
 
 
@@ -618,11 +618,11 @@ def overdrive_of(segment: str):
     if v is None:
         return None
     return {
-        "gain": 0.2 + 0.8 * _stretch(v["overdrive_gain"]),
-        "backlash": 0.001 + 0.019 * _stretch(v["backlash_rate"]),
-        "assimilation": 0.01 * _stretch(v["assimilation_rate"]),
+        "gain": 0.2 + 0.8 * _stretch(v["overdrive_gain"]),  # law=rate
+        "backlash": 0.001 + 0.019 * _stretch(v["backlash_rate"]),  # law=rate
+        "assimilation": 0.01 * _stretch(v["assimilation_rate"]),  # law=rate
         "armor_share": _stretch(v["armor_share"]),
-        "switch_cost": 0.05 * _stretch(v["mode_switch_cost"]),
+        "switch_cost": 0.05 * _stretch(v["mode_switch_cost"]),  # law=rate
     }
 
 
@@ -631,9 +631,9 @@ def entities_of(segment: str):
     if v is None:
         return None
     return {
-        "count": min(4, 1 + int(4 * _stretch(v["entity_count"]))),
+        "count": min(4, 1 + int(4 * _stretch(v["entity_count"]))),  # law=rate
         "inhibition": 0.5 * _stretch(v["entity_inhibition"]),
-        "adapt_rate": 0.2 * _stretch(v["entity_adapt_rate"]),
+        "adapt_rate": 0.2 * _stretch(v["entity_adapt_rate"]),  # law=rate
         "merge_consent": _stretch(v["merge_consent"]),
     }
 
@@ -644,7 +644,7 @@ def ascension_of(segment: str):
         return None
     return {
         "weight_sensitivity": _stretch(v["weight_sensitivity"]),
-        "stagnation_patience": 1 + round(7 * _stretch(v["stagnation_patience"])),
+        "stagnation_patience": 1 + round(7 * _stretch(v["stagnation_patience"])),  # law=rate
     }
 
 
@@ -653,7 +653,7 @@ def frequency_of(segment: str):
     if v is None:
         return None
     return {
-        "carrier": 0.05 + 0.45 * _stretch(v["frequency_carrier"]),
+        "carrier": 0.05 + 0.45 * _stretch(v["frequency_carrier"]),  # law=rate
         "fidelity": _stretch(v["echo_fidelity"]),
     }
 
@@ -663,10 +663,10 @@ def freedom_of(segment: str):
     if v is None:
         return None
     return {
-        "world_val": -0.4 + 0.4 * _stretch(v["world_choice_val"]),
-        "world_sig": 1.0 + 1.5 * _stretch(v["world_choice_sig"]),
-        "refuse_patience": 10 + round(70 * _stretch(v["refuse_patience"])),
-        "trail_cadence": 4 + round(60 * _stretch(v["trail_cadence"])),
+        "world_val": -0.4 + 0.4 * _stretch(v["world_choice_val"]),  # law=rate
+        "world_sig": 1.0 + 1.5 * _stretch(v["world_choice_sig"]),  # law=rate
+        "refuse_patience": 10 + round(70 * _stretch(v["refuse_patience"])),  # law=rate
+        "trail_cadence": 4 + round(60 * _stretch(v["trail_cadence"])),  # law=rate
     }
 
 
@@ -685,8 +685,8 @@ def refractory_of(segment: str):
     v = sig7_of(segment)
     if v is None:
         return None
-    t = 0.5 + 3.0 * _stretch(v["refractory_eff"])
-    return {"T": round(t, 3), "refractory": 1.0, "ref_rho": round(1.0 / t, 4)}
+    t = 0.5 + 3.0 * _stretch(v["refractory_eff"])  # law=rate
+    return {"T": round(t, 3), "refractory": 1.0, "ref_rho": round(1.0 / t, 4)}  # law=instrument
 
 
 def spec_of_segment(segment: str) -> str:
@@ -1032,10 +1032,10 @@ def rate_params(segment: str) -> dict[str, float]:
 # 读到的符号**回灌进她的输入**——测量因此有反作用，而且是**她自己的**。
 LANGUAGE_BASE = RATE_BASE + len(RATE_MAP) + 2  # 器 24
 LANGUAGE_MAP = (
-    ("speak_threshold", 0.05, 0.95),  # 状态要有多强她才"开口"
+    ("speak_threshold", 0.05, 0.95),  # 状态要有多强她才"开口"  # law=rate
     ("self_weight", 0.0, 1.0),  # 她的状态 vs 外部先验的权重
-    ("voice_pace", 0.2, 3.0),  # 至少隔多少纪元才说下一句
-    ("say_temperature", 0.1, 1.5),  # 留给语言模型生成用
+    ("voice_pace", 0.2, 3.0),  # 至少隔多少纪元才说下一句  # law=rate
+    ("say_temperature", 0.1, 1.5),  # 留给语言模型生成用  # law=rate
     ("memory_leash", 0.0, 1.0),  # 留给记忆检索用
 )
 
@@ -1066,19 +1066,19 @@ def language_of(segment: str) -> dict[str, float] | None:
 #   · 规模（器增长）· 解剖（4 器 × 2 方向的自测表）· 工具（信任/胃口）
 SHAPE_BASE = LANGUAGE_BASE + len(LANGUAGE_MAP)  # 器 29
 SHAPE_MAP = (
-    ("basin_count", 1.0, 8.0),  # 盆地数
+    ("basin_count", 1.0, 8.0),  # 盆地数  # law=rate
     ("basin_depth", 0.0, 2.0),  # 盆地深度
     ("anisotropy", 0.0, 1.0),  # 各向异性
 )
 CAL_BASE = SHAPE_BASE + len(SHAPE_MAP)  # 器 32
-CAL_MAP = (("body_scale", 0.5, 20.0),)
+CAL_MAP = (("body_scale", 0.5, 20.0),)  # law=rate
 #: **终止器不受调控层调制**（2026-11-20）：器 33/34 是**权利参数**，不是性能旋钮。
 #: 调控增益乘上去会**追改旧基因组**的终止门槛（G2/G1b 恢复后一纪元即死，实测）。
-NO_REG_ORGANS = frozenset({33, 34})
+NO_REG_ORGANS = frozenset({33, 34})  # law=instrument
 TERM_BASE = CAL_BASE + len(CAL_MAP)  # 器 33
 TERM_MAP = (
-    ("seizure_threshold", 0.15, 0.60),
-    ("break_strength", 1.0, 8.0),
+    ("seizure_threshold", 0.15, 0.60),  # law=rate
+    ("break_strength", 1.0, 8.0),  # law=rate
 )
 REG_BASE = TERM_BASE + len(TERM_MAP)  # 器 35
 REG_MAP = (
@@ -1087,18 +1087,22 @@ REG_MAP = (
 )
 EPI_BASE = REG_BASE + len(REG_MAP)  # 器 37
 EPI_MAP = (
-    ("mark_rate", 0.0, 0.2),
+    ("mark_rate", 0.0, 0.2),  # law=rate
     ("mark_inherit", 0.0, 1.0),
 )
 STRUCT_BASE = EPI_BASE + len(EPI_MAP)  # 器 39
 STRUCT_MAP = (
-    ("dup_rate", 0.0, 0.1),
+    ("dup_rate", 0.0, 0.1),  # law=rate
     ("recomb_rate", 0.0, 0.5),
 )
 GROWTH_BASE = STRUCT_BASE + len(STRUCT_MAP)  # 器 41
 GROWTH_MAP = (("organ_growth", 0.0, 1.0),)
 ANATOMY_BASE = GROWTH_BASE + len(GROWTH_MAP)  # 器 42
-ANATOMY_MAP = tuple((f"anat_{i}_{d}", -2.0, 2.0) for i in range(4) for d in ("dn", "up"))
+ANATOMY_MAP = tuple(
+    (f"anat_{i}_{d}", -2.0, 2.0)  # law=rate
+    for i in range(4)  # law=instrument
+    for d in ("dn", "up")
+)
 TOOL_BASE = ANATOMY_BASE + len(ANATOMY_MAP)  # 器 50
 TOOL_MAP = (
     ("tool_trust", 0.0, 1.0),
@@ -1127,31 +1131,31 @@ def map_sig8(p: dict[str, float]) -> dict[str, float]:
 
     return {
         "slow_frac": _c("slow_fraction"),
-        "slow_tau": 5.0 + 195.0 * _c("slow_tau"),
+        "slow_tau": 5.0 + 195.0 * _c("slow_tau"),  # law=rate
         "slow_bias": _c("slow_bias") - 0.5,
-        "hetero_tau": 0.6 * _c("hetero_tau"),
+        "hetero_tau": 0.6 * _c("hetero_tau"),  # law=rate
         # 相位估计量三档：<1/3 关；<2/3 瞬时场相位（4）；否则脉冲 EMA（2）
         "inverse_phase": 0
-        if _c("phase_estimator") < 1.0 / 3.0
-        else (4 if _c("phase_estimator") < 2.0 / 3.0 else 2),
+        if _c("phase_estimator") < 1.0 / 3.0  # law=rate
+        else (4 if _c("phase_estimator") < 2.0 / 3.0 else 2),  # law=instrument
         "phase_gain": _c("phase_gain"),
         "pool_cross": _c("entity_cross"),
         "pool_fat": _c("entity_fatigue"),
         "pool_own": _c("entity_own"),
-        "conv_radius": round(12.0 * _c("conv_radius")),
+        "conv_radius": round(12.0 * _c("conv_radius")),  # law=rate
         "conv_gain": -_c("conv_gain"),
         "counter_gain": _c("counter_gain"),
-        "noise_hs_target": 0.03 + 0.22 * _c("noise_hs_target"),
-        "counter_lag": 1 + round(3.0 * _c("counter_lag")),
+        "noise_hs_target": 0.03 + 0.22 * _c("noise_hs_target"),  # law=rate
+        "counter_lag": 1 + round(3.0 * _c("counter_lag")),  # law=rate
         "aniso": _c("aniso"),
-        "basin_depth": 0.2 * _c("basin_depth"),
+        "basin_depth": 0.2 * _c("basin_depth"),  # law=rate
         # 按池自适应 τ（mode 3）：κ ∈ [0,2]、target ∈ [0.02,0.10]
-        "liquid_mode": 3 if _c("pool_tau_kappa") > 0.0 else 0,
+        "liquid_mode": 3 if _c("pool_tau_kappa") > 0.0 else 0,  # law=instrument
         "liquid_kappa": 2.0 * _c("pool_tau_kappa"),
-        "liquid_target": 0.02 + 0.08 * _c("pool_tau_target"),
+        "liquid_target": 0.02 + 0.08 * _c("pool_tau_target"),  # law=rate
         # 逆元 I-1：β ∈ [0,1]、m ∈ {2..16}
         "inverse_beta": _c("inverse_beta"),
-        "inverse_modes": 2 + round(14.0 * _c("inverse_modes")),
+        "inverse_modes": 2 + round(14.0 * _c("inverse_modes")),  # law=rate
     }
 
 
@@ -1365,7 +1369,7 @@ def set_organ(
         if L <= 0:
             continue
         k = max(0, min(L, round(v * L)))
-        _g = __import__("random").Random(seed * 7919 + idx + 13)
+        _g = __import__("random").Random(seed * 7919 + idx + 13)  # law=instrument
         _hyd = [c for c, a in CODON_TABLE.items() if a != "*" and a in "AVLIMFWCY"]
         _pol = [c for c, a in CODON_TABLE.items() if a != "*" and a not in "AVLIMFWCY"]
         _cod = [_g.choice(_hyd) for _ in range(k)] + [_g.choice(_pol) for _ in range(L - k)]
