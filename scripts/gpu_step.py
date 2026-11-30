@@ -111,6 +111,10 @@ class K(ctypes.Structure):
         ("ldict_co", ctypes.c_float * 8),
         # b>1：grid=b 块、一块一行、集群一起同步（2026-11-30）
         ("b", ctypes.c_int),
+        # 复值引擎（2026-11-30）：cplx==0 时内核整段跳过 ⇒ 逐位不变
+        ("cplx", ctypes.c_int),
+        ("cwx", ctypes.c_void_p),
+        ("swx", ctypes.c_void_p),
     ]
 
 
@@ -288,8 +292,8 @@ def _reject(net, hist, cfg) -> str:
         _ok, _why = _lp.kernel_ready()
         if not _ok:
             return f"law_expr 内核不支持：{_why}"
-    if cfg.get("omega") is not None:
-        return "复值引擎"
+    # 复值引擎（2026-11-30 起支持）：`cplx==1` 时内核走复值分支，逐位对拍见
+    # `scripts/gpu_parity.py` 的 cplx 用例。
     # **索引式局部场**：只接受**方形邻域**（`nidx_k == (2r+1)²`，即 aniso = 0）——
     # 内核用行掩码 `popc` 算它（`z` 只有 0/1 ⇒ 求和是精确整数、与顺序无关、逐位相同）。
     if cfg.get("near_idx") is not None:
@@ -347,6 +351,7 @@ def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b=1) ->
         steps_in,
         steps,
         b,
+        cfg.get("omega") is not None,
         int(cfg["seed"]),
         float(cfg.get("noise_sigma", 0.0)),
         _f32(cfg["scale"]),
@@ -377,7 +382,10 @@ def _build_session(
     # 布局：v(bn) | ref(bn) | gain(n) | g_slow(bn) | f_i(n) | fat(b*nk)。
     # `gain`/`f_i` 是 **n 长**（跨行共享、按批均值更新）；b==1 时退回 5n+nk。
     _nst = 3 * bn + 2 * n
-    stbuf = torch.zeros(_nst + b * nk, dtype=torch.float32, device=dev)
+    # 末尾再放复值的三样（`w`/`px`/`py`，各 bn 个）。实值个体也照占位置 ——
+    # 布局不随开关变，回读偏移就只有一套。
+    _ce = _nst + b * nk
+    stbuf = torch.zeros(_ce + 3 * bn, dtype=torch.float32, device=dev)
     v_ = stbuf[0:bn]
     r_ = stbuf[bn : 2 * bn]
     g_ = stbuf[2 * bn : 2 * bn + n]
@@ -393,6 +401,9 @@ def _build_session(
         gfac=torch.ones(bn, dtype=torch.float32, device=dev),
         f_i=f_,
         fat=stbuf[_nst : _nst + b * nk],
+        wim=stbuf[_ce : _ce + bn],
+        pxv=stbuf[_ce + bn : _ce + 2 * bn],
+        pyv=stbuf[_ce + 2 * bn : _ce + 3 * bn],
         f_run=torch.zeros(1, dtype=torch.float64, device=dev),
         zf=torch.zeros(2 * bn, dtype=torch.float32, device=dev),  # 双缓冲（见 .cu）
         conv_sm=torch.zeros(bn, dtype=torch.float32, device=dev),
@@ -428,7 +439,7 @@ def _build_session(
         zsp=torch.empty(bn, steps - steps_in, dtype=torch.uint8, device=dev),
         hsp_in=torch.empty(bn * steps_in, dtype=torch.uint8, pin_memory=True),
         hsp_sp=torch.empty(bn * (steps - steps_in), dtype=torch.uint8, pin_memory=True),
-        hbuf=torch.empty(_nst + b * nk, dtype=torch.float32, pin_memory=True),
+        hbuf=torch.empty(_ce + 3 * bn, dtype=torch.float32, pin_memory=True),
         hz=torch.empty(bn, dtype=torch.uint8, pin_memory=True),
         hhist=torch.empty(b * steps_in, dtype=torch.uint32, pin_memory=True),
         pace=pace,
@@ -533,6 +544,16 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
                 if a.size != t.numel():
                     raise ValueError(f"state[{_k}] 长度 {a.size} ≠ {t.numel()}")
                 t.copy_(torch.as_tensor(a, device=dev, dtype=t.dtype))
+        # **复值状态**（2026-11-30）：参考路径每次都把它当**零**送进去（`state` 里那三项
+        # 从初值之后没人更新），所以这里缺省也必须清零 —— 否则续跑会沿用上一纪元的
+        # 虚部膜电位，第二个纪元就和 Rust 分叉。
+        for _k, _sk in (("w", "wim"), ("px", "pxv"), ("py", "pyv")):
+            _a = np.ascontiguousarray(
+                np.asarray(state.get(_k, np.zeros(bn, np.float32)), np.float32).reshape(-1)
+            )
+            if _a.size != bn:
+                raise ValueError(f"state[{_k}] 长度 {_a.size} ≠ {bn}")
+            sess[_sk].copy_(torch.as_tensor(_a, device=dev))
         if "fat" in state:
             a = np.ascontiguousarray(np.asarray(state["fat"], np.float32).reshape(-1))
             if a.size != b * nk:
@@ -610,6 +631,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
                 "f_i",
                 "fat",
                 "f_run",
+                "wim",
+                "pxv",
+                "pyv",
                 "leak_d",
                 "pace_d",
                 "w_d",
@@ -694,6 +718,19 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         _n_ld += 1
     kp.ldict_n = _n_ld
     kp.b = b
+    # **复值引擎**（2026-11-30）：cos/sin 必须由 torch 算（numpy 的实现差 ulp，
+    # `hybrid_engine` 里同一条注记）。`cplx == 0` 时内核整段跳过。
+    _om = cfg.get("omega")
+    if _om is not None:
+        _ot = torch.as_tensor(np.asarray(_om, np.float32), dtype=torch.float32)
+        _cxd = torch.as_tensor(torch.cos(_ot).numpy().astype(np.float32), device=dev)
+        _sxd = torch.as_tensor(torch.sin(_ot).numpy().astype(np.float32), device=dev)
+        kp.cplx = 1
+        kp.cwx = int(_cxd.data_ptr())
+        kp.swx = int(_sxd.data_ptr())
+        sess["_cplx_hold"] = (_cxd, _sxd)  # 必须活到 launch 之后
+    else:
+        kp.cplx = 0
 
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
@@ -736,6 +773,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     sp_sp = sess["hsp_sp"].numpy().reshape(bn, steps - steps_in).copy()
     pack = sess["hbuf"].numpy()
     fr_val = float(sess["f_run"].item())
+    _ce = 3 * bn + 2 * n + b * nk  # 与 `_build_session` 的 `_ce` 同一个式子
     out_state = {
         "v": pack[0:bn].copy(),
         "ref": pack[bn : 2 * bn].copy(),
@@ -745,6 +783,10 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         "z": sess["hz"].numpy().copy(),
         "thr": np.zeros(bn, np.float32),  # ref_mode=0 ⇒ 适应阈值恒 0
         "fat": pack[3 * bn + 2 * n : 3 * bn + 2 * n + b * nk].copy(),
+        # **`w`/`px`/`py` 不写回**（2026-11-30）：参考路径从来不把内核算出的复值状态
+        # 写进 `state`（`hybrid_engine` 里它们只有初值 `zeros`，之后没人更新），
+        # 所以 Rust 那边**每次调用都从零重开虚部**。这里照做——否则第二个纪元就分叉。
+        # 这是参考侧的既有行为，不是本次改动引入的；要改它得单独评估。
         "f_run": fr_val,
         "leak": leak,
         "pace": sess["pace"],

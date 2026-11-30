@@ -72,6 +72,12 @@ struct K {
     // **批大小**（2026-11-30）：grid = b 块，一块一行，用 cluster 一起同步。
     // `b == 1` 时集群只有一块，整条交换路径退化成原来的样子。
     int b;
+    // ── **复值引擎**（2026-11-30）──
+    // `cplx == 0` 时整段不执行 ⇒ 与原来逐位相同。`cwx/swx` 是 cos/sin(ω)，
+    // 由宿主用 **torch** 算（numpy 的实现差 ulp，`hybrid_engine` 里已有同样的注记）。
+    int cplx;
+    const float* cwx;
+    const float* swx;
 };
 
 
@@ -349,6 +355,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // ── 状态（跨段续） ──
     float* v, float* refc, unsigned char* z, float* gain,
     float* g_slow, float* gfac, float* f_i, float* fat, double* f_run,
+    // **复值状态**（2026-11-30）：虚部膜电位、实/虚两次发放的单位向量分量
+    float* wim, float* pxv, float* pyv,
     // ── 静态量 ──
     const float* leak, const float* pace, const float* w_in, const unsigned int* hist,
     const unsigned int* pre_t, const float* wrec_t, const unsigned int* pid,
@@ -398,6 +406,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 在同一抽头上读的是 32 个**连续且互不同余**的地址 ⇒ 无 bank 冲突，且不再挤 L1。
     // **双缓冲**：卷积读 `cur`、神经元写 `nxt` ⇒ 两个相位可以并成一个（见下面的注释）
     __shared__ float szf[2][1024];
+    // 复值引擎的虚部发放（`py`）：`rec_y` 与 `rec` 同序，只是源换成它。
+    // 只有 `cplx` 时才写；实值路径下这块共享内存是浪费的 8 KB，换来代码只有一份。
+    __shared__ float spy[2][1024];
     // **行掩码**：一个 warp 正好是一行 32 个神经元 ⇒ `__ballot_sync` 直接给出这一行的
     // 32 位掩码。卷积的输入因此只剩 **32 个 u32**：每行读一次（全 warp 同址 ⇒ 广播、
     // 无冲突），而不是每个神经元读 49 次浮点。依据：SASS 里 240/293 条 `LDS` 是**孤立**的
@@ -417,6 +428,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // 各块读回自己刚写的，不需要屏障。
             gain[i] = 1.0f;
             f_i[i] = k.f_target;
+            wim[base + i] = 0.0f;
+            pxv[base + i] = 0.0f;
+            pyv[base + i] = 0.0f;
         }
         if (i == 0)
             for (int q = 0; q < k.nk; ++q) fat[bb * k.nk + q] = 0.0f;
@@ -426,6 +440,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     if (i < n) {
         zf[base + i] = __int2float_rn((int)z[base + i]);
         szf[0][i] = zf[base + i];
+        spy[0][i] = (k.cplx != 0) ? pyv[base + i] : 0.0f;
     }
     {
         const unsigned am0 = __activemask();
@@ -502,6 +517,12 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     float rfi = (i < n) ? f_i[i] : 0.0f;
     float rgs = (i < n) ? g_slow[base + i] : 0.0f;
     float rzf = (i < n) ? __int2float_rn((int)z[base + i]) : 0.0f;
+    float rw = ((i < n) && k.cplx) ? wim[base + i] : 0.0f;
+    float rpx = ((i < n) && k.cplx) ? pxv[base + i] : 0.0f;
+    float rpy = ((i < n) && k.cplx) ? pyv[base + i] : 0.0f;
+    // cos/sin(ω) 是静态量，提出循环（与 `leak`/`pace` 同理）
+    const float cwxk = (k.cplx && i < n) ? k.cwx[i] : 1.0f;
+    const float swxk = (k.cplx && i < n) ? k.swx[i] : 0.0f;
     // `snaps`/`noise` 的地址每步都要算一次 `t*n+i`；改成指针每步前进 `n`。
     unsigned char* snaps_p = snaps + base + i;
     const float* noise_p = noise + base + i;  // 本线程的 z（f32，常驻）
@@ -581,7 +602,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float zcur = rzf;  // 不再读共享（省一次 LDS）
             // **三个"每线程"临时量不再走数组**：`conv_sm[i]` / `basin_buf[i]` / `rec[i]`
             // 都是同一个线程写、同一个线程读，放寄存器即可 —— 每步省 3 次写 + 3 次读。
-            float v_conv = 0.0f, v_basin = 0.0f, v_rec = 0.0f;
+            float v_conv = 0.0f, v_basin = 0.0f, v_rec = 0.0f, v_rec_y = 0.0f;
             if (k.conv_gain != 0.0f && k.r > 0) {
                 // 环面回绕只用加减（`%` 在 GPU 上是软除法）；累加顺序仍是 ky→kx、从 0.0 起
                 // ⇒ **逐位不变**（`z=0` 时加 0 是精确的，跳过与加上完全等价）。
@@ -647,6 +668,14 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             for (int j = 0; j < k.fan; ++j)
                 a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
             v_rec = a;
+            // **虚部递推**（复值引擎）：与 `rec` 同序，源换成 `py`
+            float a_y = 0.0f;
+            if (k.cplx) {
+                const float* __restrict__ spc = spy[cur];
+                for (int j = 0; j < k.fan; ++j)
+                    a_y = __fadd_rn(a_y, __fmul_rn(wrec_t[j * n + i], spc[pre_t[j * n + i]]));
+            }
+            v_rec_y = a_y;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
                 const float x = __fmul_rn(k.basin_pi, rv);  // 用寄存器里的 v（更新前）
@@ -703,6 +732,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             const float lbs = v_basin;
             const float lk0 = leakk;
             const float lrec = v_rec;
+            const float lrec_y = v_rec_y;
+            const float lw = rw;
 
             const float lnoise =
                 (k.noise_sigma != 0.0f) ? noise[t * (k.b * n) + base + i] : 0.0f;
@@ -742,9 +773,25 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                         0.5f), 2.0f);
                 lk = fminf(__fmul_rn(lk, sc), 0.999f);
             }
-            float nv = __fadd_rn(__fmul_rn(lk, lv), c);
-            nv = __fadd_rn(nv, lrec);
-            nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
+            float nv, nw = 0.0f;
+            if (k.cplx) {
+                // 与 Rust 逐项同序（左结合）：
+                //   nw = lk*(swx*v + cwx*w) + rec_y - py*reset
+                //   nv = lk*(cwx*v - swx*w) + c + rec - px*reset
+                nw = __fadd_rn(__fmul_rn(swxk, lv), __fmul_rn(cwxk, lw));
+                nw = __fmul_rn(lk, nw);
+                nw = __fadd_rn(nw, lrec_y);
+                nw = __fsub_rn(nw, __fmul_rn(rpy, k.reset));
+                nv = __fsub_rn(__fmul_rn(cwxk, lv), __fmul_rn(swxk, lw));
+                nv = __fmul_rn(lk, nv);
+                nv = __fadd_rn(nv, c);
+                nv = __fadd_rn(nv, lrec);
+                nv = __fsub_rn(nv, __fmul_rn(rpx, k.reset));
+            } else {
+                nv = __fadd_rn(__fmul_rn(lk, lv), c);
+                nv = __fadd_rn(nv, lrec);
+                nv = __fsub_rn(nv, __fmul_rn(zcur, k.reset));
+            }
             // **字典式更新律**（`law={项: 系数}`）：位置与 `run_spont` 逐字对位 —— 在
             // `nv` 更新之后、表达式律之前。**按 dict 的插入顺序**累加，最后整条进 clamp。
             if (k.ldict_n > 0) {
@@ -790,7 +837,17 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             rrc = fminf(fmaxf(rcn, 0.0f), k.rr);
             rv = nv;
             // **下一层**的 z 只写共享（卷积用）；`rec` 也从共享取数 ⇒ 全局 `zf` 不必再写。
+            if (k.cplx) {
+                // `mag = sqrt(nv²+nw²)`，下限 1e-9；未发放时 px/py 归零
+                const float mag = fmaxf(
+                    __fsqrt_rn(__fadd_rn(__fmul_rn(nv, nv), __fmul_rn(nw, nw))), 1e-9f);
+                const bool fired = (nz != 0.0f);
+                rpx = fired ? __fdiv_rn(nv, mag) : 0.0f;
+                rpy = fired ? __fdiv_rn(nw, mag) : 0.0f;
+                rw = nw;
+            }
             szn[i] = nz;
+            if (k.cplx) spy[nxt][i] = rpy;
             rzf = nz;
             snaps[t * (k.b * n) + base + i] =
                 (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;
@@ -877,6 +934,9 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         f_i[i] = rfi;
         g_slow[base + i] = rgs;
         z[base + i] = (rzf != 0.0f) ? (unsigned char)1 : (unsigned char)0;
+        wim[base + i] = rw;
+        pxv[base + i] = rpx;
+        pyv[base + i] = rpy;
     }
     // `f_run` 是全局状态：各块的值相同，只让 0 号块写
     if (bb == 0 && i == 0) *f_run = s_frun;

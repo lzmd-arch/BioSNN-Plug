@@ -115,6 +115,10 @@ class K(ctypes.Structure):
         ("ldict_co", ctypes.c_float * 8),
         # b>1：grid=b 块、一块一行、集群一起同步（2026-11-30）
         ("b", ctypes.c_int),
+        # 复值引擎（2026-11-30）：cplx==0 时内核整段跳过
+        ("cplx", ctypes.c_int),
+        ("cwx", ctypes.c_void_p),
+        ("swx", ctypes.c_void_p),
     ]
 
 
@@ -338,6 +342,9 @@ def run_case(
     gfac = torch.ones(bn, dtype=torch.float32, device=dev)
     f_i = torch.full((n,), f_target, dtype=torch.float32, device=dev)
     fat = torch.zeros(b * nk, dtype=torch.float32, device=dev)
+    wim = torch.zeros(bn, dtype=torch.float32, device=dev)
+    pxv = torch.zeros(bn, dtype=torch.float32, device=dev)
+    pyv = torch.zeros(bn, dtype=torch.float32, device=dev)
     # **f64**：Rust 的 `f_run` 是 f64，EMA 也在 f64 里算
     f_run = torch.tensor([f_target], dtype=torch.float64, device=dev)
     conv_k = t32(conv_k_np)
@@ -439,6 +446,20 @@ def run_case(
     else:
         kp.law_on = 0
     kp.b = b
+    # 复值引擎：cos/sin 必须由 torch 算（numpy 的实现差 ulp）
+    _om = cfg.get("omega")
+    if _om is not None:
+        _ot = torch.as_tensor(np.asarray(_om, np.float32), dtype=torch.float32)
+        _cx = torch.cos(_ot).numpy().astype(np.float32)
+        _sx = torch.sin(_ot).numpy().astype(np.float32)
+        _cxd = t32(_cx)
+        _sxd = t32(_sx)
+        kp.cplx = 1
+        kp.cwx = int(_cxd.data_ptr())
+        kp.swx = int(_sxd.data_ptr())
+        _cplx_hold = (_cxd, _sxd)
+    else:
+        kp.cplx = 0
 
     cu = ctypes.CDLL("nvcuda.dll")
     for nm in ("cuInit", "cuModuleLoadData", "cuModuleGetFunction", "cuLaunchKernel"):
@@ -469,6 +490,9 @@ def run_case(
         f_i,
         fat,
         f_run,
+        wim,
+        pxv,
+        pyv,
         t32(leak),
         t32(pace),
         w_dev,
