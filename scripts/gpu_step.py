@@ -139,6 +139,47 @@ def upload_ck(cu, mod, ck_np) -> None:
         raise RuntimeError(f"g_ck 上传失败（rc={rc}）")
 
 
+class _CluDim(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_uint), ("y", ctypes.c_uint), ("z", ctypes.c_uint)]
+
+
+class _AttrVal(ctypes.Union):
+    _fields_ = [("pad", ctypes.c_char * 64), ("clusterDim", _CluDim)]
+
+
+class _LaunchAttr(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_int), ("pad", ctypes.c_char * 4), ("value", _AttrVal)]
+
+
+class _LaunchCfg(ctypes.Structure):
+    _fields_ = [
+        ("gridDimX", ctypes.c_uint),
+        ("gridDimY", ctypes.c_uint),
+        ("gridDimZ", ctypes.c_uint),
+        ("blockDimX", ctypes.c_uint),
+        ("blockDimY", ctypes.c_uint),
+        ("blockDimZ", ctypes.c_uint),
+        ("sharedMemBytes", ctypes.c_uint),
+        ("hStream", ctypes.c_void_p),
+        ("attrs", ctypes.POINTER(_LaunchAttr)),
+        ("numAttrs", ctypes.c_uint),
+    ]
+
+
+def _launch(cu, fn, b, n, stream, arr):
+    """b>1 用 `cuLaunchKernelEx` 把**集群维度**设成 b，内核里的
+    `this_cluster().sync()` 才真的跨块；b==1 走普通启动（结果逐位不变）。"""
+    if b <= 1:
+        return cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, stream, arr, None)
+    at = _LaunchAttr()
+    at.id = 4  # CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION
+    at.value.clusterDim.x = b
+    at.value.clusterDim.y = 1
+    at.value.clusterDim.z = 1
+    cf = _LaunchCfg(b, 1, 1, n, 1, 1, 0, stream, ctypes.POINTER(_LaunchAttr)(at), 1)
+    return cu.cuLaunchKernelEx(ctypes.byref(cf), fn, arr, None)
+
+
 def _build() -> pathlib.Path:
     """编 PTX（按源文件 mtime 缓存）。构建目录必须是 **ASCII 无空格**。"""
     key = (_CU_SRC.stat().st_mtime, _CU_SRC.stat().st_size)
@@ -219,8 +260,9 @@ def _reject(net, hist, cfg) -> str:
         return f"nk={nk} > 32（共享计数数组只有 32 格）"
     hn = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
     b = int(hn.shape[0]) if hn.ndim == 2 else 1
-    if b != 1:
-        return f"b={b}（内核只支持 1）"
+    # 一块一行、b 块组成**一个集群**；portable 上限是 8 块（sm_90+）。
+    if b > 8:
+        return f"b={b} > 8（集群 portable 上限）"
     if int(cfg.get("ref_mode", 0)) != 0:
         return "ref_mode != 0"
     # **她的更新律**：字典式（`law`）与表达式式（`law_expr`）都能进内核，
@@ -286,7 +328,7 @@ def _tick(name, t0):
 _LEAK_CACHE: dict = {}
 
 
-def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig) -> tuple:
+def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b=1) -> tuple:
     w_in, pre, wrec, pid = net
     return (
         int(w_in.data_ptr()),
@@ -298,6 +340,7 @@ def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig) -> tupl
         fan,
         steps_in,
         steps,
+        b,
         int(cfg["seed"]),
         float(cfg.get("noise_sigma", 0.0)),
         _f32(cfg["scale"]),
@@ -316,16 +359,24 @@ def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig) -> tupl
 
 
 def _build_session(
-    net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
+    net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32, b=1
 ):
     """建一次静态量与工作缓冲。**只有 `_session_key` 变了才重建。**"""
     w_in, pre, wrec, pid = net
     recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)
-    z = torch.zeros(n, dtype=torch.uint8, device=dev)
+    bn = b * n
+    z = torch.zeros(bn, dtype=torch.uint8, device=dev)
     # **状态放一块连续缓冲里**：回读原来要做 6 次设备内切片拷贝（实测 0.375 ms/纪元），
     # 现在只要一次 `hbuf.copy_(stbuf)`。
-    stbuf = torch.zeros(5 * n + nk, dtype=torch.float32, device=dev)
-    v_, r_, g_, s_, f_ = (stbuf[j * n : (j + 1) * n] for j in range(5))
+    # 布局：v(bn) | ref(bn) | gain(n) | g_slow(bn) | f_i(n) | fat(b*nk)。
+    # `gain`/`f_i` 是 **n 长**（跨行共享、按批均值更新）；b==1 时退回 5n+nk。
+    _nst = 3 * bn + 2 * n
+    stbuf = torch.zeros(_nst + b * nk, dtype=torch.float32, device=dev)
+    v_ = stbuf[0:bn]
+    r_ = stbuf[bn : 2 * bn]
+    g_ = stbuf[2 * bn : 2 * bn + n]
+    s_ = stbuf[2 * bn + n : 3 * bn + n]
+    f_ = stbuf[3 * bn + n : 3 * bn + 2 * n]
     return dict(
         stbuf=stbuf,
         v=v_,
@@ -333,23 +384,23 @@ def _build_session(
         z=z,
         gain=g_,
         g_slow=s_,
-        gfac=torch.ones(n, dtype=torch.float32, device=dev),
+        gfac=torch.ones(bn, dtype=torch.float32, device=dev),
         f_i=f_,
-        fat=stbuf[5 * n : 5 * n + nk],
+        fat=stbuf[_nst : _nst + b * nk],
         f_run=torch.zeros(1, dtype=torch.float64, device=dev),
-        zf=torch.zeros(2 * n, dtype=torch.float32, device=dev),  # 双缓冲（见 .cu）
-        conv_sm=torch.zeros(n, dtype=torch.float32, device=dev),
-        rec=torch.zeros(n, dtype=torch.float32, device=dev),
+        zf=torch.zeros(2 * bn, dtype=torch.float32, device=dev),  # 双缓冲（见 .cu）
+        conv_sm=torch.zeros(bn, dtype=torch.float32, device=dev),
+        rec=torch.zeros(bn, dtype=torch.float32, device=dev),
         psum=torch.zeros(nk + 1, dtype=torch.float32, device=dev),
         phk=torch.zeros(nk + 1, dtype=torch.float32, device=dev),
         pmean=torch.zeros(1, dtype=torch.float32, device=dev),
         fsum=torch.zeros(1, dtype=torch.float32, device=dev),
-        basin_buf=torch.zeros(n, dtype=torch.float32, device=dev),
-        snaps=torch.zeros(steps, n, dtype=torch.uint8, device=dev),
+        basin_buf=torch.zeros(bn, dtype=torch.float32, device=dev),
+        snaps=torch.zeros(steps, bn, dtype=torch.uint8, device=dev),
         # 跨行交换缓冲（双缓冲 + 一格"初始"）
-        g_cnt=torch.zeros(3 * (nk + 2), dtype=torch.int32, device=dev),
-        g_z=torch.zeros(2 * n, dtype=torch.uint8, device=dev),
-        hist=torch.zeros(steps_in, dtype=torch.uint32, device=dev),
+        g_cnt=torch.zeros(3 * b * (nk + 2), dtype=torch.int32, device=dev),
+        g_z=torch.zeros(2 * bn, dtype=torch.uint8, device=dev),
+        hist=torch.zeros(b * steps_in, dtype=torch.uint32, device=dev),
         leak_d=t32(leak),
         pace_d=t32(pace),
         w_d=t32(w_in.numpy() * np.float32(cfg["scale"])),
@@ -364,10 +415,16 @@ def _build_session(
         else t32(cur_np),
         # **回读通道**：`Tensor.cpu()` 每次都要新建页锁定失败是可避免的——用常驻的
         # pinned 缓冲 + 一次同步。实测 `.cpu()` 占每纪元 ~3 ms（10 纪元 34 ms）。
-        hsnaps=torch.empty(steps * n, dtype=torch.uint8, pin_memory=True),
-        hbuf=torch.empty(5 * n + nk, dtype=torch.float32, pin_memory=True),
-        hz=torch.empty(n, dtype=torch.uint8, pin_memory=True),
-        hhist=torch.empty(steps_in, dtype=torch.uint32, pin_memory=True),
+        hsnaps=torch.empty(steps * bn, dtype=torch.uint8, pin_memory=True),
+        # **转置在 GPU 上做**：numpy 对 (steps, bn) 的 uint8 做跨步转置是逐元素的，
+        # b=8 实测 4.79 ms —— 比内核本身还贵 4 倍。torch 的 `T` 拷贝走专用内核。
+        zin=torch.empty(bn, steps_in, dtype=torch.uint8, device=dev),
+        zsp=torch.empty(bn, steps - steps_in, dtype=torch.uint8, device=dev),
+        hsp_in=torch.empty(bn * steps_in, dtype=torch.uint8, pin_memory=True),
+        hsp_sp=torch.empty(bn * (steps - steps_in), dtype=torch.uint8, pin_memory=True),
+        hbuf=torch.empty(_nst + b * nk, dtype=torch.float32, pin_memory=True),
+        hz=torch.empty(bn, dtype=torch.uint8, pin_memory=True),
+        hhist=torch.empty(b * steps_in, dtype=torch.uint32, pin_memory=True),
         pace=pace,
     )
 
@@ -386,6 +443,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     hn = hist.detach().cpu().numpy() if torch.is_tensor(hist) else np.asarray(hist)
     if hn.ndim == 1:
         hn = hn[None, :]
+    b = int(hn.shape[0])
+    bn = b * n
     steps_in = int(hn.shape[-1])
     steps_sp = int(cfg["t_spont"])
     steps = steps_in + steps_sp
@@ -416,7 +475,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _b_depth = float(cfg.get("basin_depth", 0.0))
     _b_pi = _f32(math.pi * float(cfg.get("basins", 1.0)))
     _g_gain = float(cfg.get("glia_gain", 0.0))
-    noise_np = HE._noise_seq(seed, 1, n, steps) if _sigma != 0.0 else np.zeros(1, np.float32)
+    noise_np = HE._noise_seq(seed, b, n, steps) if _sigma != 0.0 else np.zeros(1, np.float32)
     _cur = cfg.get("cur_add")
     cur_np = None if _cur is None else np.ascontiguousarray(_cur, np.float32).reshape(-1)
 
@@ -424,7 +483,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _t0 = _time.perf_counter()
     # ── 会话缓存：静态量与工作缓冲只建一次 ──
     noise_sig = (round(_sigma, 6), steps) if _sigma != 0.0 else None
-    key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig)
+    key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b)
     sess = _SESS.get("s")
     if sess is None or sess["key"] != key:
         # `pace` / 卷积核是**静态量**，只在重建时算（每纪元重算约多花 0.3 ms）
@@ -437,7 +496,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         cu_, _ = _load()
         upload_ck(cu_, _FN["mod"], conv_k)  # 常量内存的卷积核（r ≤ 4 才走它）
         sess = _build_session(
-            net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32
+            net, n, nk, fan, steps_in, steps, cfg, leak, pace, conv_k, noise_np, cur_np, dev, t32, b
         )
         sess["conv_k_np"] = np.ascontiguousarray(conv_k, np.float32).reshape(-1)
         sess["key"] = key
@@ -456,11 +515,11 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     sess["f_i"].fill_(f_target)
     if state is not None:
         for _k, _nk, _dt in (
-            ("v", n, np.float32),
-            ("ref", n, np.float32),
-            ("z", n, np.uint8),
-            ("gain", n, np.float32),
-            ("g_slow", n, np.float32),
+            ("v", bn, np.float32),
+            ("ref", bn, np.float32),
+            ("z", bn, np.uint8),
+            ("gain", n, np.float32),  # 跨行共享 ⇒ 仍是 n
+            ("g_slow", bn, np.float32),
         ):
             if _k in state:
                 a = np.ascontiguousarray(np.asarray(state[_k]).reshape(-1))
@@ -470,8 +529,8 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
                 t.copy_(torch.as_tensor(a, device=dev, dtype=t.dtype))
         if "fat" in state:
             a = np.ascontiguousarray(np.asarray(state["fat"], np.float32).reshape(-1))
-            if a.size != nk:
-                raise ValueError(f"state['fat'] 长度 {a.size} ≠ {nk}")
+            if a.size != b * nk:
+                raise ValueError(f"state['fat'] 长度 {a.size} ≠ {b * nk}")
             sess["fat"].copy_(torch.as_tensor(a, device=dev))
         if "f_run" in state:
             sess["f_run"].fill_(float(np.float64(state["f_run"])))
@@ -628,7 +687,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         kp.ldict_co[_n_ld] = _f32(_lv_)
         _n_ld += 1
     kp.ldict_n = _n_ld
-    kp.b = 1
+    kp.b = b
 
     # **`do_reset` 每次都要刷新**：`K` 结构是缓存的，不刷新就会一直沿用首次建时的值
     # （续跑时内核照样复位 ⇒ 结转状态被抹掉，实测纪元 1 起全错）。
@@ -652,7 +711,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     # **必须发到 torch 的当前流**：发到 stream 0 的话，之后每一次 torch 的拷贝
     # 都要和 legacy 流隐式同步一次（实测每纪元多花 ~1.4 ms）。
     _st = ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)
-    rc = cu.cuLaunchKernel(fn, 1, 1, 1, n, 1, 1, 0, _st, arr, None)
+    rc = _launch(cu, fn, b, n, _st, arr)
     if rc != 0:
         raise RuntimeError(f"cuLaunchKernel rc={rc}")
     # **这里不同步**：回读的三次拷贝与内核在同一流上排队，末尾那一次 `synchronize()`
@@ -660,33 +719,33 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _tick("launch", _t0)
     _t0 = _time.perf_counter()
     # **一次同步拿全**：状态已经在一块缓冲里，三次 pinned 拷贝 + 一次同步收工。
-    sess["hsnaps"].copy_(sess["snaps"].reshape(-1), non_blocking=True)
+    sess["zin"].copy_(sess["snaps"][:steps_in].T)
+    sess["zsp"].copy_(sess["snaps"][steps_in:].T)
+    sess["hsp_in"].copy_(sess["zin"].reshape(-1), non_blocking=True)
+    sess["hsp_sp"].copy_(sess["zsp"].reshape(-1), non_blocking=True)
     sess["hbuf"].copy_(sess["stbuf"], non_blocking=True)
     sess["hz"].copy_(sess["z"], non_blocking=True)
     torch.cuda.synchronize()
-    zall = sess["hsnaps"].numpy().reshape(steps, n)
+    sp_in = sess["hsp_in"].numpy().reshape(bn, steps_in).copy()
+    sp_sp = sess["hsp_sp"].numpy().reshape(bn, steps - steps_in).copy()
     pack = sess["hbuf"].numpy()
     fr_val = float(sess["f_run"].item())
     out_state = {
-        "v": pack[0:n].copy(),
-        "ref": pack[n : 2 * n].copy(),
-        "gain": pack[2 * n : 3 * n].copy(),
-        "g_slow": pack[3 * n : 4 * n].copy(),
-        "f_i": pack[4 * n : 5 * n].copy(),
+        "v": pack[0:bn].copy(),
+        "ref": pack[bn : 2 * bn].copy(),
+        "gain": pack[2 * bn : 2 * bn + n].copy(),
+        "g_slow": pack[2 * bn + n : 3 * bn + n].copy(),
+        "f_i": pack[3 * bn + n : 3 * bn + 2 * n].copy(),
         "z": sess["hz"].numpy().copy(),
-        "thr": np.zeros(n, np.float32),  # ref_mode=0 ⇒ 适应阈值恒 0
-        "fat": pack[5 * n : 5 * n + nk].copy(),
+        "thr": np.zeros(bn, np.float32),  # ref_mode=0 ⇒ 适应阈值恒 0
+        "fat": pack[3 * bn + 2 * n : 3 * bn + 2 * n + b * nk].copy(),
         "f_run": fr_val,
         "leak": leak,
         "pace": sess["pace"],
     }
     return {
-        "snaps_in": np.ascontiguousarray(zall[:steps_in].T)
-        if steps_in
-        else np.zeros((n, 0), np.uint8),
-        "snaps_sp": np.ascontiguousarray(zall[steps_in:].T)
-        if steps_sp
-        else np.zeros((n, 0), np.uint8),
+        "snaps_in": sp_in if steps_in else np.zeros((bn, 0), np.uint8),
+        "snaps_sp": sp_sp if steps_sp else np.zeros((bn, 0), np.uint8),
         "state": out_state,
         "f_i": torch.from_numpy(np.array(out_state["f_i"])),
     }
