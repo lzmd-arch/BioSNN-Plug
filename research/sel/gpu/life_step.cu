@@ -521,6 +521,8 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     const unsigned m_ge = __ballot_sync(0xffffffffu, (int)i >= k.n_slow);
     const float leakk = leak[i];
     const float pacek = pace[i];
+    // `cur_add` 是**静态**逐神经元常量 ⇒ 提出循环（每步省一条孤立 LDG）。
+    const float curk = ((i < n) && (k.has_cur != 0)) ? cur_add[i] : 0.0f;
     float rv = (i < n) ? v[base + i] : 0.0f;
     float rrc = (i < n) ? refc[base + i] : 0.0f;
     float rg = (i < n) ? gain[i] : 1.0f;
@@ -747,7 +749,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
 
             const float lnoise =
                 (k.noise_sigma != 0.0f) ? noise[t * (k.b * n) + base + i] : 0.0f;
-            const float lcur = (k.has_cur != 0) ? cur_add[i] : 0.0f;
+            const float lcur = curk;
 
             const float fld = k.scope_pool ? lphk : lpg;
             // **局部场**（2026-11-30）：`nidx_k == 0` 时就是 `phi_g`；否则数邻域里
