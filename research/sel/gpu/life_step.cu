@@ -724,17 +724,24 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             // 几路串行，远好过 8 次全局分散事务。取到的值与原全局缓冲**完全相同**。
             // **`rec` 改读掩码没赚（实测 3.82 → 3.84）**：32 个 u32 的随机索引仍有冲突，
             // 而多出来的移位/与比省下的那次 `FMUL` 更贵。已回退，留此注记。
-            float a = 0.0f;
-            for (int j = 0; j < k.fan; ++j)
-                a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
-            v_rec = a;
-            // **虚部递推**（复值引擎）：与 `rec` 同序，源换成 `py`
-            float a_y = 0.0f;
+            // **实部与虚部合成一条循环**（2026-11-30）：`rec_y` 用的是**同一批**
+            // `wrec_t[j*n+i]` 与 `pre_t[j*n+i]`，原来两个循环各读一遍 ⇒ 每线程每步多
+            // fan 次权重读 + fan 次下标读。合成之后每条抽头只读一次。
+            // **两条累加链各自的 j 顺序不变**（a 与 a_y 互不依赖）⇒ 逐位相同。
+            float a = 0.0f, a_y = 0.0f;
             if (k.cplx) {
                 const float* __restrict__ spc = spy[cur];
+                for (int j = 0; j < k.fan; ++j) {
+                    const float w = wrec_t[j * n + i];
+                    const int pj = (int)pre_t[j * n + i];
+                    a = __fadd_rn(a, __fmul_rn(w, szc[pj]));
+                    a_y = __fadd_rn(a_y, __fmul_rn(w, spc[pj]));
+                }
+            } else {
                 for (int j = 0; j < k.fan; ++j)
-                    a_y = __fadd_rn(a_y, __fmul_rn(wrec_t[j * n + i], spc[pre_t[j * n + i]]));
+                    a = __fadd_rn(a, __fmul_rn(wrec_t[j * n + i], szc[pre_t[j * n + i]]));
             }
+            v_rec = a;
             v_rec_y = a_y;
             // 多井：`c -= depth·sin(pi·v)`（在更新 v 之前取 v）
             if (k.basin_depth > 0.0f) {
