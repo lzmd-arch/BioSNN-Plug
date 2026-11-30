@@ -522,7 +522,7 @@ def _build_session(
         leak_d=t32(leak),
         pace_d=t32(pace),
         w_d=t32(w_in.numpy() * np.float32(cfg["scale"])),
-        pre_d=torch.as_tensor(np.ascontiguousarray(pre.numpy().T.astype(np.uint32)), device=dev),
+        pre_d=torch.as_tensor(np.ascontiguousarray(pre.numpy().T.astype(np.uint16)), device=dev),
         wrec_d=t32(np.ascontiguousarray(wrec.numpy().T.astype(np.float32))),
         pid_d=torch.as_tensor(pid.numpy().astype(np.uint32), device=dev),
         recip_d=t32(recip),

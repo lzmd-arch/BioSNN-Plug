@@ -344,7 +344,7 @@ def run_case(
         return torch.as_tensor(np.ascontiguousarray(a, np.float32), device=dev)
 
     w_dev = t32(w_in.numpy() * np.float32(cfg["scale"]))
-    pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint32))  # (fan, n) fan-major
+    pre_t = np.ascontiguousarray(pre.numpy().T.astype(np.uint16))  # (fan, n) fan-major
     wrec_t = np.ascontiguousarray(wrec.numpy().T.astype(np.float32))
     pid_dev = torch.as_tensor(pid.numpy().astype(np.uint32), device=dev)
     recip = np.asarray([1.0 / max(1, int((pid.numpy() == k).sum())) for k in range(nk)], np.float32)

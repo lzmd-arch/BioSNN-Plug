@@ -369,7 +369,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     float* wim, float* pxv, float* pyv,
     // ── 静态量 ──
     const float* leak, const float* pace, const float* w_in, const unsigned int* hist,
-    const unsigned int* pre_t, const float* wrec_t, const unsigned int* pid,
+    const unsigned short* pre_t, const float* wrec_t, const unsigned int* pid,
     const float* recip, const float* conv_k, const float* noise, const float* cur_add,
     // ── 本步中间量（每步复用） ──
     float* zf, float* conv_sm, float* rec, float* psum, float* phk, float* pmean,
