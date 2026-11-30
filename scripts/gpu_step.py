@@ -20,6 +20,7 @@
 # ruff: noqa: N812, C408
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import math
 import os
@@ -289,10 +290,9 @@ def _build() -> pathlib.Path:
         raise RuntimeError(f"nvcc 失败：{(r.stdout or '')[-500:]}")
     _FN.clear()
     _FN["key"] = key
-    try:
+    # 写不进就算了，只是下次再编一遍
+    with contextlib.suppress(Exception):
         kf.write_text(f"{key[0]} {key[1]}", encoding="utf-8", newline="\n")
-    except Exception:  # 写不进就算了，只是下次再编一遍
-        pass
     return ptx
 
 
@@ -863,7 +863,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         _nia = np.ascontiguousarray(np.asarray(_ni, np.uint32).reshape(-1))
         kp.nidx_k = int(_nia.size // n)
         # 邻域是**固定模板** ⇒ 从第 0 行还原 (a,b)，算每行的**半宽**
-        _L = int(round(n**0.5))
+        _L = round(n**0.5)
         _r0 = _nia[: kp.nidx_k].astype(np.int64)
         _dy = _r0 // _L
         _dx = _r0 % _L
@@ -871,7 +871,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         _b = np.where(_dx <= _L // 2, _dx, _dx - _L)
         _r = int(np.abs(_a).max())
         _hw = np.zeros(2 * _r + 1, np.uint8)
-        for _aa, _bb in zip(_a, _b):
+        for _aa, _bb in zip(_a, _b, strict=True):
             _w = abs(int(_bb))
             if _w > int(_hw[int(_aa) + _r]):
                 _hw[int(_aa) + _r] = _w
@@ -882,9 +882,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     else:
         kp.nidx_k = 0
         kp.nidx_r = 0
-    kp.side_mask = int(round(n**0.5)) - 1
+    kp.side_mask = round(n**0.5) - 1
     # `side` 是 2 的幂 ⇒ 内核里 `i / side` 换成右移（SASS 里少一整条整数除法序列）。
-    _sd = int(round(n**0.5))
+    _sd = round(n**0.5)
     kp.side_sh = (_sd.bit_length() - 1) if (_sd & (_sd - 1)) == 0 and _sd > 0 else -1
     _ck = sess.get("conv_k_np")
     if _ck is not None:
