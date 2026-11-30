@@ -2843,7 +2843,11 @@ def main() -> int:
         "每纪元限幅 0.85–1.18，总乘子 0.15–3。0 = 关（默认）。",
     )
     ap.add_argument(
-        "--fire-homeostat-target", type=float, default=0.06, help="水平恒温器的目标发放"
+        # law=instrument
+        "--fire-homeostat-target",
+        type=float,
+        default=0.06,
+        help="水平恒温器的目标发放",
     )
     ap.add_argument("--fire-homeostat-rate", type=float, default=0.5, help="水平恒温器的步长指数")
     ap.add_argument(
@@ -3182,6 +3186,7 @@ def main() -> int:
 
             args.kb_root = _os.environ.get("QIANSUI_KB", "E:/")
         if not _given("--dialog-every") and not args.dialog_every:
+            # law=rate
             args.dialog_every = 5  # 对话通道：每 5 个纪元一个位（闭环由 --dialog-loop 接）
         if not _given("--marks-every"):
             args.marks_every = 10  # law=rate
@@ -3283,6 +3288,7 @@ def main() -> int:
                 # **变异位点可来自本机熵**（`--mut-qrng 1`）：不可复现的变异，
                 # 这是"开放变异"的第一小步；默认仍由 net_seed 决定（可复现）。
                 _mut_seed = (
+                    # law=instrument
                     int.from_bytes(os.urandom(8), "big") % (2**31) if args.mut_qrng else net_seed
                 )
                 sig_segment, inherit_info = _inherit(
@@ -4136,6 +4142,7 @@ def main() -> int:
             editable = tuple(dict.fromkeys(_groups))
             authority_mask = _mask
         else:
+            # law=instrument
             editable = tuple(EDITABLE) + ((33, 34) if term_org is not None else ())
             authority_mask = -1
         if not args.absolute_authority:
@@ -4176,6 +4183,7 @@ def main() -> int:
                     _body_scale = float(_cal.get("body_scale", 1.0))
             except Exception:
                 _body_scale = 1.0
+        # law=rate
         sleeve_aff = 0.2 + 0.8 * float(sig6["sleeve_affinity"]) if sig6 is not None else 0.0
         tool_app = 0.0
         tool_trust = 0.5
@@ -4204,7 +4212,9 @@ def main() -> int:
             g_coll = float(sig6["collapse_share"])
             g_take = float(sig6["takeover_resist"])
         if _shape is not None:
+            # law=rate
             basins_n = max(basins_n, 1.0 + round(3.0 * float(_shape["basin_count"]) / 8.0))
+            # law=rate
             basin_depth = max(basin_depth, 0.05 * (0.5 + float(_shape["basin_depth"]) / 2.0))
         if float(getattr(args, "basin_depth", -1.0)) >= 0.0:  # SiG8 器 `basin_depth`
             basin_depth = float(args.basin_depth)
@@ -4277,8 +4287,11 @@ def main() -> int:
         return {
             "awake_epochs": len(_a),
             "sleep_epochs": len(_s),
+            # law=instrument
             "awake_firing_median": round(sorted(_af)[len(_af) // 2], 4) if _af else None,
+            # law=instrument
             "sleep_firing_median": round(sorted(_sf)[len(_sf) // 2], 4) if _sf else None,
+            # law=instrument
             "awake_rsi_sr_median": round(sorted(_ar)[len(_ar) // 2], 4) if _ar else None,
         }
 
@@ -4537,6 +4550,7 @@ def main() -> int:
             for _p in range(_ks):
                 _mm = _pid0 == _p
                 if bool(_mm.any()):
+                    # law=rate
                     carry_v[..., _mm] = carry_v[..., _mm] * (1.0 + 0.1 * (_p - (_ks - 1) / 2.0))
             print(f"  种群：状态已按 {_ks} 个实体撒开")
         except Exception as _e:
@@ -4776,7 +4790,9 @@ def main() -> int:
             if args.archive_body:
                 # **B-c**：把三张表也写进检查点——恢复时**接回机体**，而不是重建。
                 out["wrec"] = [
-                    round(float(x), 5) for x in net_tuple[2].flatten().tolist()
+                    # law=instrument
+                    round(float(x), 5)
+                    for x in net_tuple[2].flatten().tolist()
                 ]  # law=instrument 数值守卫
                 out["pre"] = [int(x) for x in net_tuple[1].flatten().tolist()]
                 out["w_in"] = [
@@ -4879,6 +4895,7 @@ def main() -> int:
             "library_log": library_log[-20:],
             "host_receipts": dict(host_receipts),
             "n_resizes": n_resizes,
+            # law=instrument
             "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
             "n_goal_edits": n_goal_edits,
             "goal_log": goal_log[-20:],
@@ -4911,6 +4928,7 @@ def main() -> int:
                 "library_log": library_log[-20:],
                 "host_receipts": dict(host_receipts),
                 "n_resizes": n_resizes,
+                # law=instrument
                 "goal_d_star": (None if goal_d_star is None else round(float(goal_d_star), 3)),
                 "n_goal_edits": n_goal_edits,
                 "goal_log": goal_log[-20:],
@@ -4919,6 +4937,7 @@ def main() -> int:
             },
             "propagation": propagation,  # 世系边：出生档案之外，终档也要有
             "sig7": sig7,
+            # law=instrument
             "refractory_T": (round(float(rf_params["T"]), 3) if rf_params else None),
             "ref_mode": int(args.ref_mode),
             "restart_of": restart_of_id,
@@ -4933,6 +4952,7 @@ def main() -> int:
             "colony_log": colony_log[-40:],
             "n_colony_infections": n_colony_infections,
             "merge_log": merge_log[-20:],
+            # law=instrument
             "alive_frac": (None if alive_mask is None else round(float(alive_mask.mean()), 3)),
             "sonora_layer": sonora_layer,
             "overdrive_log": od_log[-40:],
@@ -4994,6 +5014,7 @@ def main() -> int:
     _EP_ECHO = __import__("os").environ.get("QS_EPOCH_TIMING") == "1"
     _step_s = 0.0
     for ep in range(args.epochs):
+        # law=instrument
         _last_wall_s = round(_time.perf_counter() - _t_epoch, 3) if _t_epoch is not None else 10.0
         if _EP_ECHO and ep > 0:
             print(
@@ -5046,7 +5067,12 @@ def main() -> int:
                 from scripts.library_world import read as _libread
 
                 _ltoks, _linfo = _libread(
-                    absep, _pathlib.Path(args.library_root), vocab=64, need=T_HIST, rows=PER_FAM
+                    # law=instrument
+                    absep,
+                    _pathlib.Path(args.library_root),
+                    vocab=64,
+                    need=T_HIST,
+                    rows=PER_FAM,
                 )
                 toks = torch.tensor(_ltoks, dtype=torch.long, device=dev)
                 world_lib = _linfo  # 标签由下面的 `world_base` 统一给出
@@ -5061,6 +5087,7 @@ def main() -> int:
             _nt = len(world_text)
             _os = int(getattr(args, "text_offset_seed", -1))
             _os = net_seed if _os < 0 else _os
+            # law=instrument
             _gg = np.random.default_rng((_os * NET_STRIDE + absep * SEED_STRIDE) % (2**32))
             _rows = []
             for _r in range(PER_FAM):
@@ -5113,7 +5140,9 @@ def main() -> int:
                         _leash = float(dlg_lang.get("memory_leash", 0.5))
                     _k = 1 + round(2 * _leash)
                     _cap = max(
-                        4, min(32, round(32 * (0.5 + memory_gain) * (0.2 + 0.8 * tool_trust)))
+                        # law=instrument
+                        4,
+                        min(32, round(32 * (0.5 + memory_gain) * (0.2 + 0.8 * tool_trust))),
                     )
                     _sn = _mt.query(_txt, k=_k)
                     if _sn:
@@ -5161,6 +5190,7 @@ def main() -> int:
                         (
                             "sprt_D",
                             lambda v=_xs: (
+                                # law=rate
                                 1.0 if _ft.sprt(v or [1.0], 1.2, 2.0, 0.3) == "H1" else 0.0
                             ),
                         ),
@@ -5250,6 +5280,7 @@ def main() -> int:
         # **信号必须无量纲**（2026-11-23）：阈值来自基因组 [1.0, 2.5]，而她的 signal 中位 20 量级。
         # 直接比 ⇒ 几乎永远"看不懂" ⇒ 关掉就再不打开（实测 20 个个体 75–80% 静默）。
         # 现在比的是"我自己 p75 信号的几倍"；样本不足 10 个纪元时不评估（参考量没意义）。
+        # law=instrument
         if args.world_choice and len(signal_hist) >= 10 and absep >= int(world_pick["until"]):
             from scripts.freedoms import relative_signal as _rel
             from scripts.freedoms import world_choice as _wc
@@ -5484,6 +5515,7 @@ def main() -> int:
         # **器 114 防御（S6-11）**：发放变化率越大，抑制越强（减震器）
         u_d = 0.0
         if g_def > 0.0 and prev_firing is not None:
+            # law=instrument
             _chg = abs(float(last_firing) - float(prev_firing)) / max(float(prev_firing), 1e-9)
             u_d = g_def * math.tanh(_chg)
             g_field_eff = g_field_eff * (1.0 + u_d)
@@ -5631,6 +5663,7 @@ def main() -> int:
                     from scripts.world_marks import own_symbols as _own
 
                     # 用**她自己的四个读数**（D、发放、E、端粒占比）量化成 4 个符号
+                    # law=instrument
                     _tf = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
                     _extra["own"] = _own(
                         [
@@ -5831,6 +5864,7 @@ def main() -> int:
                 from scripts.library_read import choose as _lchoose
 
                 _lroot = _pathlib.Path(args.library_root)
+                # law=instrument
                 _pick = _lchoose(_lroot, absep, span=int(getattr(args, "library_read_span", 48)))
                 _lf = _lroot / "books" / f"{_pick['id']}.txt"
                 if not _lf.exists():
@@ -5937,6 +5971,7 @@ def main() -> int:
                     from scripts.rest_want import should_rest as _should_rest
                     from scripts.world_marks import request_sleep as _req_sleep
 
+                    # law=instrument
                     _telo_frac = float(h.telomere.remaining) / max(float(h.telomere.t0), 1e-9)
                     _rest, _rest_why = _should_rest(
                         energy=float(last_e),
@@ -5992,6 +6027,7 @@ def main() -> int:
             # **`tanh`/`drive2` 不能进 GPU 内核**（2026-11-30）：CUDA 的 `tanhf` 与 CPU 的
             # 不是同一实现，实测 16% 的输入差 1–2 ulp；`sq`/`cub`/`bias` 只有乘加，0 ulp。
             _law_dict_ok = (
+                # law=instrument
                 bool(law) and all(k in ("sq", "cub", "bias") for k in law) and len(law) <= 8
             )
             _law_prog = None
@@ -6014,6 +6050,7 @@ def main() -> int:
                     net=_net_view(),
                     hist_in=toks,
                     t_spont=(
+                        # law=instrument
                         4 if _sleeping else (T_SPONT if args.t_spont < 0 else int(args.t_spont))
                     ),
                     scale=scale_eff,
@@ -6152,6 +6189,7 @@ def main() -> int:
                         net = (net[0], net[1].clamp_(0, _N_now - 1), net[2], net[3])
                     if _qlo < 0 or _qhi >= _K_now:
                         print(f"  ⚠ pid 越界（纪元 {absep}）：[{_qlo},{_qhi}]，夹到 [0,{_K_now})")
+                        # law=instrument
                         net = (net[0], net[1], net[2], net[3].clamp_(0, _K_now - 1))
                 except Exception as _ge:
                     print(f"  索引护栏失败（{type(_ge).__name__}: {_ge}）")
@@ -6201,9 +6239,11 @@ def main() -> int:
                     conv_gain=float(args.conv_gain),
                     thr_gain=float(args.thr_gain),
                     thr_decay=float(args.thr_decay),
+                    # law=instrument
                     counter_mode={2: 2, 3: 3, 4: 4, 5: 3, 6: 4}.get(int(args.counter_field), 0),
                     counter_gain=float(args.counter_gain),
                     counter_lag=(
+                        # law=instrument
                         max(1, round(1.0 / max(1e-3, float(spec_state.get("f_peak", 0.5)))) - 1)
                         if args.counter_auto and float(spec_state.get("f_peak", 0.0)) > 0.0
                         else int(args.counter_lag)
@@ -6236,6 +6276,7 @@ def main() -> int:
                     basins=basins_n,
                     basin_depth=basin_depth,
                     t_spont=(
+                        # law=instrument
                         4 if _sleeping else (T_SPONT if args.t_spont < 0 else int(args.t_spont))
                     ),
                     v_init=args.v_init,
@@ -6289,6 +6330,7 @@ def main() -> int:
                     pool_own=float(args.pool_own),
                     pool_fat_rho=float(args.pool_rho),
                     # **按池自适应 τ**（κ>0 才生效；默认 0 ⇒ 逐位不变）
+                    # law=instrument
                     liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
                     liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
                     liquid_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
@@ -6359,6 +6401,7 @@ def main() -> int:
                         self_drift_ref = None
                 if _v_ref is not None and carry_v is not None:
                     if tuple(carry_v.shape) == tuple(_v_ref.shape):
+                        # law=instrument
                         _dv = float((carry_v - _v_ref).norm()) / max(float(_v_ref.norm()), 1e-12)
                         self_fraction = max(0.0, min(1.0, 1.0 - _dv))
                     _v_ref = None
@@ -6383,6 +6426,7 @@ def main() -> int:
             and _cal_rec is None
             and not _sleeping
         ):
+            # law=instrument
             _tgt_c = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-6)
             _m = min(20.0, max(0.05, (_tgt_c / max(last_firing, 1e-9)) ** 0.5))  # law=instrument
             _cal_mult = float(_m)
@@ -6409,6 +6453,7 @@ def main() -> int:
             # 它是**工作点**的旋钮；救援是最后一招（花的是她的端粒）。
             # 实测：修前她在纪元 14/17/20 连吃三档，烧掉初值 **17%** 的端粒——
             # 而那时发放只是低，恒温器还有 5 倍余量。
+            # law=rate
             _hs_headroom = not int(getattr(args, "fire_homeostat", 0)) or float(_fire_hs) >= 5.9
             _rescue_ok = (not _sleeping) and len(cal) >= cal_epochs and _hs_headroom
             if _rescue_ok and last_firing < 0.02:  # law=rate
@@ -6614,7 +6659,9 @@ def main() -> int:
             # **器 34 `break_strength` 接线（2026-11-20）**：它决定"多难才断"——
             # 越长，她的终止器需要越多证据（窗口 0.625×–1.5×）。
             _persist_eff = max(
-                1, round(persist_k * (0.5 + float(term_org.get("break_strength", 3.0)) / 8.0))
+                # law=rate
+                1,
+                round(persist_k * (0.5 + float(term_org.get("break_strength", 3.0)) / 8.0)),
             )
             term_win.append(last_firing)
             if len(term_win) > _persist_eff:
@@ -6706,6 +6753,7 @@ def main() -> int:
                         merged_pools.add(_weak)
                         n_merges += 1
                         merge_log.append(
+                            # law=instrument
                             {"epoch": absep, "pool": _weak, "alive": round(float(_m.mean()), 3)}
                         )
                         h.mark_event("merge", reason=f"pool {_weak} absorbed")
