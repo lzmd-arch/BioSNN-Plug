@@ -225,7 +225,7 @@ def diagnosis(state: str, d_now: float, firing: float, lesions: float, e_now: fl
     }
 
 
-def text_vocab64_lut(path: str, sample: int = 20_000_000) -> np.ndarray:
+def text_vocab64_lut(path: str, sample: int = 20_000_000) -> np.ndarray:  # law=instrument
     """按语料词频建 64 桶查找表（top-63 + 稀有桶）。结果缓存在 `<path>.vocab64.json`。"""
     import json as _json
     import os as _os
@@ -254,9 +254,9 @@ def text_vocab64_lut(path: str, sample: int = 20_000_000) -> np.ndarray:
         top = [int(x) for x in order]
         with contextlib.suppress(Exception):
             _pathlib.Path(cache).write_text(_json.dumps({"top": top}), encoding="utf-8")
-    lut = _np.full(65536, 63, dtype=_np.int64)
+    lut = _np.full(65536, 63, dtype=_np.int64)  # law=instrument
     for i, v in enumerate(top):
-        if 0 <= v < 65536:
+        if 0 <= v < 65536:  # law=instrument
             lut[v] = i
     return lut
 
@@ -281,8 +281,8 @@ def state_fingerprint(
             out += [
                 float(sl.mean()),
                 float(sl.std()),
-                float(sl.quantile(0.1)),
-                float(sl.quantile(0.9)),
+                float(sl.quantile(0.1)),  # law=instrument
+                float(sl.quantile(0.9)),  # law=instrument
             ]
     return out
 
@@ -303,7 +303,7 @@ def pathology_grade(state: str, d_now: float, self_fraction) -> int:
     """**G-2 三级病理**：0 正常；1 可治；2 可抑制不可治愈；3 不可逆。"""
     if state == "corrupted":
         if self_fraction is not None and float(self_fraction) <= 0.05 and float(d_now) <= 1.01:
-            return 3
+            return 3  # law=instrument
         return 2
     if state in ("boiling", "frozen", "oscillating"):
         return 1
@@ -403,7 +403,7 @@ def dialog_bit_from_resp(resp: list[float]) -> int:
 
     这是闭环会话的唯一规则。它很粗——但它是**她的状态**，不是我们的种子。
     """
-    return int((resp[0] + resp[1]) < (resp[2] + resp[3]))
+    return int((resp[0] + resp[1]) < (resp[2] + resp[3]))  # law=instrument
 
 
 def metabolic_state(
@@ -438,11 +438,11 @@ def cloud_bc(snaps: torch.Tensor, k: int = 8, seed: int = 0) -> tuple[int, list[
     随机投影（Halko）只要 `x @ Ω` 与一次 `k×N` 的 SVD。
     """
     x = snaps.reshape(-1, snaps.shape[1]).float()
-    if x.shape[0] > 2048:
-        step = (x.shape[0] + 2047) // 2048
+    if x.shape[0] > 2048:  # law=instrument
+        step = (x.shape[0] + 2047) // 2048  # law=instrument
         x = x[::step]
     x = x - x.mean(0, keepdim=True)
-    if x.shape[0] < 4:
+    if x.shape[0] < 4:  # law=instrument
         return 0, [1.0] * k
     g = torch.Generator(device=x.device).manual_seed(seed)
     om = torch.randn(x.shape[1], k, generator=g, device=x.device)
@@ -483,7 +483,7 @@ def mind_state(
     d_val: float,
     firing: float,
     dialog_sep=None,
-    tol: float = 0.55,
+    tol: float = 0.55,  # law=instrument
     firing_var: float | None = None,
     d_window: list[float] | None = None,
     rate_std: float | None = None,
@@ -572,11 +572,11 @@ def affect_state(
 def _arousal(state: str, firing_var: float, multi: int) -> float:
     state_ar = {
         "boiling": 1.0,
-        "corrupted": 0.9,
-        "oscillating": 0.8,
+        "corrupted": 0.9,  # law=rate
+        "oscillating": 0.8,  # law=rate
         "drift": 0.5,
-        "stable": 0.25,
-        "frozen": 0.1,
+        "stable": 0.25,  # law=rate
+        "frozen": 0.1,  # law=rate
         "frozen_static": 0.05,
         "unobservable": 0.0,
     }.get(state, 0.5)
@@ -612,11 +612,11 @@ def affect_state_v2(
     """
     net = max(0.0, float(new_lesions) - float(repaired))
     raw = (
-        0.6  # 基线：活着本身略偏正
+        0.6  # 基线：活着本身略偏正  # law=rate
         - 2.0 * min(1.0, 2.0 * abs(float(e_now) - float(e_star)))  # 偏离工作点
         - 1.0 * min(1.0, 2.0 * net)  # **净**损伤
-        - 0.35 * max(0.0, min(1.0, telo_frac))
-        + 0.25 * (1.0 if (n_fixed > 0 and debt == 0) else 0.0)
+        - 0.35 * max(0.0, min(1.0, telo_frac))  # law=rate
+        + 0.25 * (1.0 if (n_fixed > 0 and debt == 0) else 0.0)  # law=rate
     )
     val = math.tanh(raw)
     return float(val), _arousal(state, firing_var, multi)
@@ -694,16 +694,16 @@ def _hybrid_epoch(
     glia_mode: int = 1,
     conv_radius: int = 0,
     conv_gain: float = 0.0,
-    near_radius: int = 32,
+    near_radius: int = 32,  # law=instrument
     near_aniso: float = 0.0,
     cur_add=None,
     omega=None,
     slow_frac: float = 0.0,
-    slow_tau: float = 500.0,
+    slow_tau: float = 500.0,  # law=instrument
     slow_bias: float = 0.0,
     g_inh: float = 0.0,
     pool_tau_kappa: float = 0.0,
-    pool_tau_target: float = 0.06,
+    pool_tau_target: float = 0.06,  # law=instrument
     theta: float = 0.5,
     v_start,
     record_len,
@@ -936,7 +936,7 @@ def vec_strength(snaps: torch.Tensor) -> float:
     只在复值引擎下有意义（实值引擎没有相位可取）⇒ 调用方按 `--complex` 决定是否记录。
     """
     s = snaps.float()
-    if s.dim() != 3 or s.shape[-1] < 8:
+    if s.dim() != 3 or s.shape[-1] < 8:  # law=instrument
         return 0.0
     rate = s.mean(1)[0]
     spec = torch.fft.rfft(rate - rate.mean())
@@ -965,7 +965,7 @@ def spectral(snaps: torch.Tensor) -> dict:
     x = z.mean(dim=1)  # (B, T) 群体发放率
     x = x - x.mean(dim=1, keepdim=True)
     n = x.shape[1]
-    if n < 8:
+    if n < 8:  # law=instrument
         return {"f_peak": 0.0, "spec_ent": 0.0}
     spec = torch.fft.rfft(x, dim=1).abs() ** 2
     spec = spec.mean(0)[1:]  # 去直流
@@ -979,8 +979,8 @@ def spectral(snaps: torch.Tensor) -> dict:
     nyquist = bool(f_peak >= 0.45 and ent <= 0.05)
     # **包络谱**：群体率先按 8 步平均，再看慢动力学（周期 >16 步的东西）。
     f_env, ent_env = 0.0, 0.0
-    _k = 8
-    if n >= 8 * _k:
+    _k = 8  # law=instrument
+    if n >= 8 * _k:  # law=instrument
         _env = x.reshape(x.shape[0], n // _k, _k).mean(dim=2)
         _env = _env - _env.mean(dim=1, keepdim=True)
         _sp = torch.fft.rfft(_env, dim=1).abs() ** 2
@@ -1084,7 +1084,7 @@ def rss_mb() -> float | None:
         pmc = PMC()
         pmc.cb = ctypes.sizeof(PMC)
         if ps.GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
-            return round(pmc.WorkingSetSize / (1024 * 1024), 1)
+            return round(pmc.WorkingSetSize / (1024 * 1024), 1)  # law=instrument
     except Exception:
         return None
     return None
@@ -1336,7 +1336,7 @@ def dim_split(z: torch.Tensor) -> float:
     我们不引外部公式，只用她自己的两半：差值就是这条读数在当前样本数下的不确定度。
     """
     n = z.shape[0]
-    if n < 8:
+    if n < 8:  # law=instrument
         return 0.0
     h = n // 2
     return abs(expand_dim(z[:h]) - expand_dim(z[h:]))
@@ -1349,7 +1349,7 @@ def self_measure_bit(feat: float, hist: list[float], q: float) -> int:
     不携带她自己的变化。用她自己的历史当尺子，符号才在说她的事。
     冷启动（历史不足 8 条）用绝对 0.5，并把它记进历史。
     """
-    if len(hist) < 8:
+    if len(hist) < 8:  # law=instrument
         return int(feat > 0.5)
     ordered = sorted(hist)
     k = min(len(ordered) - 1, max(0, round(q * (len(ordered) - 1))))
@@ -3156,13 +3156,13 @@ def main() -> int:
             from scripts.silicon_genome import engine_params_regulated as _reg
             from scripts.silicon_genome import express as _ex
 
-            p = _reg(seg) if len(_ex(seg)) >= 106 else _sig_params(seg)  # 层边界
+            p = _reg(seg) if len(_ex(seg)) >= 106 else _sig_params(seg)  # 层边界  # law=instrument
             if epi_marks:
                 p = dict(p)
                 for _o, _m in epi_marks.items():
                     _nm = _ORGAN_NM.get(int(_o))
                     if _nm and _nm in p:
-                        p[_nm] = p[_nm] * (1.0 - 0.25 * float(_m))
+                        p[_nm] = p[_nm] * (1.0 - 0.25 * float(_m))  # law=rate
             return p
 
         if args.inherit is not None:
@@ -4017,14 +4017,14 @@ def main() -> int:
                 fq_params = _fq_of(sig_segment)
                 rf_params = _rf_of(sig_segment)
         if sig6 is not None:
-            _mask = int(float(sig6["authority_scope"]) * 8) % 8
+            _mask = int(float(sig6["authority_scope"]) * 8) % 8  # law=instrument
             _groups: list[int] = []
             if _mask & 1:
-                _groups += list(range(10, 22))
+                _groups += list(range(10, 22))  # law=instrument
             if _mask & 2:
                 _groups += list(EDITABLE)
-            if _mask & 4 and term_org is not None:
-                _groups += [33, 34]
+            if _mask & 4 and term_org is not None:  # law=instrument
+                _groups += [33, 34]  # law=instrument
             editable = tuple(dict.fromkeys(_groups))
             authority_mask = _mask
         else:
@@ -4032,11 +4032,11 @@ def main() -> int:
             authority_mask = -1
         if not args.absolute_authority:
             editable = tuple(o for o in editable if o not in INERT_ORGANS)
-        tol_eff = 0.55
+        tol_eff = 0.55  # law=rate
         retain_eff = 1.0
         access_policy = None
         if sig6 is not None:
-            tol_eff = 0.3 + 0.5 * float(sig6["tolerance"])
+            tol_eff = 0.3 + 0.5 * float(sig6["tolerance"])  # law=rate
             retain_eff = 0.5 + 0.5 * float(sig6["forget_rate"])
             access_policy = float(sig6["access_policy"])
         policy_forced = False
@@ -4083,14 +4083,14 @@ def main() -> int:
                     memory_gain = float(_to.get("memory_gain", 0.5))
             except Exception:
                 tool_app = 0.0
-        prune_eff = 0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0
+        prune_eff = 0.02 + 0.18 * float(sig6["prune_rate"]) if sig6 is not None else 0.0  # law=rate
         contain_cap = 0.6 + 0.4 * float(sig6["containment"]) if sig6 is not None else None
         basins_n = 1.0
         basin_depth = 0.0
         g_def = g_pres = g_coll = g_take = 0.0
         if sig6 is not None:
-            basins_n = 1.0 + round(3.0 * float(sig6["basin_count"]))
-            basin_depth = 0.05 if basins_n > 1.0 else 0.0
+            basins_n = 1.0 + round(3.0 * float(sig6["basin_count"]))  # law=rate
+            basin_depth = 0.05 if basins_n > 1.0 else 0.0  # law=rate
             g_def = float(sig6["defense_gain"])
             g_pres = float(sig6["pressure_rate"])
             g_coll = float(sig6["collapse_share"])
@@ -4103,14 +4103,14 @@ def main() -> int:
         d_low = d_high = None
         ent_c = 0.0
         if sig6 is not None:
-            _dl = 1.5 + 3.0 * float(sig6["D_low"])
-            _dh = 3.0 + 5.0 * float(sig6["D_high"])
+            _dl = 1.5 + 3.0 * float(sig6["D_low"])  # law=rate
+            _dh = 3.0 + 5.0 * float(sig6["D_high"])  # law=rate
             d_low, d_high = min(_dl, _dh), max(_dl, _dh)
             ent_c = float(sig6["entity_coupling"])
         anat_dir = dict(ANATOMY_D)
         if term_org is not None:
-            anat_dir[33] = -1.0
-            anat_dir[34] = 1.0
+            anat_dir[33] = -1.0  # law=instrument
+            anat_dir[34] = 1.0  # law=instrument
         anat_source = "ours"
         if sig_segment:
             from scripts.silicon_genome import anatomy_of as _anat_of
