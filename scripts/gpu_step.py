@@ -419,6 +419,25 @@ def _tick(name, t0):
 #: `make_leak` 的缓存（结果是静态量，每纪元重算是白花）
 _LEAK_CACHE: dict = {}
 
+#: 显存里的噪声序列（按**内容**缓存）。`noise_sigma` 只在内核里乘，不影响这份数组；
+#: 而 `noise_sigma` 会被底噪恒温器逐纪元微调 ⇒ 若把它算进会话键，每个纪元都要重传 100 MB。
+_NOISE_D: dict = {}
+
+
+def _noise_dev(noise_np, dev):
+    a = np.ascontiguousarray(noise_np)
+    if a.size <= 1:
+        return torch.as_tensor(a, device=dev)
+    # 用第 0 行做指纹：8192 个 f32 已经足够唯一，哈希只要 32 KB
+    key = (a.shape, a.dtype.str, hash(a[0].tobytes()))
+    t = _NOISE_D.get(key)
+    if t is None:
+        t = torch.as_tensor(a, device=dev)
+        if len(_NOISE_D) >= 4:
+            _NOISE_D.clear()
+        _NOISE_D[key] = t
+    return t
+
 
 def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b=1) -> tuple:
     w_in, pre, wrec, pid = net
@@ -435,7 +454,7 @@ def _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b=1) ->
         b,
         cfg.get("omega") is not None,
         int(cfg["seed"]),
-        float(cfg.get("noise_sigma", 0.0)),
+        cfg.get("noise_sigma", 0.0) != 0.0,
         _f32(cfg["scale"]),
         float(cfg.get("conv_gain", 0.0)),
         int(cfg.get("conv_radius", 0)),
@@ -508,7 +527,7 @@ def _build_session(
         pid_d=torch.as_tensor(pid.numpy().astype(np.uint32), device=dev),
         recip_d=t32(recip),
         conv_k_d=t32(conv_k),
-        noise_d=torch.as_tensor(np.ascontiguousarray(noise_np), device=dev),
+        noise_d=_noise_dev(noise_np, dev),
         cur_d=torch.as_tensor(np.zeros(1, np.float32), device=dev)
         if cur_np is None
         else t32(cur_np),
@@ -581,7 +600,9 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
     _tick("prep", _t0)
     _t0 = _time.perf_counter()
     # ── 会话缓存：静态量与工作缓冲只建一次 ──
-    noise_sig = (round(_sigma, 6), steps) if _sigma != 0.0 else None
+    # **键里只留"有没有噪声"**：σ 只在内核里乘，数组内容与它无关；
+    # 而 σ 会被底噪恒温器逐纪元微调——带上它就是每纪元重建一次会话（含 100 MB 重传）。
+    noise_sig = steps if _sigma != 0.0 else None
     key = _session_key(net, n, nk, fan, steps_in, steps, cfg, leak, noise_sig, b)
     sess = _SESS.get("s")
     if sess is None or sess["key"] != key:
