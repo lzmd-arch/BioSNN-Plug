@@ -702,6 +702,10 @@ def _hybrid_epoch(
     glia_mode: int = 1,
     conv_radius: int = 0,
     conv_gain: float = 0.0,
+    # **多井项**（2026-12-01 补）：`run_spont` 一直有，这里曾经漏掉 ⇒ hybrid 路径
+    # 静默丢掉整条多井，`v` 第一步就与 py 全不同。
+    basins: float = 1.0,
+    basin_depth: float = 0.0,
     near_radius: int = 32,  # law=instrument
     near_aniso: float = 0.0,
     cur_add=None,
@@ -784,6 +788,8 @@ def _hybrid_epoch(
         # **v6**
         "conv_radius": int(conv_radius),
         "conv_gain": float(conv_gain),
+        "basins": float(basins),
+        "basin_depth": float(basin_depth),
     }
     # **索引式局部场**（2026-11-28）：与 `run_spont` 同一条路径——半径 < L 就建邻域表
     import scripts.m6_pools as _mp_h
@@ -6095,11 +6101,10 @@ def main() -> int:
                     seed=net_seed,
                     p_pace=float(consts.get("p_pace", 0.02)),  # law=instrument
                     i_pace=float(consts.get("i_pace", 0.5)),
-                    hetero_tau=(
-                        float(args.hetero_tau)
-                        if float(getattr(args, "hetero_tau", -1.0)) >= 0.0
-                        else float(hetero_eff)
-                    ),
+                    # **必须与 py 路径同源**（2026-12-01）：py 侧永远用 `hetero_eff`
+                    # （组织健康派生量），不是 `args.hetero_tau`。这里曾优先取 args，
+                    # 于是两条路的 leak 差 25 倍、`v` 第一步就 8192/8192 全不同。
+                    hetero_tau=float(hetero_eff),
                     eta_gain=float(_eta_run),
                     field_scope=str(getattr(args, "field_scope", "all")),
                     # **v5**：噪声与胶质进内核（2026-11-28）
@@ -6122,6 +6127,8 @@ def main() -> int:
                     glia_mode=int(getattr(args, "glia_mode", 1)),
                     conv_radius=int(args.conv_radius),
                     conv_gain=float(args.conv_gain),
+                    basins=float(basins_n),
+                    basin_depth=float(basin_depth),
                     near_radius=int(radius_eff),
                     near_aniso=float(_aniso),
                     cur_add=sleeve_drive,
