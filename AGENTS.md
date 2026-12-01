@@ -793,6 +793,51 @@ conv/omega 两条差到 1e-3～1e0）。内核复现的是 **cpu 参考**。跨�
 1. 观察"她能不能自己活下来"的臂**必须关掉它**，否则观察的是被我们救过的行为；
 2. 它**只覆盖动力学改写**（`law`/`dyn`），器官改写（`_nudge`）不在闸里。
 
+#### ⑥ CI 的 torch 契约：`tests/` 必须能在**没有 torch** 的环境里跑
+
+CI 把两条腿分开（`.github/workflows/ci.yml`）：
+
+| job | 装不装 torch | 跑什么 |
+| :--- | :--- | :--- |
+| `test` | **不装** | `pytest packages/biosnn-bus/tests tests` |
+| `research-smoke` | 装（CPU 索引） | `pytest research -m "not gpu and not slow"` + `examples/paper_*.py` |
+
+**所以 `tests/` 里任何一条间接把 torch 拉进来的导入，都会让 CI 红**——而本地
+（有 torch）永远看不见。2026-12-01 一次性清掉了 17 个这样的模块。
+
+**写法**（仓里既有约定）：
+
+```python
+import pytest
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+```
+
+**两个必须注意的次序问题**（都实测踩过）：
+
+1. **它必须放在第一个 `from scripts...` 之前**——那些模块是通过 `scripts.*` 间接拿 torch 的，
+   晚一步导入就已经炸了；
+2. 之后所有模块级 import 要补 `# noqa: E402`（`ruff` 会拦）。
+
+**怎么在本地验**（别用打补丁的办法）：`builtins.__import__` 补丁是**假阴性**——
+`pytest.importorskip` 走 `importlib`，绕过它。要造一个真会抛的包：
+
+```bash
+mkdir -p /tmp/notorch/torch
+printf 'raise ModuleNotFoundError("No module named %s", name="torch")
+' "'torch'"   > /tmp/notorch/torch/__init__.py
+PYTHONPATH=/tmp/notorch pytest -q tests/
+```
+
+期望：**0 failed**，相关模块显示 `无 torch 的 CI 腿跳过`。
+
+#### ⑦ 另外两个 CI 陷阱（同样实测）
+
+- **`--log-failed` 在 run 还是 `in_progress` 时返回空**；连着推两次会把前一次 **cancel**，
+  日志随之作废。要读日志就别在中间推。
+- **`curl -sSL` 不检查 HTTP 状态码**：tectonic 的安装步骤因此把错误页存成 `.tar.gz`，
+  `tar` 报 `Error is not recoverable`。装工具一律 `curl -fsSL --retry ...` + 外层重试。
+
 #### ⑤ 按池 τ 在复值路径上从未生效（反事实臂已跑，判不过）
 
 `run_spont` 的 `liquid_mode=3` 只写在**实值**分支，复值分支用裸 `leak` ——
