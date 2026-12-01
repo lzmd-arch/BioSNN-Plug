@@ -34,6 +34,10 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=2048]
       - id: detect-private-key
+        # **误报，不是密钥**：`scripts/change_request.py` 里那一行是它**自己的检测正则**
+        # （`SECRET_PAT = re.compile(r"...BEGIN [A-Z ]*PRIVATE KEY...")`）。
+        # 钩子按字面匹配，扫到就报 —— 2026-12-01 改那个文件时才暴露出来。
+        exclude: ^scripts/change_request\.py$
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.8
