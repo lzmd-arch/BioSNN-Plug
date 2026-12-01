@@ -11,11 +11,13 @@ import math
 import pathlib
 import sys
 
-import torch
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 from scripts.life_run import spectral  # noqa: E402
 

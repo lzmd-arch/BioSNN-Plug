@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 
-import torch
+import pytest
 
-from scripts.ast_sandbox import compile_expr
-from scripts.change_request import audit, propose
-from scripts.m6_pools import run_spont
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.ast_sandbox import compile_expr  # noqa: E402
+from scripts.change_request import audit, propose  # noqa: E402
+from scripts.m6_pools import run_spont  # noqa: E402
 
 
 def _kw() -> dict:

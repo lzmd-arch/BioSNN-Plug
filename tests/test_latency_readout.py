@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import torch
+import pytest
 
-from scripts.hist_families import make_family_hist
-from scripts.m6_pools import build_pools, run_spont
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.hist_families import make_family_hist  # noqa: E402
+from scripts.m6_pools import build_pools, run_spont  # noqa: E402
 
 
 def _run(early: bool):

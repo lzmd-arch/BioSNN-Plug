@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import torch
+import pytest
 
-from scripts.support_structure import cluster_count, structure
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.support_structure import cluster_count, structure  # noqa: E402
 
 
 def test_two_antipodal_points_are_d1_but_two_clusters():

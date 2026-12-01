@@ -10,12 +10,13 @@ import sys
 from pathlib import Path
 
 import pytest
-import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.life_run import birth_lock_guard, engine_guard, omega_digest_guard
-from scripts.m6_pools import build_pools, run_spont
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.life_run import birth_lock_guard, engine_guard, omega_digest_guard  # noqa: E402
+from scripts.m6_pools import build_pools, run_spont  # noqa: E402
 
 
 # ---- G1：引擎身份不可跨代改变 ------------------------------------------------

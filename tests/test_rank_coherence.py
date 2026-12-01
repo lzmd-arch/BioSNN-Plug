@@ -13,10 +13,12 @@ import math
 import sys
 from pathlib import Path
 
-import torch
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 from scripts.life_run import expand_dim, rank_coherence  # noqa: E402
 

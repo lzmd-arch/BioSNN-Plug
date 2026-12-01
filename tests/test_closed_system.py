@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-# H 是哈密顿量的惯例写法
-import torch
+import pytest
 
-from scripts.closed_system import (
+# H 是哈密顿量的惯例写法
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.closed_system import (  # noqa: E402
     cat_map_inverse_perm,
     cat_map_perm,
     cat_map_step,

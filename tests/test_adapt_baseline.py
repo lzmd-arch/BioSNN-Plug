@@ -3,11 +3,13 @@
 import sys
 from pathlib import Path
 
-import torch
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.m6_pools import build_pools, run_spont
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.m6_pools import build_pools, run_spont  # noqa: E402
 
 
 def _run(adapt: float, hist: torch.Tensor, net):

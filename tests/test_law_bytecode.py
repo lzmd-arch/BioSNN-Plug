@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.law_bytecode import UnsupportedError, compile_law
-from scripts.law_parity import HAND, MUST_REJECT, compare, make_env, random_exprs
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.law_bytecode import UnsupportedError, compile_law  # noqa: E402
+from scripts.law_parity import HAND, MUST_REJECT, compare, make_env, random_exprs  # noqa: E402
 
 #: 幂与取模：内核现在也支持了（常量指数走 torch 的专用快路）
 POW_MOD = ("v**2*0.1", "v**3*0.01", "(v % 1.0)*0.1", "v**2.5*0.1", "v**-1.0*0.1")

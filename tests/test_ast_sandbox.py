@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import pytest
-import torch
 
 from scripts.ast_sandbox import SandboxError, compile_expr, digest
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 ENV = {
     "v": torch.tensor([1.0, -2.0, 0.0]),

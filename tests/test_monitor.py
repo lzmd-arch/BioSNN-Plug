@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import torch
+import pytest
 
-from scripts.monitor import Monitor, participation_ratio
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.monitor import Monitor, participation_ratio  # noqa: E402
 
 torch.manual_seed(0)
 

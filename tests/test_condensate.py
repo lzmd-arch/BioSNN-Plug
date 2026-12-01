@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 
-import torch
+import pytest
 
-from scripts.condensate import occupation, vortex_count, vorticity
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.condensate import occupation, vortex_count, vorticity  # noqa: E402
 
 
 def test_pure_condensate_has_full_occupation():
