@@ -229,6 +229,13 @@ jobs:
           # 重定向到验证码页（/verify/home?captchaType=blockPuzzle），所以这条链接本来就
           # 只能当"检索入口"用，不是可抓取的资源地址。
           #
+          # ④ `www.sciencedirect.com` 上的两条（**URL 级，不排除域名**）：
+          # `research/sel/design-fly-informed-snn.md` 与 `design-why-complex-could-win.md`
+          # 引用的两篇原文。ScienceDirect 对自动化客户端**一律拒绝**：
+          # CI runner 上返回 `400 Bad Request`，本机 curl 返回 `403`，
+          # **换浏览器 UA 两者都不变** ⇒ 是机器人拦截，不是死链（DOI/PII 都是标准形态）。
+          # 这与 ② 的 CNKI 同类（那边是重定向到验证码页），处置也一样：只排除 URL。
+          #
           # 两条都**只排除 URL 本身，不排除域名**：jair.org 与 cnki.net 上的其他链接仍会被
           # 检查。加新排除前请先按 ① 的标准核实：链接本身是活的，失败可稳定复现，且原因
           # 在传输层而非 HTTP 状态码。
@@ -253,6 +260,8 @@ jobs:
             --exclude '^https://doi\.org/10\.1613/jair\.3912$'
             --exclude '^https://kns\.cnki\.net/?$'
             --exclude '^https://github\.com/lzmd-arch/BioSNN-Plug/blob/main/(docs/adr/ADR-0001-skeleton-as-separate-library(\.en|\.ja)?\.md|examples/quickstart_register_plugin\.py)$'
+            --exclude '^https://www\.sciencedirect\.com/science/article/pii/S0092867424003076$'
+            --exclude '^https://www\.sciencedirect\.com/science/article/abs/pii/S0893608022001022$'
             --exclude-path .venv
             --exclude-path node_modules
             './**/*.md'
