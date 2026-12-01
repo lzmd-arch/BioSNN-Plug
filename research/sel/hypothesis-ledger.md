@@ -4491,3 +4491,36 @@ rates 一致 1580/8192 不同（max|Δ|=0.5） · snaps 326674/4194304 不同 ·
 定位入口写死：`life_run.py` 6222 行那次 `run_spont(...)` 是 py 路径的真值来源；
 `_hybrid_epoch`（673 行）构造 cfg/state 喂给 `hybrid_engine.run_epoch`。
 逐字段比对这两个调用，是本线的下一件事。
+
+## v116（2026-12-01）：`_hybrid_epoch` 的两处转译错误 —— 找到并修了，但还没对齐
+
+v115 把 P4 改判成"先修 `_hybrid_epoch` 与 `run_spont` 的参数对齐"。这一轮修了两处真 bug。
+
+### 定位方法（有效，记下来）
+
+1. 先分清层：`QS_STEP_BACKEND=cpu`（Rust）与 `auto`（GPU）**给出完全相同的偏离数字**
+   ⇒ 错在转译层，不在内核。这一步把搜索空间砍掉一半。
+2. 再对齐参数：临时给 `run_spont` 包一层，打印**绑定后**的实参（不是调用点文本——
+   调用点里 `refractory=... if ... else ...` 这类表达式看不出实际值）；
+   同时把 `_hybrid_epoch` 组好的 cfg 也打出来，逐字段比。
+
+### 修掉的两处
+
+| 字段 | py 路径 | hybrid 曾经 | 后果 |
+| :--- | :--- | :--- | :--- |
+| **`hetero_tau`** | `hetero_eff` = **0.006993**（组织健康派生：base + aging + lesions + debt） | `args.hetero_tau` = **0.17848** | 差 25 倍；`leak = 1 − 1/(20·exp(hetero_tau·N))` 每个神经元都不同 ⇒ `v` 第一步 8192/8192 全不同 |
+| **`basins` / `basin_depth`** | 2.0 / 0.04534 | **根本没有这两个字段** | 整条多井项在 hybrid 路径里被静默丢掉 |
+
+两处都修了（`life_run.py`，+12/−5）。
+
+### 还差一处
+
+`--engine-parity 3` **仍在纪元 0 失败**。已知下一个嫌疑：
+`run_spont` 在**有慢层**时会重映射 `pre`/`wrec`（`m6_pools.py` 466–474：
+`_src[_bad] += _n_slow; pre = _src; wrec = wrec * (pre >= _n_slow)`），
+而 `hybrid_engine` 未必做同样的重映射 ⇒ 复发连边不同 ⇒ 又是"v 全不同"。
+她的 `slow_frac = 0.0431`（44 个慢神经元）非零，这一支一定会走到。
+
+### 影响面
+
+`--engine-impl` 默认是 `py`，两处修改只动 hybrid 路径；现有结果、四道门、全仓 642 项测试都不受影响。
