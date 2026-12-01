@@ -6523,12 +6523,12 @@ def main() -> int:
             float(getattr(args, "viability_guard", 0.0)) > 0.0
             and _vguard is not None
             and last_firing < float(args.viability_guard)
-            and absep - int(_vguard["epoch"]) <= 3
+            and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
         ):
             _vk = str(_vguard["key"])
             _vo = float(_vguard["old"])
             if _vguard["use_law"]:
-                if abs(_vo) < 1e-9:
+                if abs(_vo) < 1e-9:  # law=instrument
                     law.pop(_vk, None)
                 else:
                     law[_vk] = _vo
