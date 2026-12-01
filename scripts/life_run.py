@@ -4354,6 +4354,19 @@ def main() -> int:
         }
 
     last_firing = 0.0
+    _warned: set[str] = set()
+
+    def _warn_once(key: str, msg: str) -> None:
+        """同一条环境类失败**只说一次**。
+
+        她每纪元都会去读 `E:/library`、`E:/world/marks` 这些默认路径；盘不存在时
+        原来每纪元刷一行，一次 200 纪元的长跑能刷满屏，把真正的信号淹掉。
+        """
+        if key in _warned:
+            return
+        _warned.add(key)
+        print(f"  {msg}（同类只提示这一次）", flush=True)
+
     d_now = 0.0  # 上一纪元的 D（可存活闸只用它记账，见 6547 行）
     _vguard = None  # 最近一次她自己做的动力学改写（供可存活闸撤回）
 
@@ -4363,6 +4376,33 @@ def main() -> int:
         `_veto` 区分两种触发：`"viability"`（纪元末看到低发放）与
         `"viability-step"`（`run_spont` 在**一个窗口内**就归零、提前中止了这一纪元）。
         """
+        if _vg.get("kind") == "law_expr":
+            law_terms[:] = [(str(a), float(b)) for a, b in (_vg.get("old_terms") or [])]
+            _law_recompile()
+            revert_log.append(
+                {
+                    "epoch": absep,
+                    "organ": -1,
+                    "dyn": "law_expr",
+                    "want": -1.0,
+                    "before": round(float(_rate), 6),  # law=instrument
+                    "after": round(float(_rate), 6),  # law=instrument
+                    "moved": 0.0,
+                    "veto": _veto,
+                    "state": {
+                        "D": round(float(d_now), 6),  # law=instrument
+                        "firing": round(float(_rate), 6),
+                        "E": round(float(last_e), 6),
+                    },
+                }
+            )
+            print(
+                f"  [viability] {_where}：发放 {float(_rate):.5f} < "
+                f"{float(getattr(args, 'viability_guard', 0.0)):.5f} ⇒ 撤回第 "
+                f"{_vg['epoch']} 纪元的表达式改写（回到 {len(_vg.get('old_terms') or [])} 项）",
+                flush=True,
+            )
+            return
         _vk = str(_vg["key"])
         _vo = float(_vg["old"])
         if _vg["use_law"]:
@@ -5125,6 +5165,7 @@ def main() -> int:
         _t_epoch = _time.perf_counter()
         _c_epoch = _time.process_time()
         absep = ep0 + ep  # **绝对纪元**：续跑时接着数，输入族与端粒账都不重置
+        _epoch_truncated = None  # 被沉默守卫提前中止的步号（None = 完整纪元）
         if args.sig and epi_marks:
             for _k in list(epi_marks):
                 epi_marks[_k] *= 0.98  # law=instrument 表观标记的半衰（未标定）
@@ -5798,7 +5839,7 @@ def main() -> int:
                 if int(getattr(args, "marks_read", 1)) > 0:
                     _mark_txt = _wm.read_text(_marks_root, n=3)  # law=instrument
             except Exception as _e:
-                print(f"  标记失败（{type(_e).__name__}: {_e}）")
+                _warn_once("mark", f"标记失败（{type(_e).__name__}: {_e}）")
 
         # **时间感**（`--time-sense K`）：她"活了多久"第一次成为她自己可收到的信号
         _time_txt = ""
@@ -5995,7 +6036,7 @@ def main() -> int:
                 except Exception:
                     pass
             except Exception as _le2:
-                print(f"  图书馆阅读失败（{type(_le2).__name__}: {_le2}）")
+                _warn_once("library", f"图书馆阅读失败（{type(_le2).__name__}: {_le2}）")
         if _lib_pending:
             _last_read_epoch = absep
         if _read_mode == 2:
@@ -6096,7 +6137,7 @@ def main() -> int:
                         h.mark_event("rest_request", reason=_rest_why)
                     _rest_rec = {"rest": bool(_rest), "why": _rest_why}
                 except Exception as _re:
-                    print(f"  休息判断失败（{type(_re).__name__}: {_re}）")
+                    _warn_once("rest", f"休息判断失败（{type(_re).__name__}: {_re}）")
                 try:
                     from scripts.world_marks import sleep_request as _sreq
 
@@ -6490,6 +6531,7 @@ def main() -> int:
                 # 提前中止了这一纪元。有可撤回的动力学改写就当场撤；没有也**必须留痕**——
                 # 不能让"这一纪元被截短了"静默发生。
                 if a_sg is not None and a_sg.get("aborted"):
+                    _epoch_truncated = int(a_sg.get("at_step", 0))
                     if _vguard is None:
                         print(
                             f"  [silence] 纪元 {absep} 第 {int(a_sg.get('at_step', 0))} 步："
@@ -7657,6 +7699,9 @@ def main() -> int:
             )
         ):
             _old_text = _law_text()
+            # **撤回要用它**（2026-12-01 修）：`edit_pending["old_terms"]` 原来从来没被写过
+            # ⇒ 撤回时恢复成空表，等于把她的全部表达式律清空。
+            _old_terms = list(law_terms)
             # **没有项的时候只能加**：否则 2/3 的机会什么都发生不了（实测踩到）。
             _op = int(torch.randint(0, 3, (1,)).item()) if law_terms else 0  # law=instrument
             _desc = ""
@@ -7693,6 +7738,7 @@ def main() -> int:
                     "edit_idx": len(edits) - 1,
                     "dyn": "law_expr",
                     "old": _old_text,
+                    "old_terms": _old_terms,
                     "log_idx": len(law_log),
                 }
                 n_dyn_edits += 1
@@ -7714,6 +7760,17 @@ def main() -> int:
                     "valence_prev": round(float(valence), 3),  # law=instrument
                     "arousal_prev": round(float(arousal), 3),  # law=instrument
                     "mind_state_prev": _ms_state,
+                }
+                # **表达式改写也要能被可存活闸撤回**（2026-12-01）：原来只有 `law`/`dyn`
+                # 那两路会设 `_vguard`，表达式路没有 ⇒ v128 那 12 次 `[silence]` 就是这么来的。
+                _vguard = {
+                    "key": "law_expr",
+                    "kind": "law_expr",
+                    "old": _old_text,
+                    "old_terms": _old_terms,
+                    "use_law": False,
+                    "epoch": int(absep),
+                    "fire_before": float(last_firing),
                 }
                 h.mark_event("law_expr_edit", reason=_desc)
 
@@ -8771,6 +8828,10 @@ def main() -> int:
             )
         obs = {
             "epoch": absep,
+            # **这一纪元被提前中止了吗**（2026-12-01）：`None` = 跑满；
+            # 否则是中止的步号。被截短的纪元读数与整纪元**不可比**，
+            # 聚合时必须能把它剔出去（台账 v128 写死了这条）。
+            "truncated_at": _epoch_truncated,
             "D": d_now,
             # **早读第二读出**（KRL-1）：K=0 时恒为 None（旧日志逐位不变）
             # law=instrument
