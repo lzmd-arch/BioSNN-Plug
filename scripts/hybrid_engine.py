@@ -570,20 +570,29 @@ def _seed_v(state: dict, cfg: dict, bn: int, n: int) -> dict:
     if vs is not None:
         a = np.asarray(vs, np.float32).reshape(-1)
         if a.size != bn:
-            raise ValueError(f"cfg['v_start'] 长度 {a.size} ≠ bn {bn}")
-        state["v"] = a.copy()
+            # **形状不符 ⇒ 重置，不崩**（与 `run_spont` 对 `w_start` 的处置一致）：
+            # 换档/结构改写之后 N 会变（种子 2024 的 bn 是 4608，不是 8192），
+            # 旧结转对新尺寸没有意义。打一行，别静默。
+            print(
+                f"  [seed] v_start 尺寸 {a.size} ≠ bn {bn} ⇒ 丢弃结转（从零起）",
+                flush=True,
+            )
+        else:
+            state["v"] = a.copy()
     ws = cfg.get("w_start")
     if ws is not None:
         a = np.asarray(ws, np.float32).reshape(-1)
         if a.size != bn:
-            raise ValueError(f"cfg['w_start'] 长度 {a.size} ≠ bn {bn}")
-        state["w"] = a.copy()
+            print(f"  [seed] w_start 尺寸 {a.size} ≠ bn {bn} ⇒ 丢弃结转", flush=True)
+        else:
+            state["w"] = a.copy()
     gs = cfg.get("gain_start")
     if gs is not None:
         a = np.asarray(gs, np.float32).reshape(-1)
         if a.size not in (n, bn):
-            raise ValueError(f"cfg['gain_start'] 长度 {a.size} ≠ n {n}")
-        state["gain"] = a.copy()
+            print(f"  [seed] gain_start 尺寸 {a.size} ≠ n {n} ⇒ 丢弃结转", flush=True)
+        else:
+            state["gain"] = a.copy()
     return state
 
 

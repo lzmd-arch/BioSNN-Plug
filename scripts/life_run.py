@@ -1930,6 +1930,19 @@ def main() -> int:
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
     )
     ap.add_argument(
+        "--field-modes",
+        type=int,
+        default=1,
+        help="**共模场的秩**（R-1 的候选臂）：1 = 旧行为（全体共享一个标量，秩 1，逐位不变）；"
+        "k>1 = 沿 k 个两两正交的方向各自回投。内核不支持 ⇒ 打开时回落 py 引擎。",
+    )
+    ap.add_argument(
+        "--field-mode-gain",
+        type=float,
+        default=1.0,
+        help="多模场的幅度（1 = 与标量场逐神经元 RMS 相同）；只在 `--field-modes > 1` 时有意义。",
+    )
+    ap.add_argument(
         "--liquid-complex",
         type=int,
         default=0,
@@ -6187,6 +6200,9 @@ def main() -> int:
                         # **反事实臂不进内核**（2026-12-01）：按池 τ 的复值版本还没实现，
                         # 打开时必须回落 py，否则内核会静默按历史口径跑。
                         "liquid_complex": int(getattr(args, "liquid_complex", 0)) != 0,
+                        # **多模场不进内核**（2026-12-01）：`field_modes > 1` 时 `_P` 非空，
+                        # 内核没有这一支 ⇒ 必须回落 py，否则会按秩 1 静默跑。
+                        "field_modes": int(getattr(args, "field_modes", 1)) > 1,
                         # **慢层已进内核**（v12）；但 `slow_isolated != 0`（接线重排）还没做
                         "slow_isolated": int(getattr(args, "slow_isolated", 0)) != 0,
                         # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式
@@ -6392,6 +6408,8 @@ def main() -> int:
                     liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
                     liquid_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
                     liquid_complex=int(getattr(args, "liquid_complex", 0)),
+                    field_modes=int(getattr(args, "field_modes", 1)),
+                    field_mode_gain=float(getattr(args, "field_mode_gain", 1.0)),
                     # **逆元 I-1**（β=0 ⇒ 逐位不变）
                     inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
                     inverse_modes=int(getattr(args, "inverse_modes", 8)),  # law=instrument
