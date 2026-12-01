@@ -66,14 +66,20 @@ def _inside(path: _pathlib.Path, root: _pathlib.Path) -> bool:
 
 
 def _abs_paths(cmd: str) -> list[_pathlib.Path]:
-    """把命令里像绝对路径的片段挑出来（`X:` 盘符开头）。
+    """把命令里像绝对路径的片段挑出来。
+
+    **两种都要认**（2026-12-01 修）：`X:` 盘符开头（Windows）与 `/` 开头（POSIX）。
+    只认盘符时，`python /etc/passwd` 在 Linux 上一个路径都挑不出来 ⇒ `paths` 为空
+    ⇒ `all([])` 恒真 ⇒ **直接放行**。那是一个真的洞，不是测试问题。
 
     **不用正则**：反斜杠在源码里来回转义太容易写错（写错过一次，结果把所有命令都放行了）。
     """
     out = []
     for tok in re.split(r"[\s\"']+", str(cmd)):
         tok = tok.strip()
-        if len(tok) >= 3 and tok[1] == ":" and tok[0].isalpha():
+        if (len(tok) >= 3 and tok[1] == ":" and tok[0].isalpha()) or (
+            tok.startswith("/") and len(tok) > 1
+        ):
             out.append(_pathlib.Path(tok))
     return out
 

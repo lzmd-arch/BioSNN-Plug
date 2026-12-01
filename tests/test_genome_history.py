@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from scripts.genome_history import (
+import pytest
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.genome_history import (  # noqa: E402
     HistoryAxis,
     betti,
     decode_record,

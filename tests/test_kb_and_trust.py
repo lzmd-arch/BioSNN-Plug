@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from scripts.change_request import audit
 
 
@@ -48,7 +50,12 @@ def test_kb_tool_refuses_traversal(tmp_path, monkeypatch):
     try:
         with_ok = kbt._safe("kb/a.md")
         assert str(with_ok).startswith(str((tmp_path / "kbroot").resolve()))
-        for bad in ("../x", r"..\x", "E:/../x"):
+        # **反斜杠在 POSIX 上只是普通字符**（`..\x` 是根内一个合法文件名，不是穿越）
+        # ⇒ 只在 Windows 上要求它被拒。2026-12-01 在 Linux 的 CI 腿上红的。
+        bads = ["../x", "E:/../x"]
+        if os.name == "nt":
+            bads.append(r"..\x")
+        for bad in bads:
             try:
                 kbt._safe(bad)
             except ValueError:

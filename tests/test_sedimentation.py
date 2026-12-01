@@ -15,9 +15,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.silicon_genome import append_blacklist, birth, read_blacklist
+from scripts.silicon_genome import append_blacklist, birth, read_blacklist  # noqa: E402
 
 
 def test_newborn_has_no_inherited_blacklist():
