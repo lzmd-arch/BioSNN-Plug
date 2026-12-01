@@ -3517,6 +3517,11 @@ def main() -> int:
             # **步进实现**（§8.3-3）：hybrid 的读数与 py 逐位，但成本不同；
             # 不记下来，两条命的耗时就没法对照。
             "engine_impl": str(getattr(args, "engine_impl", "py")),
+            # **步进设备与内核后端**（2026-12-01）：v118 实测 `run_spont` 在 cpu 与
+            # cuda 上**不是逐位相同的**（最小配置就 984/8192 个 `v` 不同）——
+            # 设备是数值身份的一部分。不记下来，两条命是不是同一条轨迹就说不清。
+            "step_device": str(dev),
+            "step_backend": str(__import__("os").environ.get("QS_STEP_BACKEND", "cpu")),
             "omega_sigma": round(float(_omega_sigma), 6),  # law=instrument
             "genome": backup(genesis),
             "genome_plus": genesis.homolog_a.plus,

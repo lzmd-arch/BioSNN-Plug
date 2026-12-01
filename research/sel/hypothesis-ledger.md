@@ -4633,3 +4633,17 @@ v117 之后 `--full-individual 0`（5 个种子 × 3 纪元 + 1 个种子 × 8 �
    这与 `--device` 那句 help 写的完全一致（"端到端 CPU 与 CUDA 一样慢"其实是"比 cuda 还快"）。
 2. ⇒ **"跑 cpu + hybrid" 不只省算力，还同时拿到了逐位可复现链**：6.05× 且 `--engine-parity` 绿。
    代价是轨迹与 cuda 归档不同（v118 正文那条）。
+
+### v118 补二：档案现在记 `step_device` / `step_backend`
+
+既然设备是数值身份的一部分，档案里就必须能查。新增两个字段（与已有的
+`engine` / `engine_impl` 并列）：
+
+```
+"step_device":  "cpu" | "cuda"      # --device auto 解析之后的真实设备
+"step_backend": "cpu"|"gpu"|"auto"  # QS_STEP_BACKEND（env，argv 里看不到）
+```
+
+实测一轮 `--device cpu --engine-impl hybrid` 写出来：
+`engine_impl=hybrid` / `step_device=cpu` / `step_backend=auto`。
+**今后比较两条命，先看这三个字段是不是同一组。**
