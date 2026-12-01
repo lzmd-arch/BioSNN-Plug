@@ -5,9 +5,14 @@ from __future__ import annotations
 import pathlib
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 from scripts import fuzzy as fz  # noqa: E402
 from scripts import immune as im  # noqa: E402

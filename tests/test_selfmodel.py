@@ -12,11 +12,16 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.genome_codec import Genome, default_layout
-from scripts.genome_vault import CONSTANTS
-from scripts.selfmodel import (
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.genome_codec import Genome, default_layout  # noqa: E402
+from scripts.genome_vault import CONSTANTS  # noqa: E402
+from scripts.selfmodel import (  # noqa: E402
     SelfModel,
     autonomy_gain,
     genome_damage,

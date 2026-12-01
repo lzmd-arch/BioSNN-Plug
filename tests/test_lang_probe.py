@@ -4,10 +4,14 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.lang_probe import fit_acc
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.lang_probe import fit_acc  # noqa: E402
 
 
 def test_decoder_finds_signal():

@@ -12,8 +12,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
 
 from scripts.life_run import dialog_bit_from_resp  # noqa: E402
 

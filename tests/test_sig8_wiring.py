@@ -12,8 +12,12 @@ from __future__ import annotations
 import argparse
 import pathlib
 
-from scripts.life_run import SIG8_ARG_ALIAS, SIG8_GATED_BY_DEVICE, _apply_sig8
-from scripts.silicon_genome import GEN_LADDER, SIG8_MAP, SIG8_ORGANS, birth, map_sig8
+import pytest
+
+torch = pytest.importorskip("torch", reason="无 torch 的 CI 腿跳过")
+
+from scripts.life_run import SIG8_ARG_ALIAS, SIG8_GATED_BY_DEVICE, _apply_sig8  # noqa: E402
+from scripts.silicon_genome import GEN_LADDER, SIG8_MAP, SIG8_ORGANS, birth, map_sig8  # noqa: E402
 
 
 def _args() -> argparse.Namespace:
