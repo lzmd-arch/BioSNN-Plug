@@ -421,6 +421,9 @@ def run_spont(
     liquid_A: float = 1.0,  # 完整 LTC 的翻转电位 A
     liquid_kappa: float = 0.0,  # mode 3：**按池的发放差**调 τ 的强度
     liquid_target: float = 0.06,  # mode 3：每池的目标发放
+    # **反事实臂**（2026-12-01）：1 = 让按池 τ 也作用于**复值**分支（历史上它只作用于
+    # 实值分支，等于对复值配置是死代码）。默认 0 ⇒ 与全部历史结果逐位相同。
+    liquid_complex: int = 0,
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
@@ -945,9 +948,19 @@ def run_spont(
             else:
                 nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
+            # **按池 τ 在复值路径上一直没生效**（2026-12-01 查实）：这一支原来写的是裸
+            # `leak`，而实值分支写的是 `_lk` ⇒ `liquid_mode=3` 对复值配置是**死代码**
+            # （她的 `omega` 非零，所以 `pool_tau_kappa=0.0838` 在她身上从未生效）。
+            # `liquid_complex=1` 是**显式的反事实臂**；默认 0 ⇒ 与历史逐位相同。
+            if int(liquid_complex) and int(liquid_mode) == 3 and float(liquid_kappa) > 0.0:
+                _ratio_c = (phk - float(liquid_target)) / max(float(liquid_target), 1e-6)
+                _sc_c = (1.0 - float(liquid_kappa) * _ratio_c).clamp(0.5, 2.0)
+                _lk_c = (leak.unsqueeze(0) * _sc_c[:, pid]).clamp(max=0.999)
+            else:
+                _lk_c = leak
+            nw = _lk_c * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
-                leak * (_cwx * v - _swx * w)
+                _lk_c * (_cwx * v - _swx * w)
                 + cur
                 + rec
                 - pxs * float(reset_coupling)
@@ -1376,9 +1389,19 @@ def run_spont(
             else:
                 nv = leak * v + cur + rec - z * float(reset_coupling)
         else:
-            nw = leak * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
+            # **按池 τ 在复值路径上一直没生效**（2026-12-01 查实）：这一支原来写的是裸
+            # `leak`，而实值分支写的是 `_lk` ⇒ `liquid_mode=3` 对复值配置是**死代码**
+            # （她的 `omega` 非零，所以 `pool_tau_kappa=0.0838` 在她身上从未生效）。
+            # `liquid_complex=1` 是**显式的反事实臂**；默认 0 ⇒ 与历史逐位相同。
+            if int(liquid_complex) and int(liquid_mode) == 3 and float(liquid_kappa) > 0.0:
+                _ratio_c = (phk - float(liquid_target)) / max(float(liquid_target), 1e-6)
+                _sc_c = (1.0 - float(liquid_kappa) * _ratio_c).clamp(0.5, 2.0)
+                _lk_c = (leak.unsqueeze(0) * _sc_c[:, pid]).clamp(max=0.999)
+            else:
+                _lk_c = leak
+            nw = _lk_c * (_swx * v + _cwx * w) + rec_y - pys * float(reset_coupling) + _inp * _gpy
             nv = (
-                leak * (_cwx * v - _swx * w)
+                _lk_c * (_cwx * v - _swx * w)
                 + cur
                 + rec
                 - pxs * float(reset_coupling)

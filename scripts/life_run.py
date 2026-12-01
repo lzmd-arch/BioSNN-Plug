@@ -1917,6 +1917,14 @@ def main() -> int:
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
     )
     ap.add_argument(
+        "--liquid-complex",
+        type=int,
+        default=0,
+        help="**反事实臂**：1 = 让按池 τ（liquid_mode=3）也作用于**复值**分支。"
+        "历史上它只作用于实值分支 ⇒ 对复值配置是死代码（她的 omega 非零）。"
+        "默认 0 ⇒ 与全部历史结果逐位相同；内核不支持 ⇒ 打开时回落 py 引擎。",
+    )
+    ap.add_argument(
         "--engine-parity",
         type=int,
         default=0,
@@ -6157,6 +6165,9 @@ def main() -> int:
                         "cur_add": False,
                         # **按池 τ（mode 3）已进内核**（v16）；只有 LNN 的 mode 1/2 还没做
                         "liquid_lnn": float(getattr(args, "liquid_tau", 0.0)) != 0.0,
+                        # **反事实臂不进内核**（2026-12-01）：按池 τ 的复值版本还没实现，
+                        # 打开时必须回落 py，否则内核会静默按历史口径跑。
+                        "liquid_complex": int(getattr(args, "liquid_complex", 0)) != 0,
                         # **慢层已进内核**（v12）；但 `slow_isolated != 0`（接线重排）还没做
                         "slow_isolated": int(getattr(args, "slow_isolated", 0)) != 0,
                         # **多井已进内核**（v11）：`torch.sin` 换成两边共享的多项式
@@ -6361,6 +6372,7 @@ def main() -> int:
                     liquid_mode=3 if float(getattr(args, "pool_tau_kappa", 0.0)) > 0.0 else 0,
                     liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
                     liquid_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
+                    liquid_complex=int(getattr(args, "liquid_complex", 0)),
                     # **逆元 I-1**（β=0 ⇒ 逐位不变）
                     inverse_beta=float(getattr(args, "inverse_beta", 0.0)),
                     inverse_modes=int(getattr(args, "inverse_modes", 8)),  # law=instrument
