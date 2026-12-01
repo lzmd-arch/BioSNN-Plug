@@ -720,6 +720,8 @@ def _hybrid_epoch(
     v_start,
     w_start=None,
     gain_start=None,
+    w_out=None,
+    gain_out=None,
     record_len,
     return_state,
     law=None,
@@ -890,8 +892,19 @@ def _hybrid_epoch(
             "v_start=",
             v_start is not None,
         )
+    # **收尾状态要回填到与 py 同一个盒子里**（2026-12-01）：`run_spont` 用
+    # `w_out`/`gain_out` 把 `w` 与 `gain` 交给下一纪元（`w_start`/`gain_start`）。
+    # hybrid 原来不填 ⇒ 只跑 hybrid 时这两条结转静默丢失，20 纪元后 D 跑偏
+    # （1.589 vs 1.566）；带 `--engine-parity` 时反而看不出来，因为 py 那一路也在填。
     state = None  # 由 `run_epoch` 统一建（`cfg["v_start"]` 已经放好）
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
+    if out.get("state") is not None:
+        _wv = out["state"].get("w")
+        if _wv is not None and w_out is not None:
+            w_out.append(torch.as_tensor(np.asarray(_wv, np.float32)).reshape(b, n).clone())
+        _gv = out["state"].get("gain")
+        if _gv is not None and gain_out is not None:
+            gain_out.append(torch.as_tensor(np.asarray(_gv, np.float32)).reshape(-1).clone())
     _rdo = out.get("readout")
     if _rdo is not None:
         # **GPU 通道已经把读出算好了**（尾部窗口 + 两个整数和），不再从全量 snaps 重算。
@@ -1934,9 +1947,11 @@ def main() -> int:
     ap.add_argument(
         "--engine-impl",
         choices=("py", "rust", "hybrid"),
-        default="py",
-        help="步进实现。当前只有 py 可用：rust/hybrid 在 P3.7/P4 通过前一律拒绝运行"
-        "（避免写着像能用）。选择会写进档案。",
+        default="hybrid",
+        help="步进实现。**默认 hybrid**（2026-12-01 用户拍板搬迁）：与 py 逐位相同"
+        "（`--engine-parity` 在 `--device cpu` 下全绿，5 种子 × 3 纪元 + 8 纪元；"
+        "`gpu_parity` 15/15、`hybrid_parity` 43/43），端到端 6.05×。"
+        "内核不支持的配置逐纪元回落 py 并留痕。`--engine-impl py` 是退出口。",
     )
     ap.add_argument(
         "--instrument-every",
@@ -2063,8 +2078,10 @@ def main() -> int:
     ap.add_argument(
         "--device",
         choices=("auto", "cpu", "cuda"),
-        default="auto",
-        help="引擎设备（auto = 有卡用卡）。**端到端 CPU 与 CUDA 一样慢**（各 ~10 s/纪元）："
+        default="cpu",
+        help="引擎设备（**默认 cpu**，2026-12-01 起）。实测 cpu 比 cuda 还快（20 纪元墙钟 "
+        "26.9 s vs 39.3 s）；更重要的是**设备会改变她的宏观统计**（v120：20 纪元 D 1.57 vs 1.91，"
+        "同设备逐位可复现、对参数微扰稳）⇒ 设备是实验条件，必须固定并记进档案的 `step_device`。"
         "瓶颈是 Python 500 步循环，不是张量后端；真正的杠杆是 Rust 步进内核"
         "（`--engine-impl hybrid`）。这条旗标用于排查，不是提速手段。",
     )
@@ -6141,6 +6158,8 @@ def main() -> int:
                     v_start=carry_v,
                     w_start=carry_w,
                     gain_start=_inv_gain,
+                    w_out=_w_box,
+                    gain_out=_gain_box,
                     record_len=REC,
                     return_state=bool(args.carry_state),
                     law=dict(law),

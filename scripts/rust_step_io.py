@@ -353,6 +353,9 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
     o += n * 4
     # **v19**：增益本身（内核里每 4 步更新；Python 只镜像）
     gain = np.frombuffer(blob[o : o + n * 4], np.float32).copy() if len(blob) >= o + n * 4 else None
+    o += n * 4
+    # **v20**（2026-12-01）：虚部膜电位（老内核没有这一段 ⇒ 返回 None）
+    wn = np.frombuffer(blob[o : o + bn * 4], np.float32).copy() if len(blob) >= o + bn * 4 else None
     return {
         "snaps": snaps,
         "v": v,
@@ -363,4 +366,5 @@ def unpack_p337_out(blob: bytes, n: int, steps: int, b: int = 1):
         "g_slow": g_slow,
         "f_i": f_i,
         "gain": gain,
+        "w": wn,
     }

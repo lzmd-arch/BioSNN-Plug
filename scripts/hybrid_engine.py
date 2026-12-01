@@ -144,6 +144,14 @@ class KernelProcess:
             if len(raw) >= g_off + n * 4
             else None
         )
+        # **v20**：`push_state` 末尾多了一块虚部膜电位（bn 个 f32）。不解析它，
+        # 末态就以**输入期刚结束**那份为准（实测 max|w| 0.91 对 4.49）。
+        w_off = g_off + n * 4
+        wn = (
+            np.frombuffer(raw[w_off : w_off + bn * 4], np.float32).copy()
+            if len(raw) >= w_off + bn * 4
+            else None
+        )
         return {
             "v": v,
             "ref": ref,
@@ -153,6 +161,7 @@ class KernelProcess:
             "g_slow": g_slow,
             "f_i": f_i,
             "gain": gain,
+            "w": wn,
             "n": n,
             "bn": bn,
         }
@@ -442,17 +451,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     else np.zeros((0, bn), np.uint8)
                 )
                 tail = unpack_p337_out(out, n, steps_in + int(scal["steps_sp"]), b)
-                state.update(
-                    v=tail["v"],
-                    ref=tail["ref"],
-                    thr=tail["thr"],
-                    f_run=tail["f_run"],
-                    fat=tail["fat"],
-                    g_slow=tail["g_slow"],
-                )
-                state["f_i"] = tail.get("f_i")
-                if tail.get("gain") is not None:
-                    state["gain"] = tail["gain"]
+                _merge_state(state, tail)
                 first = False
             else:
                 r = proc.tick(
@@ -464,11 +463,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
                     noise_seg,
                 )
                 snaps = r["snaps"].reshape(steps_in + int(scal["steps_sp"]), bn)
-                state["f_run"] = r["f_run"]
-                state["fat"] = r["fat"]
-                state["f_i"] = r.get("f_i")
-                if r.get("gain") is not None:
-                    state["gain"] = r["gain"]
+                _merge_state(state, r)
             # **每段一次，不再逐 step 走 Python**（v18）。原来那 6 个 torch 调用
             # （reshape/astype/mean/from_numpy/乘/加）在 B=1 上摊到约 31 µs/步。
             # `f_i` 的 EMA 已搬进内核（与 torch 逐位相同：批均值走 `sum/b`）；
@@ -485,9 +480,7 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             s0 += seg
     # 收尾：末态以内核为准
     q = proc.query()
-    state.update(v=q["v"], ref=q["ref"], thr=q["thr"], f_run=q["f_run"], fat=q["fat"])
-    if "g_slow" in q:
-        state["g_slow"] = q["g_slow"]
+    _merge_state(state, q)
     # 段是按时间顺序收集的 (seg, bn) 块；拼起来再转置，内容与逐 step 堆叠相同
     snaps_in_a = (
         np.ascontiguousarray(np.concatenate(snaps_in, 0).T)
@@ -532,6 +525,17 @@ def _noise_seq(seed: int, b: int, n: int, steps: int):
             _NOISE_CACHE.pop(next(iter(_NOISE_CACHE)))  # 只淘汰最久没用的那一格
         _NOISE_CACHE[key] = v
     return v
+
+
+def _merge_state(state: dict, src: dict) -> None:
+    """把内核回来的状态并回 `state`（缺的键跳过）。
+
+    **`w`（虚部膜电位）是 v20 才随状态带出的**（2026-12-01）：`run_spont` 每纪元用
+    `w_out`/`w_start` 结转它，内核不还回来就等于静默丢掉一条结转——20 纪元后 D 跑偏。
+    """
+    for _k in ("v", "ref", "thr", "f_run", "fat", "g_slow", "f_i", "gain", "w"):
+        if src.get(_k) is not None:
+            state[_k] = src[_k]
 
 
 def _fresh_state(n: int, b: int, k_pools: int, cfg: dict) -> dict:

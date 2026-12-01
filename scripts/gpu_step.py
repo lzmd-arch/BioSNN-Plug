@@ -46,7 +46,9 @@ def backend() -> str:
 
     要开就 `QS_STEP_BACKEND=auto`（覆盖内走 GPU、其余回落），`gpu` 是不回落（调试用）。
     """
-    return os.environ.get("QS_STEP_BACKEND", "cpu").lower()
+    # **默认 auto**（2026-12-01 对齐文档字符串；此前代码是 `cpu`，与上面写的
+    # 「`QS_STEP_BACKEND` = `auto`（默认）」不一致 ⇒ GPU 通道实际上一直没开）。
+    return os.environ.get("QS_STEP_BACKEND", "auto").lower()
 
 
 class K(ctypes.Structure):
@@ -951,10 +953,11 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None) -> dict:
         "z": sess["hz"].numpy().copy(),
         "thr": np.zeros(bn, np.float32),  # ref_mode=0 ⇒ 适应阈值恒 0
         "fat": pack[3 * bn + 2 * n : 3 * bn + 2 * n + b * nk].copy(),
-        # **`w`/`px`/`py` 不写回**（2026-11-30）：参考路径从来不把内核算出的复值状态
-        # 写进 `state`（`hybrid_engine` 里它们只有初值 `zeros`，之后没人更新），
-        # 所以 Rust 那边**每次调用都从零重开虚部**。这里照做——否则第二个纪元就分叉。
-        # 这是参考侧的既有行为，不是本次改动引入的；要改它得单独评估。
+        # **`w` 必须写回**（2026-12-01 更正）：上面这段注释原来断言"参考路径从来不把
+        # 复值状态写进 state"，但 `run_spont` 的 `w_out`/`w_start` **每纪元都在带**
+        # ⇒ hybrid 不带就等于把她的一条结转静默丢掉（20 纪元后 D 1.589 vs 1.566）。
+        # `px`/`py` 仍然不带：参考侧每次调用都把它们重建成 0（`pxs = torch.zeros`）。
+        "w": sess["wim"][:bn].cpu().numpy().copy(),
         "f_run": fr_val,
         "leak": leak,
         "pace": sess["pace"],

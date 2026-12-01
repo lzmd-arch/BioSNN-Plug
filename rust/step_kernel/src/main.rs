@@ -2341,6 +2341,12 @@ impl Session {
         for x in &self.gain {
             out.extend_from_slice(&x.to_le_bytes());
         }
+        // **v20**（2026-12-01）：虚部膜电位。`run_spont(w_start=...)` **每纪元**拿上一次
+        // 收出来的 `w` 起值（`w_out`/`w_start`），所以它必须回传；不带出来的话，
+        // hybrid 路径的复值结转就静默丢失，20 纪元后 D 跑偏（1.589 vs 1.566）。
+        for x in &self.w {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
     }
 }
 

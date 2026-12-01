@@ -4706,3 +4706,49 @@ v118 已知 `run_spont` 跨设备不逐位。这一轮问的是更重的问题�
 那条 6.05× 不是免费的：它会把她从 **cuda 的统计**（`D≈1.91`）换到 **cpu 的统计**（`D≈1.57`）。
 两个都不是"更对"的，但是**不同的**，而且要用户定。
 （`step_device` 已在 v118 加进档案，今后这类比较可查。）
+
+## v121（2026-12-01）：**搬迁完成** —— 默认走 `cpu + hybrid`，并把丢掉的 `w` 结转补回来
+
+用户拍板："搬，并想办法让 D 高一点。"这一条只做"搬"。
+
+### 改了什么
+
+| 位置 | 原来 | 现在 |
+| :--- | :--- | :--- |
+| `--engine-impl` | `py` | **`hybrid`** |
+| `--device` | `auto`（有卡用 cuda） | **`cpu`**（实测 cpu 比 cuda 快；且设备会改统计，见 v120） |
+| `gpu_step.backend()` | `"cpu"`（**与它自己的文档字符串矛盾**） | **`"auto"`** |
+
+最后一条是个一直没被发现的不一致：`gpu_step` 的文档写"`QS_STEP_BACKEND` = `auto`（默认）"、
+"默认开着（2026-11-29 起）"，而代码 `os.environ.get("QS_STEP_BACKEND", "cpu")` 让
+**GPU 通道从来没被打开过**。
+
+### 搬迁时抓到的第四个"参考做了、引擎没做"
+
+搬到默认之后，20 纪元的 `D` 与 `cpu+py` 基线**对不上**（1.589 vs 1.566），
+可 `--engine-parity` 却每纪元都绿。原因是 parity 只比 `(rates, snaps, early, v)`——
+**副作用不在比的范围里**：`run_spont` 用 `w_out`/`w_start` 每纪元结转**虚部膜电位**，
+而 hybrid 路径从不往 `w_out` 里放东西 ⇒ 只跑 hybrid 时这条结转被静默丢掉。
+（`gpu_step` 里还留着一条注释断言"参考路径从来不把复值状态写进 state"——**那是错的**，
+`run_spont` 的 `w_out`/`w_start` 一直在带。）
+
+修法（把一个数从内核端到端带回来）：
+
+1. Rust `push_state` 末尾追加 `w`（bn 个 f32）；
+2. `unpack_p337_out` 与 `proc.query()` 的解析器各读一块（带长度守卫，老内核仍可跑）；
+3. GPU 通道把宿主上的 `wim[:bn]` 写进 `out_state`；
+4. `hybrid_engine._merge_state` 统一并回（`v/ref/thr/f_run/fat/g_slow/f_i/gain/w` 缺谁跳谁）；
+5. `_hybrid_epoch` 收尾把 `w`/`gain` 放进与 py 同一个盒子（`w_out`/`gain_out`）。
+
+### 验收
+
+| 判据 | 结果 |
+| :--- | :--- |
+| 默认配置 20 纪元 vs `cpu+py` 基线 | **逐纪元完全相同**（`D`/`rate_std`/`firing` 逐位） |
+| `gpu_parity` | 15/15 |
+| `hybrid_parity` | 严格 43/43 |
+| 四道门 | pytest 2106 / ruff check / ruff format / 三语 全绿 |
+
+**她的数值身份从"cuda+py"换成"cpu 参考"**（v120 已量化代价：`D` 1.57 vs 1.91）。
+这一步是有意的、用户拍板的；档案里的 `step_device`/`step_backend`/`engine_impl`
+从今往后能说明每一份结果跑在哪一组上。
