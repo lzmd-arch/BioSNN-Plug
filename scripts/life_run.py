@@ -4356,6 +4356,46 @@ def main() -> int:
     last_firing = 0.0
     d_now = 0.0  # 上一纪元的 D（可存活闸只用它记账，见 6547 行）
     _vguard = None  # 最近一次她自己做的动力学改写（供可存活闸撤回）
+
+    def _vguard_revert(_vg: dict, _veto: str, _rate: float, _where: str) -> None:
+        """撤回她最近一次动力学改写（可存活闸用）。
+
+        `_veto` 区分两种触发：`"viability"`（纪元末看到低发放）与
+        `"viability-step"`（`run_spont` 在**一个窗口内**就归零、提前中止了这一纪元）。
+        """
+        _vk = str(_vg["key"])
+        _vo = float(_vg["old"])
+        if _vg["use_law"]:
+            if abs(_vo) < 1e-9:  # law=instrument
+                law.pop(_vk, None)
+            else:
+                law[_vk] = _vo
+        elif _vk in dyn:  # law=instrument
+            dyn[_vk] = _vo
+        revert_log.append(
+            {
+                "epoch": absep,
+                "organ": -1,
+                "dyn": _vk,
+                "want": -1.0,
+                "before": round(float(_rate), 6),  # law=instrument
+                "after": round(float(_rate), 6),  # law=instrument
+                "moved": 0.0,
+                "veto": _veto,
+                "state": {
+                    "D": round(float(d_now), 6),  # law=instrument
+                    "firing": round(float(_rate), 6),
+                    "E": round(float(last_e), 6),
+                },
+            }
+        )
+        print(
+            f"  [viability] {_where}：发放 {float(_rate):.5f} < "
+            f"{float(getattr(args, 'viability_guard', 0.0)):.5f} ⇒ 撤回她自己加的第 "
+            f"{_vg['epoch']} 纪元的改写 `{_vk}`（→ {_vo}）",
+            flush=True,
+        )
+
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     signal_hist: list[float] = []  # 自评信号历史：world-choice 的无量纲化用（2026-11-23）
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
@@ -6286,6 +6326,9 @@ def main() -> int:
                         f"sum={int(toks.sum())}",
                         flush=True,
                     )
+                # **步进中的沉默守卫**（2026-12-01）：纪元末的检查救不了
+                # "一个纪元内掉到零"的塌陷（台账 v127）。默认 0 ⇒ None、逐位不变。
+                a_sg = {} if float(getattr(args, "viability_guard", 0.0)) > 0.0 else None
                 _out_py = run_spont(
                     net_seed,
                     0.5,
@@ -6419,6 +6462,10 @@ def main() -> int:
                     liquid_kappa=float(getattr(args, "pool_tau_kappa", 0.0)),
                     liquid_target=float(getattr(args, "pool_tau_target", 0.06)),  # law=instrument
                     liquid_complex=int(getattr(args, "liquid_complex", 0)),
+                    # **步进中的沉默守卫**（2026-12-01）：纪元末的检查救不了
+                    # "一个纪元内掉到零"的塌陷（台账 v127）。默认 0 ⇒ 不建字典、逐位不变。
+                    silence_guard=a_sg,
+                    guard_below=float(getattr(args, "viability_guard", 0.0)),
                     field_modes=int(getattr(args, "field_modes", 1)),
                     field_mode_gain=float(getattr(args, "field_mode_gain", 1.0)),
                     # **逆元 I-1**（β=0 ⇒ 逐位不变）
@@ -6439,6 +6486,26 @@ def main() -> int:
                     # 量子时间 0.00（8 纪元一整套读数不动）。基因组里带着这两个值，
                     # 但**表达它会让她的动力学死掉** ⇒ 留在 INERT 表里，理由写实测。
                 )
+                # **步进中就被改了**（2026-12-01）：`run_spont` 在一个窗口内看到发放归零，
+                # 提前中止了这一纪元。有可撤回的动力学改写就当场撤；没有也**必须留痕**——
+                # 不能让"这一纪元被截短了"静默发生。
+                if a_sg is not None and a_sg.get("aborted"):
+                    if _vguard is None:
+                        print(
+                            f"  [silence] 纪元 {absep} 第 {int(a_sg.get('at_step', 0))} 步："
+                            f"窗口发放 {float(a_sg.get('rate', 0.0)):.5f} ⇒ 提前中止"
+                            "（这一纪元没有可撤回的动力学改写）",
+                            flush=True,
+                        )
+                    else:
+                        _vguard_revert(
+                            _vguard,
+                            "viability-step",
+                            float(a_sg.get("rate", 0.0)),
+                            f"纪元 {absep} 第 {int(a_sg.get('at_step', 0))} 步",
+                        )
+                        _vguard = None
+
                 # **逐位守卫**（§8.3-1）：parity 打开时两条引擎都跑，一位都不能差；
                 # 差了就当场停——继续跑下去只会得到一条没人验证过的轨迹。
                 if _parity:
@@ -6526,38 +6593,7 @@ def main() -> int:
             and last_firing < float(_vguard["fire_before"]) * 0.34  # law=rate 塌陷判据
             and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
         ):
-            _vk = str(_vguard["key"])
-            _vo = float(_vguard["old"])
-            if _vguard["use_law"]:
-                if abs(_vo) < 1e-9:  # law=instrument
-                    law.pop(_vk, None)
-                else:
-                    law[_vk] = _vo
-            elif _vk in dyn:  # law=instrument
-                dyn[_vk] = _vo
-            revert_log.append(
-                {
-                    "epoch": absep,
-                    "organ": -1,
-                    "dyn": _vk,
-                    "want": -1.0,
-                    "before": round(float(last_firing), 6),  # law=instrument
-                    "after": round(float(last_firing), 6),  # law=instrument
-                    "moved": 0.0,
-                    "veto": "viability",
-                    "state": {
-                        "D": round(float(d_now), 6),  # law=instrument
-                        "firing": round(float(last_firing), 6),
-                        "E": round(float(last_e), 6),
-                    },
-                }
-            )
-            print(
-                f"  [viability] 纪元 {absep}：发放 {last_firing:.5f} < "
-                f"{float(args.viability_guard):.5f} ⇒ 撤回她自己加的第 {_vguard['epoch']} "
-                f"纪元的改写 `{_vk}`（→ {_vo}）",
-                flush=True,
-            )
+            _vguard_revert(_vguard, "viability", last_firing, f"纪元 {absep}")
             _vguard = None
         if (
             int(getattr(args, "birth_calibrate", 0))

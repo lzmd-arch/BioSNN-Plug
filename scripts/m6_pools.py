@@ -424,6 +424,13 @@ def run_spont(
     # **反事实臂**（2026-12-01）：1 = 让按池 τ 也作用于**复值**分支（历史上它只作用于
     # 实值分支，等于对复值配置是死代码）。默认 0 ⇒ 与全部历史结果逐位相同。
     liquid_complex: int = 0,
+    # **步进中的沉默守卫**（2026-12-01）：纪元末的检查救不了"一个纪元内掉到零"的塌陷
+    # （台账 v127：第 169 纪元的改写让发放一个纪元内归零，撤回时状态已被钉在 ±50 钳位）。
+    # 给一个 dict ⇒ 每 `guard_every` 步算一次本窗发放，低于 `guard_below` 就**提前中止**
+    # 这一纪元，并把 `{aborted, at_step, rate}` 写进 dict。**不给 ⇒ 旧行为逐位不变。**
+    silence_guard: dict | None = None,
+    guard_every: int = 32,
+    guard_below: float = 0.0,
     phase_gain: float = 1.0,  # **SiG8 草案**：反向旋转的幅度（1 = 现状；0 = 等于不开）
     phase_select: float = 0.0,  # 选择性：只有 |δ_k| ≥ 该阈值（弧度）的池才旋转；0 = 全部
     phase_clip: float = 0.0,  # 幅度上限：|δ_k| 夹到该值（弧度）；0 = 不夹
@@ -719,6 +726,7 @@ def run_spont(
         return _inv_mu + dev
 
     snaps_in: list = []  # law=instrument 输入期记录（`record_phase=input`）
+    t = 0  # `t_hist == 0` 时历史循环不执行，但自发期仍会读它（既有缺口）
     for t in range(t_hist):
         if _cwx is None:
             rec = torch.zeros_like(z)
@@ -1173,6 +1181,7 @@ def run_spont(
     rates = torch.zeros((B, N), device=dev)
     early = torch.zeros((B, N), device=dev)  # 自发期**前** T_LATE 步（Q-4 的"停没停"）
     snaps = []
+    _gsum = 0.0  # 沉默守卫的窗口累加（不给 silence_guard 时不用）
     for step in range(t_spont):
         if _cwx is None:
             rec = torch.zeros_like(z)
@@ -1589,6 +1598,18 @@ def run_spont(
             f_i = 0.9 * f_i + 0.1 * z.mean(0)
             if step % 4 == 3:
                 gain = torch.clamp(gain * expf_poly(eta_gain * (f_target - f_i)), 0.2, 5.0)
+        # **步进中的沉默守卫**：`silence_guard` 不给就整段不执行（逐位不变）。
+        if silence_guard is not None:
+            _gsum = _gsum + float(z.sum())
+            if (int(step) + 1) % max(1, int(guard_every)) == 0:
+                _gwin = max(1, int(guard_every))
+                _grate = _gsum / float(int(z.shape[0]) * N * _gwin)
+                if _grate < float(guard_below):
+                    silence_guard["aborted"] = True
+                    silence_guard["at_step"] = int(step)
+                    silence_guard["rate"] = _grate
+                    break
+                _gsum = 0.0
         if step < record_len:
             early += z
             # **早读旁路**（KRL-1）：调用方自带一个 list 时，把前 `early_len` 步的快照塞进去。
@@ -1615,6 +1636,10 @@ def run_spont(
     # 第三个返回是自发期**前** T_LATE 步的率，用于 Q-4（窗口内停没停）
     if record_phase == "input":
         snaps = snaps_in
+    if not snaps:
+        # **提前中止**（沉默守卫，2026-12-01）：还没走到记录窗口就停了。
+        # 按"零发放"补齐——那是诚实的读数（她确实是静着的），不是缺值。
+        snaps = [torch.zeros_like(z) for _ in range(max(1, min(int(record_len), int(t_spont))))]
     out = (
         rates / T_LATE,
         torch.stack(snaps, 2),
