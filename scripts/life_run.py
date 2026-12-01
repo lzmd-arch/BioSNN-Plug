@@ -1930,6 +1930,15 @@ def main() -> int:
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
     )
     ap.add_argument(
+        "--viability-guard",
+        type=float,
+        default=0.0,
+        help="**一步内可存活闸**（2026-12-01）：0 = 关（逐位不变）。>0 时，若某个纪元结束时"
+        "发放跌破这条地板、且最近 3 纪元里有一次她自己做的动力学改写，就立刻把它撤回并记进 "
+        "`revert_log`（`veto=viability`）。动机：实测她在第 39 纪元给自己加了 `sq=-0.2`，"
+        "一个纪元就把膜电位推到 ±50 钳位、发放归零，而常规否决要等 k 个纪元采样——晚了。",
+    )
+    ap.add_argument(
         "--field-modes",
         type=int,
         default=1,
@@ -4345,6 +4354,8 @@ def main() -> int:
         }
 
     last_firing = 0.0
+    d_now = 0.0  # 上一纪元的 D（可存活闸只用它记账，见 6547 行）
+    _vguard = None  # 最近一次她自己做的动力学改写（供可存活闸撤回）
     prev_signal = 0.0  # 上一纪元她自己的自评信号 → 这一纪元的负反馈增益
     signal_hist: list[float] = []  # 自评信号历史：world-choice 的无量纲化用（2026-11-23）
     cal: list[float] = []  # 发育期的 D 读数：界的**中心**由它定（容差仍由基因组给）
@@ -6506,6 +6517,47 @@ def main() -> int:
         snaps = snaps.cpu()
         prev_rates, prev_snaps = rates, snaps
         last_firing = float(rates.mean())
+        # **一步内可存活闸**（2026-12-01）：破坏性改写的时间尺度是 1 个纪元，
+        # 而常规否决要等 k 个纪元采样 ⇒ 窗口比死亡慢一个数量级（v122 实测）。
+        if (
+            float(getattr(args, "viability_guard", 0.0)) > 0.0
+            and _vguard is not None
+            and last_firing < float(args.viability_guard)
+            and absep - int(_vguard["epoch"]) <= 3
+        ):
+            _vk = str(_vguard["key"])
+            _vo = float(_vguard["old"])
+            if _vguard["use_law"]:
+                if abs(_vo) < 1e-9:
+                    law.pop(_vk, None)
+                else:
+                    law[_vk] = _vo
+            elif _vk in dyn:  # law=instrument
+                dyn[_vk] = _vo
+            revert_log.append(
+                {
+                    "epoch": absep,
+                    "organ": -1,
+                    "dyn": _vk,
+                    "want": -1.0,
+                    "before": round(float(last_firing), 6),  # law=instrument
+                    "after": round(float(last_firing), 6),  # law=instrument
+                    "moved": 0.0,
+                    "veto": "viability",
+                    "state": {
+                        "D": round(float(d_now), 6),  # law=instrument
+                        "firing": round(float(last_firing), 6),
+                        "E": round(float(last_e), 6),
+                    },
+                }
+            )
+            print(
+                f"  [viability] 纪元 {absep}：发放 {last_firing:.5f} < "
+                f"{float(args.viability_guard):.5f} ⇒ 撤回她自己加的第 {_vguard['epoch']} "
+                f"纪元的改写 `{_vk}`（→ {_vo}）",
+                flush=True,
+            )
+            _vguard = None
         if (
             int(getattr(args, "birth_calibrate", 0))
             and absep == 0
@@ -8055,6 +8107,12 @@ def main() -> int:
                         law[_k] = _new
                 else:
                     dyn[_k] = _new
+                _vguard = {
+                    "key": _k,
+                    "old": float(_old),
+                    "use_law": bool(_use_law),
+                    "epoch": int(absep),
+                }
                 edit_pending = {
                     "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
                     "organ": -1,
