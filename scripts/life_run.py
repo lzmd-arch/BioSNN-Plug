@@ -6179,6 +6179,18 @@ def main() -> int:
                         "alive": alive_mask is not None and not bool((alive_mask == 1).all()),
                     },
                 )
+            if (
+                int(getattr(args, "engine_parity", 0)) > 0
+                and str(dev) != "cpu"
+                and not globals().get("_PARITY_DEV_NOTE")
+            ):
+                globals()["_PARITY_DEV_NOTE"] = True
+                print(
+                    "  [engine-parity] 注意：py 参考跑在 "
+                    f"{dev} 上；内核复现的是 **cpu 参考**。"
+                    "`run_spont` 跨设备本身就不是逐位相同的 ⇒ 这一关的口径是 `--device cpu`。",
+                    flush=True,
+                )
             _parity_n = int(getattr(args, "engine_parity", 0))
             _parity = bool(_parity_n) and _out is not None and absep < _parity_n
             if _out is None or _parity:
@@ -6378,12 +6390,22 @@ def main() -> int:
                                 f"{_nm}: max|Δ|={float(_d.max()):.3e} 不一致 {int((_aa != _bb).sum())}/{_aa.numel()}"
                             )
                     if _bad:
+                        _hint = (
+                            ""
+                            if str(dev) == "cpu"
+                            else (
+                                "  ⚠ 内核复现的是 **cpu 参考**：`run_spont` 自己在 cpu 与 cuda 上"
+                                "就不是逐位相同的（实测最小配置 984/8192 已不同，conv/omega 两条"
+                                "差到 1e-3～1e0）⇒ 这一关只在 `--device cpu` 下有定义。"
+                            )
+                        )
                         raise SystemExit(
                             f"[engine-parity] 纪元 {absep}：hybrid 与 py 不是逐位相同 ⇒ 停。"
                             + " | "
                             + "；".join(_bad)
                             + " | cfg="
                             + repr(globals().get("_HYBRID_LAST_CFG"))
+                            + _hint
                         )
                     print(f"  [engine-parity] 纪元 {absep}：hybrid 与 py 逐位相同")
                 else:
