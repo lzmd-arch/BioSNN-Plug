@@ -7,7 +7,7 @@ lychee 因此被豁免掉 Zenodo，覆盖率由这里补回来：**直接问 API
 
 认两种写法（仓里都出现过）：
 
-- `https://zenodo.org/records/<id>`
+- `https://zenodo.org/records/<id>`（也认单数 `/record/<id>`，仓里两种都有）
 - `https://doi.org/10.5281/zenodo.<id>`
 
 只依赖标准库；网络失败按「暂时性」处理（重试三次，仍失败才判红），
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = (
-    re.compile(r"https?://zenodo\.org/records/(\d+)"),
+    re.compile(r"https?://zenodo\.org/records?/(\d+)"),
     re.compile(r"https?://(?:dx\.)?doi\.org/10\.5281/zenodo\.(\d+)"),
 )
 API = "https://zenodo.org/api/records/{}"

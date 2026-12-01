@@ -275,7 +275,7 @@ jobs:
             --exclude '^https://github\.com/lzmd-arch/BioSNN-Plug/blob/main/(docs/adr/ADR-0001-skeleton-as-separate-library(\.en|\.ja)?\.md|examples/quickstart_register_plugin\.py)$'
             --exclude '^https://www\.sciencedirect\.com/science/article/pii/S0092867424003076$'
             --exclude '^https://www\.sciencedirect\.com/science/article/abs/pii/S0893608022001022$'
-            --exclude '^https://zenodo\.org/records/'
+            --exclude '^https://zenodo\.org/records?/'
             --exclude '^https://(dx\.)?doi\.org/10\.5281/zenodo\.'
             --exclude-path .venv
             --exclude-path node_modules
