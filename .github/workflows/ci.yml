@@ -229,6 +229,13 @@ jobs:
           # 重定向到验证码页（/verify/home?captchaType=blockPuzzle），所以这条链接本来就
           # 只能当"检索入口"用，不是可抓取的资源地址。
           #
+          # ⑤ **Zenodo 整族**（`zenodo.org/records/…` 与 `doi.org/10.5281/zenodo.…`）。
+          # CI runner 上它的 HTML 端点**稳定返回 500**：同一条 URL 连续两轮复现，
+          # 降并发（8→2）与加超时（30 s）都没用；而本机 curl 拿到 200（一条要 24 s）、
+          # Zenodo **API** 也稳定 200 ⇒ 是服务端对自动化客户端的拒绝，不是死链。
+          # **豁免 Coverage 由 `scripts/check_zenodo_links.py` 补**（同一 job 的下一步）：
+          # 它直接问 API 记录在不在 —— 比 HTTP 200 更严，且不依赖前端。
+          #
           # ④ `www.sciencedirect.com` 上的两条（**URL 级，不排除域名**）：
           # `research/sel/design-fly-informed-snn.md` 与 `design-why-complex-could-win.md`
           # 引用的两篇原文。ScienceDirect 对自动化客户端**一律拒绝**：
@@ -268,10 +275,16 @@ jobs:
             --exclude '^https://github\.com/lzmd-arch/BioSNN-Plug/blob/main/(docs/adr/ADR-0001-skeleton-as-separate-library(\.en|\.ja)?\.md|examples/quickstart_register_plugin\.py)$'
             --exclude '^https://www\.sciencedirect\.com/science/article/pii/S0092867424003076$'
             --exclude '^https://www\.sciencedirect\.com/science/article/abs/pii/S0893608022001022$'
+            --exclude '^https://zenodo\.org/records/'
+            --exclude '^https://(dx\.)?doi\.org/10\.5281/zenodo\.'
             --exclude-path .venv
             --exclude-path node_modules
             './**/*.md'
           fail: true
+      # **Zenodo 的补偿检查**（上面 ⑤ 那条豁免的对应物）：直接问 API，
+      # 不经过会被 500 的前端。纯标准库，不需要装依赖。
+      - name: Zenodo 记录存活（API 补偿）
+        run: python scripts/check_zenodo_links.py
 
   # ── README 内部链接的本地解析检查（上面 `links` job 那条豁免的补偿）──────
   # lychee 豁免了 `packages/biosnn-bus/README*.md` 里指向本仓库的绝对 URL（理由见
