@@ -718,6 +718,8 @@ def _hybrid_epoch(
     pool_tau_target: float = 0.06,  # law=instrument
     theta: float = 0.5,
     v_start,
+    w_start=None,
+    gain_start=None,
     record_len,
     return_state,
     law=None,
@@ -746,7 +748,7 @@ def _hybrid_epoch(
             flush=True,
         )
         return None
-    from scripts.hybrid_engine import make_pace, run_epoch
+    from scripts.hybrid_engine import run_epoch
 
     # 内核是 CPU 进程：网络与历史必须先落到主机内存（life_run 默认在 cuda 上跑）
     net = tuple(t.detach().to("cpu") if torch.is_tensor(t) else t for t in net)
@@ -754,7 +756,6 @@ def _hybrid_epoch(
     _, _, _, pid = net
     n = int(pid.numel())
     b = int(hist_in.shape[0]) if hist_in.dim() == 2 else 1
-    bn = b * n
     t_spont = int(t_spont)
     cfg = {
         "scale": float(scale),
@@ -803,6 +804,13 @@ def _hybrid_epoch(
     # **上一纪元的膜电位要接回来**（2026-11-28 修）：以前 `v_start` 被静默丢掉，
     # 于是每个纪元都从零开始——读数逐纪元完全相同，长跑里根本看不出来。
     cfg["v_start"] = None if v_start is None else v_start.detach().to("cpu").numpy()
+    # **虚部膜电位的结转**（2026-12-01）：`run_spont(w_start=...)` 用它给复值引擎的
+    # `w` 起值；`carry_w` 正是上一纪元收出来的那个 `w`。hybrid 原来没有这一项 ⇒
+    # 结转纪元里 py 的 `w` 从上一纪元接着走、hybrid 从 0 起。
+    cfg["w_start"] = None if w_start is None else w_start.detach().to("cpu").numpy()
+    # **逐神经元增益的结转**（2026-12-01）：`run_spont(gain_start=...)` 的初值来自
+    # `gain_out`（上一纪元末的 `gain`）；hybrid 原来恒从 1.0 起。
+    cfg["gain_start"] = None if gain_start is None else gain_start.detach().to("cpu").numpy()
     # **v12 慢层**：τ 由 make_leak 给，逻辑在内核里
     cfg["slow_frac"] = float(slow_frac)
     cfg["slow_tau"] = float(slow_tau)
@@ -882,31 +890,7 @@ def _hybrid_epoch(
             "v_start=",
             v_start is not None,
         )
-    state = None
-    if v_start is not None:
-        v0 = v_start.detach().to("cpu", torch.float32).reshape(-1).numpy().copy()
-        if v0.size == bn:
-            from scripts.hybrid_engine import make_leak
-
-            cfg["leak"] = make_leak(cfg["seed"], n, cfg["hetero_tau"])
-            state = {
-                "v": v0,
-                "ref": np.zeros(bn, np.float32),
-                "z": np.zeros(bn, np.uint8),
-                "thr": np.zeros(bn, np.float32),
-                "gain": np.ones(n, np.float32),
-                "leak": cfg["leak"],
-                "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
-                "f_run": np.float64(cfg["f_target"]),
-                "fat": np.zeros(b * (int(pid.max().item()) + 1), np.float32),
-                # **v5 起的必需项**（2026-11-28）：少了它每个纪元都抛 KeyError('g_slow')，
-                # 被上层 `except` 吞掉、沿用上一纪元的窗口 ⇒ 读数逐纪元完全相同。
-                "g_slow": np.zeros(bn, np.float32),
-                # **v10**：复值引擎的三个状态（缺了同样会 KeyError，被 except 吞掉）
-                "w": np.zeros(bn, np.float32),
-                "px": np.zeros(bn, np.float32),
-                "py": np.zeros(bn, np.float32),
-            }
+    state = None  # 由 `run_epoch` 统一建（`cfg["v_start"]` 已经放好）
     out = run_epoch(net, hist_in.detach().to("cpu"), cfg, state=state)
     _rdo = out.get("readout")
     if _rdo is not None:
@@ -6142,6 +6126,8 @@ def main() -> int:
                     # **theta 必须与 py 路径同源**：`args.theta × theta 恒温器`
                     theta=float(getattr(args, "theta", 0.5)) * float(_th_hs),
                     v_start=carry_v,
+                    w_start=carry_w,
+                    gain_start=_inv_gain,
                     record_len=REC,
                     return_state=bool(args.carry_state),
                     law=dict(law),

@@ -433,6 +433,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
     // 复值引擎的虚部发放（`py`）：`rec_y` 与 `rec` 同序，只是源换成它。
     // 只有 `cplx` 时才写；实值路径下这块共享内存是浪费的 8 KB，换来代码只有一份。
     __shared__ float spy[2][1024];
+    // **相量实部 `px`**（2026-12-01 修）：`run_spont` 的复值分支里 `rec` 用 `pxs`，
+    // **不是脉冲 `z`**（只有实值路径才用 z）。内核原来拿 `szc[pj]` 喂实部，
+    // 于是从第 32 步起就出现单个神经元的分歧，再被混沌放大成 8192/8192。
+    __shared__ float spx[2][1024];
     // **行掩码**：一个 warp 正好是一行 32 个神经元 ⇒ `__ballot_sync` 直接给出这一行的
     // 32 位掩码。卷积的输入因此只剩 **32 个 u32**：每行读一次（全 warp 同址 ⇒ 广播、
     // 无冲突），而不是每个神经元读 49 次浮点。依据：SASS 里 240/293 条 `LDS` 是**孤立**的
@@ -472,6 +476,7 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
         zf[base + i] = __int2float_rn((int)z[base + i]);
         szf[0][i] = zf[base + i];
         spy[0][i] = (k.cplx != 0) ? pyv[base + i] : 0.0f;
+        spx[0][i] = (k.cplx != 0) ? pxv[base + i] : 0.0f;
     }
     {
         const unsigned am0 = __activemask();
@@ -730,10 +735,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
             float a = 0.0f, a_y = 0.0f;
             if (k.cplx) {
                 const float* __restrict__ spc = spy[cur];
+                const float* __restrict__ spxc = spx[cur];
                 for (int j = 0; j < k.fan; ++j) {
                     const float w = wrec_t[j * n + i];
                     const int pj = (int)pre_t[j * n + i];
-                    a = __fadd_rn(a, __fmul_rn(w, szc[pj]));
+                    a = __fadd_rn(a, __fmul_rn(w, spxc[pj]));
                     a_y = __fadd_rn(a_y, __fmul_rn(w, spc[pj]));
                 }
             } else {
@@ -917,11 +923,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 //   nw = lk*(swx*v + cwx*w) + rec_y - py*reset
                 //   nv = lk*(cwx*v - swx*w) + c + rec - px*reset
                 nw = __fadd_rn(__fmul_rn(swxk, lv), __fmul_rn(cwxk, lw));
-                nw = __fmul_rn(lk, nw);
+                nw = __fmul_rn(lk0, nw);  // 复值分支用未调制的 leak（同 run_spont）
                 nw = __fadd_rn(nw, lrec_y);
                 nw = __fsub_rn(nw, __fmul_rn(rpy, k.reset));
                 nv = __fsub_rn(__fmul_rn(cwxk, lv), __fmul_rn(swxk, lw));
-                nv = __fmul_rn(lk, nv);
+                nv = __fmul_rn(lk0, nv);
                 nv = __fadd_rn(nv, c);
                 nv = __fadd_rn(nv, lrec);
                 nv = __fsub_rn(nv, __fmul_rn(rpx, k.reset));
@@ -992,7 +998,10 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                 rw = nw;
             }
             szn[i] = nz;
-            if (k.cplx) spy[nxt][i] = rpy;
+            if (k.cplx) {
+                spy[nxt][i] = rpy;
+                spx[nxt][i] = rpx;
+            }
             rzf = nz;
             snaps[t * (k.b * n) + base + i] =
                 (nz != 0.0f) ? (unsigned char)1 : (unsigned char)0;

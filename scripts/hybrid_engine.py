@@ -307,24 +307,8 @@ def _run_epoch_proc(net, hist, cfg: dict, state: dict | None, *, kernel=KERNEL) 
             cfg.get("slow_tau", 500.0),
         )
     if state is None:
-        state = {
-            "v": np.zeros(bn, np.float32),
-            "ref": np.zeros(bn, np.float32),
-            "z": np.zeros(bn, np.uint8),
-            "thr": np.zeros(bn, np.float32),
-            "gain": np.ones(n, np.float32),
-            "leak": cfg["leak"],
-            "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
-            "f_run": np.float64(cfg["f_target"]),
-            "fat": np.zeros(b * k_pools, np.float32),
-            # **胶质慢状态**（v5）：逐神经元发放 EMA，跨段结转；每个纪元从 0 开始
-            # （`run_spont` 里 `_g_slow` 也是每次调用重建）
-            "g_slow": np.zeros(bn, np.float32),
-            # **v10**：复值引擎的三个状态
-            "w": np.zeros(bn, np.float32),
-            "px": np.zeros(bn, np.float32),
-            "py": np.zeros(bn, np.float32),
-        }
+        state = _fresh_state(n, b, k_pools, cfg)
+        state = _seed_v(state, cfg, bn, n)
     if cfg.get("near_idx") is not None:
         state["nidx"] = np.ascontiguousarray(cfg["near_idx"], np.uint32)
     f_target = np.float32(cfg["f_target"])
@@ -550,6 +534,55 @@ def _noise_seq(seed: int, b: int, n: int, steps: int):
     return v
 
 
+def _fresh_state(n: int, b: int, k_pools: int, cfg: dict) -> dict:
+    """新纪元的全零状态（与内核的 `do_reset` 逐项等价）。"""
+    bn = b * n
+    return {
+        "v": np.zeros(bn, np.float32),
+        "ref": np.zeros(bn, np.float32),
+        "z": np.zeros(bn, np.uint8),
+        "thr": np.zeros(bn, np.float32),
+        "gain": np.ones(n, np.float32),
+        "leak": cfg["leak"],
+        "pace": make_pace(cfg["seed"], n, cfg["p_pace"], cfg["i_pace"]),
+        "f_run": np.float64(cfg["f_target"]),
+        "fat": np.zeros(b * k_pools, np.float32),
+        "g_slow": np.zeros(bn, np.float32),
+        "w": np.zeros(bn, np.float32),
+        "px": np.zeros(bn, np.float32),
+        "py": np.zeros(bn, np.float32),
+    }
+
+
+def _seed_v(state: dict, cfg: dict, bn: int, n: int) -> dict:
+    """把 `cfg["v_start"]` 接进初始膜电位（2026-12-01 修）。
+
+    `run_spont(v_start=...)` 从上纪元结转的 `v` 起跑；三条 hybrid 路（进程内 /
+    子进程 / GPU 通道）此前**全都从 0 起跑**，而 `v_start` 只在 cfg 里躺着没人读。
+    后果：纪元 0 逐位相同，纪元 1 起 `v` 8192/8192 全不同（`rates` 432/8192）。
+    只在 `state is None`（新纪元、没有结转）时生效。
+    """
+    vs = cfg.get("v_start")
+    if vs is not None:
+        a = np.asarray(vs, np.float32).reshape(-1)
+        if a.size != bn:
+            raise ValueError(f"cfg['v_start'] 长度 {a.size} ≠ bn {bn}")
+        state["v"] = a.copy()
+    ws = cfg.get("w_start")
+    if ws is not None:
+        a = np.asarray(ws, np.float32).reshape(-1)
+        if a.size != bn:
+            raise ValueError(f"cfg['w_start'] 长度 {a.size} ≠ bn {bn}")
+        state["w"] = a.copy()
+    gs = cfg.get("gain_start")
+    if gs is not None:
+        a = np.asarray(gs, np.float32).reshape(-1)
+        if a.size not in (n, bn):
+            raise ValueError(f"cfg['gain_start'] 长度 {a.size} ≠ n {n}")
+        state["gain"] = a.copy()
+    return state
+
+
 def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL) -> dict:
     """跑一个纪元（输入期 + 自发期），返回与 `run_spont` 对齐的读数。
 
@@ -557,6 +590,26 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
     pcross, f_target, ref_mode, t_spont, seed, p_pace, i_pace, hetero_tau[, n_slow, slow_tau]。
     `net` 是 `(w_in, pre, wrec, pid)`；**`w_in` 在内部乘 `scale`**（与 `run_spont` 同处）。
     """
+    # **结转的初值要在分派之前放好**（2026-12-01）：GPU 通道在下面第一段就返回，
+    # 看不到后面那段"新纪元全零状态 + 播种"。只有真的给了初值时才建（否则保留
+    # `state is None` ⇒ 内核走 `do_reset` 快路径，宿主少 8 次拷贝）。
+    if state is None and any(
+        cfg.get(_k) is not None for _k in ("v_start", "w_start", "gain_start")
+    ):
+        _n0 = int(net[3].numel())
+        _b0 = int(hist.shape[0]) if getattr(hist, "ndim", 0) == 2 else 1
+        if "leak" not in cfg:
+            cfg = dict(cfg)
+            cfg["leak"] = make_leak(
+                cfg["seed"],
+                _n0,
+                cfg.get("hetero_tau", 0.0),
+                round(float(cfg.get("slow_frac", 0.0)) * _n0),
+                cfg.get("slow_tau", 500.0),
+            )
+        state = _fresh_state(_n0, _b0, int(net[3].max().item()) + 1, cfg)
+        state = _seed_v(state, cfg, _b0 * _n0, _n0)
+
     # **GPU 通道**（2026-11-28 接线）：覆盖内的配置走 CUDA 内核，其余原样回落。
     # 覆盖判据只在 `gpu_step._reject()` 一处；`QS_STEP_BACKEND=cpu` 可关掉做对照。
     try:
@@ -607,6 +660,7 @@ def run_epoch(net, hist, cfg: dict, state: dict | None = None, *, kernel=KERNEL)
             "f_run": np.float64(cfg["f_target"]),
             "fat": np.zeros(b * k_pools, np.float32),
         }
+        state = _seed_v(state, cfg, bn, n)
     if cfg.get("near_idx") is not None:
         state["nidx"] = np.ascontiguousarray(cfg["near_idx"], np.uint32)
     f_target = np.float32(cfg["f_target"])

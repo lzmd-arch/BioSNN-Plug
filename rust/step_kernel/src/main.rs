@@ -1724,6 +1724,10 @@ impl Session {
 
             // **递推输入**（v17 并行）：每个元素是 `acc = 0; for j { acc += w·z }`——
             // 和「先清零再逐个 `+=`」逐字同序（`0.0 + x` 是精确的），所以切块不改数值。
+            // **复值引擎的实部源是相量 `px`，不是脉冲 `zf`**（2026-12-01 修）：
+            // `run_spont` 的复值分支里 `rec` 取的是 `pxs[...]`（只有实值路径才取 `z`）。
+            // 这里原来恒取 `zf`，于是第 32 步起出现单个神经元的分歧，再被混沌放大成全网。
+            let rec_src: &[f32] = if *complex_on { &px } else { &zf };
             rec.par_chunks_mut(cs).enumerate().for_each(|(ci, rc)| {
                 let idx0 = ci * cs;
                 let bb = idx0 / n;
@@ -1734,13 +1738,13 @@ impl Session {
                 if avx2 {
                     // SAFETY: 会话启动时探过 avx2；块长是 8 的倍数（`cs` 取 64/128/256/n）
                     unsafe {
-                        rec_row_avx2(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
+                        rec_row_avx2(rec_src, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
                     }
                 } else {
-                    rec_scalar(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
+                    rec_scalar(rec_src, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
                 }
                 #[cfg(not(target_arch = "x86_64"))]
-                rec_scalar(&zf, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
+                rec_scalar(rec_src, &wrec_t[..], &pre_t[..], base, i0, len, n, fan, rc);
             });
             // **复值引擎的虚部递推**（v10）：`rec_y` 与 `rec` 同序，只是源换成 `py`
             if *complex_on {
@@ -2115,9 +2119,14 @@ impl Session {
                             leak[i]
                         };
                         let (nv_raw, nw) = if cplx {
-                            let nwv = lk_i * (swx[i] * vv[li] + cwx[i] * ww[li]) + rec_y[idx]
+                            // **复值分支用未调制的 `leak`**（2026-12-01 修）：`run_spont`
+                            // 的 complex 分支写的是 `leak * (...)`，按池 τ（`_lk`）只在
+                            // **实值**分支里出现 ⇒ 复值路径上按池 τ 是不生效的。
+                            // 这里跟着参考侧走（改参考侧会动她的动力学，要另立预注册）。
+                            let lk_c = leak[i];
+                            let nwv = lk_c * (swx[i] * vv[li] + cwx[i] * ww[li]) + rec_y[idx]
                                 - pyy[li] * reset;
-                            let nvv = lk_i * (cwx[i] * vv[li] - swx[i] * ww[li]) + c + rec[idx]
+                            let nvv = lk_c * (cwx[i] * vv[li] - swx[i] * ww[li]) + c + rec[idx]
                                 - pxx[li] * reset;
                             (nvv, nwv)
                         } else {

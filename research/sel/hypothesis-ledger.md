@@ -4524,3 +4524,64 @@ v115 把 P4 改判成"先修 `_hybrid_epoch` 与 `run_spont` 的参数对齐"。
 ### 影响面
 
 `--engine-impl` 默认是 `py`，两处修改只动 hybrid 路径；现有结果、四道门、全仓 642 项测试都不受影响。
+
+## v117（2026-12-01）：`--engine-parity` 通过 —— 又四处转译错误，加上两处"从来没接过"的结转
+
+v116 修完两处后纪元 0 仍失败。这一轮把 dev 侧换成一个**快速回路**，四处 bug 一次查清。
+
+### 快速回路（这次的关键工具，写进方法）
+
+把 `net` / `hist` / `_hybrid_epoch` 组好的 `cfg` 落盘到仓外，
+然后**同一个进程里**同时跑 `m6_pools.run_spont` 与 `hybrid_engine.run_epoch`，
+按机制逐项关掉做二分。2048 步的整纪元一次几秒，比反复起 `life_run` 快两个数量级。
+（脚本：`D:/qs_gpu_build/ab.py`，不在仓里。）
+
+它一次给出了答案：关掉某项后逐位相同 ⇒ 那项就是嫌疑人。结果是
+**hetero / 全局场 / conv / 多井 / 慢层 / 按池 τ / 噪声 全部逐位相同**，
+只有两处红：`omega` 与 `g_local`。后者是**我的 harness 漏传了 `aniso`**
+（cfg 里只有 `near_idx` 数组，没有标量），补上就绿了 —— 仪器问题，不是代码问题。
+
+### 修掉的四处真错
+
+| # | 错在哪 | py（真值） | 引擎曾经 | 后果 |
+| :-- | :--- | :--- | :--- | :--- |
+| 1 | **复值递推的实部源** | `rec += pxs[pre] * wrec` | `rec += z[pre] * wrec` | 第 32 步第一个神经元分叉，被混沌放大成 8192/8192 |
+| 2 | **复值分支的漏电** | `leak`（**未调制**） | `lk`（按池 τ 调制后） | 只有 `omega` 与 `pool_tau_kappa` 同时非零才暴露 |
+| 3 | **`_hybrid_epoch` 手建 state 时的 `make_leak`** | 传了 `n_slow` / `slow_tau` | **漏传** | 结转纪元漏电全错（纪元 0 对、纪元 1 起全错） |
+| 4 | **`v_start` / `w_start` / `gain_start` 从未被读** | 三个都结转 | 从 0 / 1.0 起 | 纪元 1 起第一步就不同 |
+
+第 1 处改了两个实现（`rust/step_kernel/src/main.rs` 的 `rec_src`、`life_step.cu` 的
+`spx[2][1024]` 共享缓冲），外加 `hybrid_parity.py` 里那份孪生参考（它抄了同一个盲点，
+X1/X2 因此红）。
+第 3 处不是"补参数"，而是**把 `_hybrid_epoch` 里那份手建的 state 整个删掉**，
+交给 `run_epoch` 统一建（`_fresh_state` + `_seed_v`）——两份手工维护的同一结构，
+漂移是必然的。
+
+### 结果
+
+| 判据 | 结果 |
+| :--- | :--- |
+| `--engine-parity 8`（GPU 通道） | **纪元 0–7 全部逐位相同** |
+| `--engine-parity 3`（CPU 通道） | 纪元 0–2 全部逐位相同 |
+| `scripts/gpu_parity.py` | **15/15** |
+| `scripts/hybrid_parity.py` | **严格 43/43**（W1 仍单列，SLEEF vs libm 的 sin） |
+| 四道门 | pytest 2106 passed / ruff check / ruff format / 三语 71 份 全绿 |
+| 端到端（同机、同种子、3 纪元、`--device cuda`） | py **39.1 s** → hybrid+auto **6.5 s** = **6.0×** |
+
+**这是同机同种子的墙钟比，不是学习结果**，不涉及预算截断、跨语料、单边指标三问；
+第四问（cos→Δ）不适用。
+
+### 一个必须上报的发现：按池 τ 在复值路径上**从来没生效过**
+
+第 2 处不是"引擎抄错了"，是**参考侧自己不一致**：`run_spont` 的 `liquid_mode=3`
+（按池自适应 τ）只写在 `if _cwx is None:` 的**实值**分支里；复值分支用的是裸 `leak`。
+她的 `omega` 非零 ⇒ 复值 ⇒ **`pool_tau_kappa = 0.0838` 在她身上一直是死代码**。
+
+本轮**没有改参考侧**（改了就是换她的动力学，要另立预注册）。引擎跟着参考走。
+要么把它接进复值分支并重跑，要么明确"按池 τ 只在实值配置下有效"——这是用户要定的。
+
+### 顺带澄清一条伪线索
+
+`run_spont` 在 `net=None` 时用 `build_pools(seed, dev, K, beta)` 重建，
+**不带 `p_long`**，而她的网是 `build_pools(..., p_long=0.046)` 建的 —— 两张网不同。
+但 `life_run` 一直都传 `net=_net_view()`，所以这条从来不是问题；查它花了半轮。

@@ -113,8 +113,15 @@ def reference(
     def step(t, tok):
         nonlocal v, z, rf, thr, gain, f_i, f_run, fat, g_slow, wv, px_s, py_s
         rec = torch.zeros(b, n)
-        for j in range(pre.shape[1]):
-            rec = rec + z[:, pre[:, j]] * wrec[:, j]
+        if cwx is not None:
+            # **复值路径的实部源是相量 `px`，不是脉冲 `z`**（2026-12-01）：
+            # `run_spont` 的 complex 分支写的是 `rec + pxs[...] * wrec[...]`。
+            # 这份孪生参考原来看的是 `z`，于是与真参考对不上（X1/X2 的红）。
+            for j in range(pre.shape[1]):
+                rec = rec + px_s[:, pre[:, j]] * wrec[:, j]
+        else:
+            for j in range(pre.shape[1]):
+                rec = rec + z[:, pre[:, j]] * wrec[:, j]
         # **胶质**（v5）：慢 EMA 用的是**本步开始时的 z**（上一步的发放）
         _gfac = None
         if g_slow is not None:
@@ -189,8 +196,9 @@ def reference(
             rec_y = torch.zeros(b, n)
             for j in range(pre.shape[1]):
                 rec_y = rec_y + py_s[:, pre[:, j]] * wrec[:, j]
-            nw = _lk * (swx * v + cwx * wv) + rec_y - py_s * reset
-            nv = _lk * (cwx * v - swx * wv) + cur + rec - px_s * reset
+            # **复值分支用未调制的 `leak`**：`run_spont` 那里按池 τ 只在实值分支出现。
+            nw = leak * (swx * v + cwx * wv) + rec_y - py_s * reset
+            nv = leak * (cwx * v - swx * wv) + cur + rec - px_s * reset
         else:
             nv = _lk * v + cur + rec - z * reset
         # **她的更新律**：位置与写法照抄 `run_spont`（`nv` 更新之后、底噪之前；
