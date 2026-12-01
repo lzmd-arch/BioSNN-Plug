@@ -6523,6 +6523,7 @@ def main() -> int:
             float(getattr(args, "viability_guard", 0.0)) > 0.0
             and _vguard is not None
             and last_firing < float(args.viability_guard)
+            and last_firing < float(_vguard["fire_before"]) * 0.34  # law=rate 塌陷判据
             and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
         ):
             _vk = str(_vguard["key"])
@@ -8112,6 +8113,10 @@ def main() -> int:
                     "old": float(_old),
                     "use_law": bool(_use_law),
                     "epoch": int(absep),
+                    # **改写前的发放**（判"这次改写是不是塌陷的原因"）：
+                    # 1001 上实测闸在纪元 3/11 误触——那两段本来就是低发放的启动瞬态，
+                    # 撤掉改写并不能救谁。只有跌到改写前的 1/3 以下才算"它造成的"。
+                    "fire_before": float(last_firing),
                 }
                 edit_pending = {
                     "fire_before": float(last_firing),  # 可存活闸（2026-11-30）
