@@ -9,7 +9,7 @@
 - **Related**: [ADR-0036](ADR-0036-consciousness-claims-discipline.en.md) (the wording red line for
   external material), [ADR-0014](ADR-0014-adaptive-arbitration-unmeasurable-and-fit-retained.en.md)
   (the same family of discipline: "not measurable ≠ falsified"),
-  [`research/ROADMAP-2026-12.md`](../ROADMAP-2026-12.md) (pre-registration queue #7), and the
+  [`research/ROADMAP-2026-12.md`](../../research/ROADMAP-2026-12.md) (pre-registration queue #7), and the
   termination paths in `scripts/life_run.py` (`ended_why` / `ended_by_her` / `ending_epoch`)
 
 ## Context

@@ -63,10 +63,11 @@
 
 ## 接线（`scripts/gpu_step.py`）
 
-```python
+```python no-run
 # hybrid_engine.run_epoch 开头，一处分发
-if gpu_step.covered(net, hist, cfg):
-    return gpu_step.run_epoch(net, hist, cfg, state)
+def _dispatch(net, hist, cfg, state):
+    if gpu_step.covered(net, hist, cfg):
+        return gpu_step.run_epoch(net, hist, cfg, state)
 ```
 
 **覆盖判据只在 `gpu_step._reject()` 一处**：`b == 1`、非复值、`ref_mode == 0`、`nidx_k == 0`、

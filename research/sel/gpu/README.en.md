@@ -68,10 +68,11 @@ latter re-ran only baseline / input8 / eta2 / all, so the rest should actually b
 
 ## Wiring (`scripts/gpu_step.py`)
 
-```python
+```python no-run
 # one dispatch at the top of hybrid_engine.run_epoch
-if gpu_step.covered(net, hist, cfg):
-    return gpu_step.run_epoch(net, hist, cfg, state)
+def _dispatch(net, hist, cfg, state):
+    if gpu_step.covered(net, hist, cfg):
+        return gpu_step.run_epoch(net, hist, cfg, state)
 ```
 
 **The coverage criterion lives in exactly one place, `gpu_step._reject()`**: `b == 1`, non-complex,

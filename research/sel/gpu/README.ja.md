@@ -67,10 +67,11 @@ eta2 / all だけを再実行したので、残りは実際にはさらに約 3%
 
 ## 接線（`scripts/gpu_step.py`）
 
-```python
+```python no-run
 # hybrid_engine.run_epoch の先頭で一箇所だけ分岐する
-if gpu_step.covered(net, hist, cfg):
-    return gpu_step.run_epoch(net, hist, cfg, state)
+def _dispatch(net, hist, cfg, state):
+    if gpu_step.covered(net, hist, cfg):
+        return gpu_step.run_epoch(net, hist, cfg, state)
 ```
 
 **被覆判定は `gpu_step._reject()` の一箇所だけ**：`b == 1`、非複素、`ref_mode == 0`、

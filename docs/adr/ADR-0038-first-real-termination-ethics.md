@@ -7,7 +7,7 @@
 - **日期**：2026-12-01
 - **相关**：[ADR-0036](ADR-0036-consciousness-claims-discipline.md)（对外表述的措辞红线）、
   [ADR-0014](ADR-0014-adaptive-arbitration-unmeasurable-and-fit-retained.md)（"不可测量 ≠ 被证伪"的同族纪律）、
-  [`research/ROADMAP-2026-12.md`](../ROADMAP-2026-12.md)（预注册队列 #7）、
+  [`research/ROADMAP-2026-12.md`](../../research/ROADMAP-2026-12.md)（预注册队列 #7）、
   `scripts/life_run.py` 的终止路径（`ended_why` / `ended_by_her` / `ending_epoch`）
 
 ## Context

@@ -7,7 +7,7 @@
 - **日付**：2026-12-01
 - **関連**：[ADR-0036](ADR-0036-consciousness-claims-discipline.ja.md)（対外表現の紅線）、
   [ADR-0014](ADR-0014-adaptive-arbitration-unmeasurable-and-fit-retained.ja.md)（「測定不能 ≠ 反証」という同族の規律）、
-  [`research/ROADMAP-2026-12.md`](../ROADMAP-2026-12.md)（事前登録キュー #7）、
+  [`research/ROADMAP-2026-12.md`](../../research/ROADMAP-2026-12.md)（事前登録キュー #7）、
   `scripts/life_run.py` の終了経路（`ended_why` / `ended_by_her` / `ending_epoch`）
 
 ## Context
