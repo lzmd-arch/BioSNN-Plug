@@ -4435,6 +4435,10 @@ def main() -> int:
         """
         nonlocal _viability_reset
         _viability_reset = True
+        if "key" in _vg:
+            dyn_blacklist.add(
+                (str(_vg["key"]), float(_vg.get("to", 0.0)) > float(_vg.get("old", 0.0)))
+            )
         if _vg.get("kind") == "law_expr":
             law_terms[:] = [(str(a), float(b)) for a, b in (_vg.get("old_terms") or [])]
             _law_recompile()
@@ -4776,6 +4780,10 @@ def main() -> int:
         h.adjudicate_ref = str(st["adjudicate_ref"])
     dmg_acc = float(st.get("dmg_acc", 0.0))
     edit_blacklist = {tuple(x) for x in st.get("edit_blacklist", [])} | blacklist_inherited
+    # **动力学改写的黑名单**（2026-12-02）：器官那条路早就有"撞过的墙记下来、随孩子走"，
+    # 动力学这条路没有 ⇒ 她会**反复**做同一条致命改写（实测 500 纪元里 `sq` 犯了三次、
+    # 每次都被救援救回来、下次照旧）。这里按 `(项, 方向)` 记。
+    dyn_blacklist = {(str(a), bool(b)) for a, b in st.get("dyn_blacklist", [])}
     if st.get("edit_pending"):
         edit_pending = dict(st["edit_pending"])
     if st.get("D_center") is not None:
@@ -8285,8 +8293,13 @@ def main() -> int:
             _k = None
             if _use_law:
                 # law=instrument
-                _k = ("tanh", "sq", "cub", "drive2", "bias")[int(torch.randint(0, 5, (1,)).item())]
                 _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
+                # **撞过的墙不再撞**：优先避开 `(项, 方向)`；全被禁了就退回全表
+                # （免得把她的改写能力整个锁死）。
+                _all = ("tanh", "sq", "cub", "drive2", "bias")
+                _ok = [x for x in _all if (x, _upd > 0) not in dyn_blacklist]
+                _pool = _ok or list(_all)
+                _k = _pool[int(torch.randint(0, len(_pool), (1,)).item())]
                 _old = float(law.get(_k, 0.0))
                 _step = 0.2 * float(getattr(args, "dyn_step_scale", 1.0))  # law=rate
                 _new = max(-2.0, min(2.0, _old + _step * _upd))  # law=rate
@@ -8308,6 +8321,7 @@ def main() -> int:
                 _vguard = {
                     "key": _k,
                     "old": float(_old),
+                    "to": float(_new),
                     "use_law": bool(_use_law),
                     "epoch": int(absep),
                     # **改写前的发放**（判"这次改写是不是塌陷的原因"）：
@@ -9219,6 +9233,7 @@ def main() -> int:
                     "cal": list(cal),
                     "dmg_acc": dmg_acc,
                     "edit_blacklist": [[int(a), bool(b)] for a, b in sorted(edit_blacklist)],
+                    "dyn_blacklist": [[k, bool(u)] for k, u in sorted(dyn_blacklist)],
                     "edit_pending": edit_pending,
                     "D_center": sm.bound.get("D_center"),
                     "n_base_lesions": n_base_lesions,
@@ -9640,6 +9655,7 @@ def main() -> int:
         "n_reverts": len(revert_log),
         "revert_log": revert_log,
         "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
+        "dyn_blacklist": [[k, bool(u)] for k, u in sorted(dyn_blacklist)],
         "blacklist_inherited": [list(x) for x in sorted(blacklist_inherited)],
         "sediment_write": int(args.sediment_write),
         "sediment_read": int(args.sediment_read),
@@ -9854,6 +9870,7 @@ def main() -> int:
                 "last_e": last_e,
                 "cal": cal,
                 "edit_blacklist": [list(x) for x in sorted(edit_blacklist)],
+                "dyn_blacklist": [[k, bool(u)] for k, u in sorted(dyn_blacklist)],
                 "edit_pending": edit_pending,
                 "adjudicate_ref": args.adjudicate,
                 "dmg_acc": dmg_acc,
