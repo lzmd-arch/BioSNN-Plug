@@ -1316,9 +1316,18 @@ def expand_dim_time(snaps: torch.Tensor) -> float:
     return expand_dim(z)
 
 
+#: **D 的快路径**（`--dim-fast 1`）。默认 0 = 原来的 SVD，逐位不变。
+#: D 只需要两个标量：`Σλ`（= `trace(G)`）与 `Σλ²`（= `‖G‖_F²`），**不需要 SVD**。
+#: 实测 1024×1024：SVD 104 ms、Gram 7 ms（**15×**），而 D 只差 ~8e-7。
+_DIM_FAST = False
+
+
 def expand_dim(z: torch.Tensor) -> float:
     p = z / z.norm(dim=1, keepdim=True).clamp(min=1e-24)  # law=instrument 数值守卫
     G = p @ p.T / p.shape[0]
+    if _DIM_FAST:
+        # 主对角线之和 = Σλ；Frobenius 范数平方 = Σλ²。**不做 SVD**。
+        return float(G.trace() ** 2 / max(float((G * G).sum()), 1e-24))  # law=instrument 数值守卫
     ev = torch.linalg.svdvals(G).clamp(min=0)
     return float((ev.sum() ** 2) / max(float((ev**2).sum()), 1e-24))  # law=instrument 数值守卫
 
@@ -1969,6 +1978,14 @@ def main() -> int:
         "实测她一律用固定步长（方程项 ±0.2、标量项 ±0.1），而 `sq`/`tanh`/`drive2` 这类"
         "项在 |v|≈16 时 −0.2 的系数就是致命的——她反复用同一个幅度把自己推到钳位。"
         "0.25 ⇒ 第一步只走 ±0.05，先小步探路。",
+    )
+    ap.add_argument(
+        "--dim-fast",
+        type=int,
+        default=0,
+        help="**D 的快路径**（默认 0 = SVD，逐位不变）。1 = 用 Gram 矩阵的迹与 Frobenius "
+        "范数代替 SVD——D 的分子分母正好就是这两个量。实测快 15×，而 D 差 ~8e-7。"
+        "**这会让 D 的所有记录值在第 6 位小数上变**，并且 D 是她的判据输入 ⇒ 默认关。",
     )
     ap.add_argument(
         "--viability-guard",
@@ -3827,6 +3844,8 @@ def main() -> int:
     _t_epoch = None
     # **Q1**：重仪器采样。`_heavy_now(ep)` 为 True 的纪元才算重读数；
     # 未采样的纪元里 `lit`/`rc` 保持 None ⇒ 日志写 0.0（与"该读数关闭"同形）。
+    global _DIM_FAST
+    _DIM_FAST = bool(int(getattr(args, "dim_fast", 0)))
     _inst_every = max(1, int(getattr(args, "instrument_every", 1)))
 
     def _heavy_now(ep: int) -> bool:
