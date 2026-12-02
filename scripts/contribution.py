@@ -180,11 +180,7 @@ def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]
     rows = load(gen_dir)
     # **占位行不参与"纪录"比较**（2026-12-02）：见 `register_pending()`——
     # 没跑完的个体只有身份字段，拿它们的 0 去比大小会把纪录判歪。
-    peers = [
-        r
-        for r in rows
-        if r.get("individual") != entry["individual"] and not r.get("pending")
-    ]
+    peers = [r for r in rows if r.get("individual") != entry["individual"] and not r.get("pending")]
     got = firsts(entry, peers)
     rows = [r for r in rows if r.get("individual") != entry["individual"]]
     rows.append({k: v for k, v in entry.items() if isinstance(v, (int, float, str, bool))})
