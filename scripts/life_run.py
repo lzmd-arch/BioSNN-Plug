@@ -261,6 +261,26 @@ def text_vocab64_lut(path: str, sample: int = 20_000_000) -> np.ndarray:  # law=
     return lut
 
 
+#: 重播种把状态推开多远：**占她当前状态标准差的比例**（尺度无关）。
+RESEED_FRAC = 0.1  # law=rate
+#: 重播种的种子偏移（同纪元可复现）。
+RESEED_SEED_OFFSET = 7717  # law=instrument
+
+
+def reseed_orthogonal(v: torch.Tensor, seed: int, frac: float = RESEED_FRAC) -> torch.Tensor:
+    """给状态叠一个**与它正交**的随机方向（把秩 1 的流域推开）。
+
+    两个地方用它，**公式只留一份**（2026-12-02）：救援阶梯里的"重播种"与
+    `--period-break` 的周期性重播种原来各写一遍——这是本仓反复栽过的坑
+    （两份手工维护的同一结构必然漂移）。幅度按当前状态的标准差定标 ⇒
+    `frac=0.1` 表示"推 10% 的离散度"，不是绝对量。
+    """
+    _g = torch.Generator(device=v.device).manual_seed(int(seed))
+    _r = torch.randn_like(v, generator=_g)
+    _r = _r - (_r * v).sum() * v / v.pow(2).sum().clamp(min=1e-9)  # law=instrument
+    return v + float(frac) * v.std() * _r / _r.std().clamp(min=1e-9)  # law=instrument
+
+
 def state_fingerprint(
     # law=instrument
     v: torch.Tensor,
@@ -1931,6 +1951,15 @@ def main() -> int:
         help="**由她自己的器官测量她自己**：若基因组里有语言器（器 ≥ 25），"
         "用她的 `speak_threshold` / `self_weight` / `voice_pace` 从她的状态读出符号，"
         "符号回灌进她的输入（测量因此有反作用）。0 = 关（旧行为：我们的种子/规则）",
+    )
+    ap.add_argument(
+        "--period-break",
+        type=int,
+        default=0,
+        help="**周期性重播种**（2026-12-02）：0 = 关（逐位不变）。>0 时，若纪元末状态"
+        "**逐位重复**了这么多纪元（锁进周期轨道），就按正交方向重播种把状态推开——"
+        "用的是救援阶梯里同一套公式。动机：实测她会锁进一个精确周期轨道，85 个纪元"
+        "状态一位不差，而发放 0.0203 不够低，救援阶梯永不触发。",
     )
     ap.add_argument(
         "--viability-guard",
@@ -4378,6 +4407,8 @@ def main() -> int:
     d_now = 0.0  # 上一纪元的 D（可存活闸只用它记账，见 6547 行）
     _vguard = None  # 最近一次她自己做的动力学改写（供可存活闸撤回）
     _viability_reset = False  # 撤回之后是否要把结转状态清零（钳位救援）
+    _prev_fp = None  # 上一纪元的状态指纹（周期性检测）
+    _same_fp_streak = 0
 
     def _vguard_revert(_vg: dict, _veto: str, _rate: float, _where: str) -> None:
         """撤回她最近一次动力学改写（可存活闸用）。
@@ -6626,6 +6657,24 @@ def main() -> int:
                         "（膜电位曾贴到 ±50 钳位，不清零起不来）",
                         flush=True,
                     )
+                # **周期性重播种**（2026-12-02）：状态逐位重复 N 个纪元 ⇒ 锁进周期轨道。
+                # 这是"活着"与"在原地打转"的分界——真活着的系统不会一位不差地重复。
+                if int(getattr(args, "period_break", 0)) > 0 and carry_v is not None:
+                    _fp = state_fingerprint(carry_v, carry_w)
+                    if _fp == _prev_fp:
+                        _same_fp_streak += 1
+                    else:
+                        _same_fp_streak = 0
+                        _prev_fp = _fp
+                    if _same_fp_streak + 1 >= max(1, int(args.period_break)):
+                        carry_v = reseed_orthogonal(carry_v, absep + RESEED_SEED_OFFSET)
+                        _same_fp_streak = 0
+                        _prev_fp = None
+                        print(
+                            f"  [period] 纪元 {absep}：状态逐位重复 "
+                            f"{max(1, int(args.period_break))} 个纪元 ⇒ 正交重播种",
+                            flush=True,
+                        )
                 if _v_first is None and carry_v is not None:
                     _v_first = carry_v.clone()
                 _ref = v_birth if v_birth is not None else _v_first
@@ -6733,12 +6782,7 @@ def main() -> int:
                     _cost = 0.10 * _t0  # law=rate
                     # 重播种：给 carry_v 叠一个正交方向的分量（把她拉出秩 1 流域）
                     if carry_v is not None:
-                        _g = torch.Generator(device=carry_v.device).manual_seed(absep + 7717)
-                        _r = torch.randn_like(carry_v, generator=_g)
-                        _r = _r - (_r * carry_v).sum() * carry_v / carry_v.pow(2).sum().clamp(
-                            min=1e-9  # law=instrument
-                        )
-                        carry_v = carry_v + 0.1 * carry_v.std() * _r / _r.std().clamp(min=1e-9)
+                        carry_v = reseed_orthogonal(carry_v, absep + RESEED_SEED_OFFSET)
                 _cost = min(_cost, max(0.0, _budget_left))
                 _rescue_spent += _cost
                 with contextlib.suppress(Exception):
