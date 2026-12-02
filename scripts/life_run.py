@@ -6235,9 +6235,17 @@ def main() -> int:
             # 字典式律项能不能进内核（五个固定项，顺序敏感 ⇒ 按 dict 次序传）
             # **`tanh`/`drive2` 不能进 GPU 内核**（2026-11-30）：CUDA 的 `tanhf` 与 CPU 的
             # 不是同一实现，实测 16% 的输入差 1–2 ulp；`sq`/`cub`/`bias` 只有乘加，0 ulp。
+            # **五类项都放行**（2026-12-02 改）：原来这里只认 `sq`/`cub`/`bias`，
+            # `tanh`/`drive2` 一律判"不支持" ⇒ 整个纪元回落 **py**（3.4 s/纪元）。
+            # 但真正做不了 tanh 的是 **CUDA**（`tanhf` 与 CPU 非逐位），
+            # **Rust 内核是逐位相同的**（`gpu_law_parity.py` 里那两条就是它）。
+            # `gpu_step._reject` 自己会把 tanh/drive2 挡在 CUDA 之外并回落 Rust
+            # ⇒ 这里放行即可，不会静默少算。
             _law_dict_ok = (
                 # law=instrument
-                bool(law) and all(k in ("sq", "cub", "bias") for k in law) and len(law) <= 8
+                bool(law)
+                and all(k in ("tanh", "sq", "cub", "drive2", "bias") for k in law)
+                and len(law) <= 8
             )
             _law_prog = None
             if law_expr_fn is not None:

@@ -371,10 +371,14 @@ def _reject(net, hist, cfg) -> str:
         return "law 含 tanh（CUDA 与 CPU 的 tanhf 不是同一实现，无法逐位）"
     _lp = cfg.get("law_prog")
     if _lp is not None:
-        # **内核侧的解释器已写好，但还没有对拍仪器**（参考侧只能用 `run_spont`：
-        # Rust 内核不认律），所以默认锁死。等 `scripts/gpu_law_parity.py` 绿了再摘掉这道门。
-        if os.environ.get("QS_GPU_LAW") != "1":
-            return "law_expr（内核解释器待对拍，QS_GPU_LAW=1 才放行）"
+        # **门已经摘了**（2026-12-02）：原本锁着的理由是"还没有对拍仪器"。
+        # 现在有，而且是拿 CUDA 内核跑律、与 `run_spont` **逐位比发放**
+        # （`scripts/gpu_law_parity.py`，律取自她真会写的那一类，含 `tanh`/`drive2`）——
+        # 全绿。留着这道门只会让她一写方程就从 0.05 s/纪元掉到 1.7 s（Rust）或 3.4 s（py）。
+        # 仍然由下面的 `kernel_ready()` 把关：她的式子编不成内核字节码就照旧回落。
+        # `QS_GPU_LAW=0` 是退出开关（做对照臂用）。
+        if os.environ.get("QS_GPU_LAW") == "0":
+            return "law_expr（QS_GPU_LAW=0 显式关闭）"
         _ok, _why = _lp.kernel_ready()
         if not _ok:
             return f"law_expr 内核不支持：{_why}"
