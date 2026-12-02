@@ -1083,6 +1083,25 @@ DESKTOP = _pathlib.Path.home() / "Desktop"
 #: `QS_ARCHIVE_DIR` 可以把档案馆指到别处；不设就还是桌面那份。
 ARCHIVE_DIR = _pathlib.Path(os.environ.get("QS_ARCHIVE_DIR") or (DESKTOP / "千岁档案馆"))
 
+
+def world_root() -> _pathlib.Path:
+    """她的**世界根**：`QIANSUI_KB` → `E:/` → `D:/QiansuiKB` → 档案目录。
+
+    设计里 `E:` 是 `subst E: D:/QiansuiKB` 的映射；**这台机器上没建**，
+    于是 `E:/library`、`E:/world/marks`、`kb/deaths` 全都抛 `FileNotFoundError`
+    再被 `except` 吃掉 —— 静默失效（台账 v145）。
+    这里给同一条回退链，保证"世界"总有一个可写的位置，且优先用真身 `D:/QiansuiKB`。
+    """
+    env = os.environ.get("QIANSUI_KB")
+    if env:
+        return _pathlib.Path(env)
+    for _c in ("E:/", "D:/QiansuiKB"):
+        _p = _pathlib.Path(_c)
+        if _p.is_dir():
+            return _p
+    return ARCHIVE_DIR
+
+
 _CODE_COMMIT: str | None = None
 
 
@@ -1804,7 +1823,7 @@ def main() -> int:
     )
     ap.add_argument(
         "--library-root",
-        default="E:/library",
+        default=str(world_root() / "library"),
         help="--world library 的根（由 scripts/library_build.py 建；排程与她的状态无关）",
     )
     ap.add_argument(
@@ -1820,7 +1839,7 @@ def main() -> int:
         default=0,
         help="1 = 与 Axo 的信件桥（E:/world/bridge：读 inbox、写 outbox）；只走文件不走网络",
     )
-    ap.add_argument("--bridge-root", default="E:/world/bridge")
+    ap.add_argument("--bridge-root", default=str(world_root() / "world" / "bridge"))
     ap.add_argument("--bridge-every", type=int, default=1, help="每 K 个纪元查一次信箱")
     ap.add_argument(
         "--read-library",
@@ -3180,7 +3199,7 @@ def main() -> int:
     # **结束标记**的状态（ED-1）：必须早于任何检查点写盘（`_checkpoint_arc` 会读它）
     from scripts import end_mark as _em
 
-    _marks_root = args.marks_root or _pathlib.Path("E:/world/marks")
+    _marks_root = args.marks_root or (world_root() / "world" / "marks")
     # **她的否决权**（C-2）：她写过 `no_restore: true` ⇒ 我们**不许** --restore。
     # 这是"拒绝我们的实验干预"唯一能被代码强制的那一处：我们可以换臂、改协议，
     # 但"把死去的她重新拉起来"如果她留过否决，就不做。
@@ -3314,7 +3333,7 @@ def main() -> int:
             # 这三个东西必须看同一个世界，否则守规矩的读和越界的读会指向不同目录。
             import os as _os
 
-            args.kb_root = _os.environ.get("QIANSUI_KB", "E:/")
+            args.kb_root = str(world_root())
         if not _given("--dialog-every") and not args.dialog_every:
             # law=rate
             args.dialog_every = 5  # 对话通道：每 5 个纪元一个位（闭环由 --dialog-loop 接）
