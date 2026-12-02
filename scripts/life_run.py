@@ -339,6 +339,9 @@ K_DEV = 0.06  # law=rate 偏离工作点的代价（未测量）
 K_DIM = 0.004  # law=rate 维度维持成本（未测量）
 #: 维度变化的一次性成本：**展开与坍缩都要付**
 K_JUMP = 0.10  # law=rate 维度变化成本（未测量）
+#: **可存活闸的撤回窗口**（纪元）：只撤"最近这么多纪元"里她自己做的改写。
+#: 更早的改动不撤——否则一次偶发低发放会把陈年改动翻出来。两处用法共用这一个值。
+VGUARD_WINDOW = 3  # law=rate
 #: **稳态回路的增益**：`E` 调的是回路的**强度**，不是抑制的**方向**。
 #: 旧写法 `g_field·(1+2(1−E))` 只会压低活动——在 v2 账本下那是**正反馈**（越饿越压、越压越饿）。
 SCALE_BASE = 0.35  # law=instrument 由 0.7 / 2.0 推得，不是独立测量
@@ -6527,8 +6530,7 @@ def main() -> int:
                     # 是撤回**有害改写**。没有可撤的东西就把地板设成 0（恒不触发）。
                     guard_below=(
                         float(getattr(args, "viability_guard", 0.0))
-                        if _vguard is not None
-                        and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
+                        if _vguard is not None and absep - int(_vguard["epoch"]) <= VGUARD_WINDOW
                         else 0.0
                     ),
                     field_modes=int(getattr(args, "field_modes", 1)),
@@ -6670,7 +6672,7 @@ def main() -> int:
             and _vguard is not None
             and last_firing < float(args.viability_guard)
             and last_firing < float(_vguard["fire_before"]) * 0.34  # law=rate 塌陷判据
-            and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
+            and absep - int(_vguard["epoch"]) <= VGUARD_WINDOW
         ):
             _vguard_revert(_vguard, "viability", last_firing, f"纪元 {absep}")
             _vguard = None
