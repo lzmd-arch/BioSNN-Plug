@@ -157,10 +157,34 @@ def render(entry: dict, firsts_list: list[str], n_peers: int) -> str:
     return "\n".join(lines)
 
 
+def register_pending(gen_dir: _pathlib.Path, entry: dict) -> bool:
+    """**出生就登记**，哪怕这一位没跑完。
+
+    原来账本只在跑完那一刻写（`write()`），于是被 `timeout`/崩溃打断的个体
+    **根本没进档案**——实测 SiG 一格里磁盘上 272 位、账本只 161 条（漏 111 位）。
+    占位行带 `pending: True`，`write()` 算 peers 时会跳过它们；跑完时 `write()`
+    会用完整行**替换**同一 `individual` 的那一条。
+    """
+    rows = load(gen_dir)
+    me = entry.get("individual")
+    if not me or any(r.get("individual") == me for r in rows):
+        return False
+    rows.append({k: v for k, v in entry.items() if isinstance(v, (int, float, str, bool))})
+    rows.sort(key=lambda r: str(r.get("individual")))
+    save(gen_dir, rows)
+    return True
+
+
 def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]]:
     """把她的贡献记进账本，并写一份可读的记录。返回 `(路径, 第一次清单)`。"""
     rows = load(gen_dir)
-    peers = [r for r in rows if r.get("individual") != entry["individual"]]
+    # **占位行不参与"纪录"比较**（2026-12-02）：见 `register_pending()`——
+    # 没跑完的个体只有身份字段，拿它们的 0 去比大小会把纪录判歪。
+    peers = [
+        r
+        for r in rows
+        if r.get("individual") != entry["individual"] and not r.get("pending")
+    ]
     got = firsts(entry, peers)
     rows = [r for r in rows if r.get("individual") != entry["individual"]]
     rows.append({k: v for k, v in entry.items() if isinstance(v, (int, float, str, bool))})

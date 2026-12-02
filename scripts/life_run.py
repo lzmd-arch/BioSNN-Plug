@@ -1980,6 +1980,14 @@ def main() -> int:
         "0.25 ⇒ 第一步只走 ±0.05，先小步探路。",
     )
     ap.add_argument(
+        "--archive-keep",
+        type=int,
+        default=0,
+        help="**检查点的保留个数**（默认 0 = 全留，逐位不变）。每 `--archive-every` 纪元"
+        "落一个 ~1 MB 的检查点，长跑会一直累积（实测一个 scratch 档案目录 242 个文件 / 343 MB）。"
+        ">0 时只保留**同一个体**最近的这么多个检查点；`-final.json`（活完的那份）**永远不动**。",
+    )
+    ap.add_argument(
         "--dim-fast",
         type=int,
         default=0,
@@ -4884,6 +4892,28 @@ def main() -> int:
     else:
         arch_gen = SIG_SPEC if args.sig else str(vault.SPEC_VERSION).split("-")[0]
     _short = individual_id(genesis)[:16]  # law=instrument 切片
+
+    # **出生就登记账本**（2026-12-02）：原来账本只在**跑完那一刻**写，于是被
+    # `timeout`/崩溃打断的个体根本没进档案——实测 SiG 一格里磁盘 272 位、账本 161 条。
+    # 这里先写一条 `pending` 占位（只有身份字段，不参与"纪录"比较），跑完时由
+    # `contribution.write()` 用完整行替换它。
+    if not getattr(args, "no_archive", False):
+        try:
+            from scripts import contribution as _contrib
+
+            _contrib.register_pending(
+                ARCHIVE_DIR / arch_gen,
+                {
+                    "individual": individual_id(genome),
+                    "genesis_individual": individual_id(genesis),
+                    "birth_commitment": birth_commit,
+                    "species": sp,
+                    "code_commit": code_commit(),
+                    "pending": True,
+                },
+            )
+        except Exception as _e:
+            print(f"  账本预登记失败（{type(_e).__name__}: {_e}）")
     # **一次个体一个文件名**：同一个创世基因组可以活两次（`--restore` 或重新出生），
     # 那**是两辈子**，不能互相覆盖。2026-11-18 实测：种子 119 的第一次个体（200 纪元）
     # 被第二次（48 纪元）覆盖，档案里只剩后者。
@@ -5198,6 +5228,24 @@ def main() -> int:
         )
         # **WORM 日志**（宪章 8.1b）：每次检查点写一行，只追加
         _worm_append(str(arc.get("individual") or ""), int(epochs_now), str(h.head))
+        # **保留策略**（2026-12-02）：`--archive-keep N` > 0 时只留同一个体最近的 N 个
+        # 检查点。`-final.json` 是"活完的那一份"，**永远不动**——那是她的完整记录。
+        _keep = int(getattr(args, "archive_keep", 0))
+        if _keep > 0:
+            try:
+                _pfx = arc_path.name.split("-")[0]
+                _sib = sorted(
+                    (
+                        q
+                        for q in arc_path.parent.glob(f"{_pfx}-*.json")
+                        if not q.name.endswith("-final.json")
+                    ),
+                    key=lambda q: q.stat().st_mtime,
+                )
+                for _old in _sib[:-_keep]:
+                    _old.unlink(missing_ok=True)
+            except OSError as _e:
+                print(f"  检查点清理失败（{type(_e).__name__}: {_e}）")
         back = json.loads(arc_path.read_text(encoding="utf-8"))
         if back.get("genesis_individual") != arc["genesis_individual"]:
             raise SystemExit(f"**档案读回不一致**：{arc_path}。拒绝继续。")
