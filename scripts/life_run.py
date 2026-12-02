@@ -4374,6 +4374,7 @@ def main() -> int:
 
     d_now = 0.0  # 上一纪元的 D（可存活闸只用它记账，见 6547 行）
     _vguard = None  # 最近一次她自己做的动力学改写（供可存活闸撤回）
+    _viability_reset = False  # 撤回之后是否要把结转状态清零（钳位救援）
 
     def _vguard_revert(_vg: dict, _veto: str, _rate: float, _where: str) -> None:
         """撤回她最近一次动力学改写（可存活闸用）。
@@ -4381,6 +4382,8 @@ def main() -> int:
         `_veto` 区分两种触发：`"viability"`（纪元末看到低发放）与
         `"viability-step"`（`run_spont` 在**一个窗口内**就归零、提前中止了这一纪元）。
         """
+        nonlocal _viability_reset
+        _viability_reset = True
         if _vg.get("kind") == "law_expr":
             law_terms[:] = [(str(a), float(b)) for a, b in (_vg.get("old_terms") or [])]
             _law_recompile()
@@ -6608,6 +6611,19 @@ def main() -> int:
             if args.carry_state:
                 rates, snaps, _e, carry_v = _out
                 carry_w = _w_box[-1] if _w_box else None
+                # **撤回之后还要把她从钳位上拉回来**（2026-12-02）：`sq` 这类改写会把
+                # 膜电位推到 ±50 并把状态**钉在**那里——只撤律，她再也起不来
+                # （500 纪元那次：第 166 纪元撤回后 300 多个纪元都是零发放）。
+                # 清零结转 ⇔ 下一纪元从零初态重新点火；这一步必须留痕。
+                if _viability_reset:
+                    carry_v = None
+                    carry_w = None
+                    _viability_reset = False
+                    print(
+                        f"  [viability] 纪元 {absep}：撤回后重置结转状态"
+                        "（膜电位曾贴到 ±50 钳位，不清零起不来）",
+                        flush=True,
+                    )
                 if _v_first is None and carry_v is not None:
                     _v_first = carry_v.clone()
                 _ref = v_birth if v_birth is not None else _v_first
