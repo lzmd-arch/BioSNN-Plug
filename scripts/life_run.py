@@ -1962,6 +1962,15 @@ def main() -> int:
         "状态一位不差，而发放 0.0203 不够低，救援阶梯永不触发。",
     )
     ap.add_argument(
+        "--dyn-step-scale",
+        type=float,
+        default=1.0,
+        help="**她自己改动力学时的步长缩放**（默认 1.0 = 旧行为，逐位不变）。"
+        "实测她一律用固定步长（方程项 ±0.2、标量项 ±0.1），而 `sq`/`tanh`/`drive2` 这类"
+        "项在 |v|≈16 时 −0.2 的系数就是致命的——她反复用同一个幅度把自己推到钳位。"
+        "0.25 ⇒ 第一步只走 ±0.05，先小步探路。",
+    )
+    ap.add_argument(
         "--viability-guard",
         type=float,
         default=0.0,
@@ -8279,13 +8288,17 @@ def main() -> int:
                 _k = ("tanh", "sq", "cub", "drive2", "bias")[int(torch.randint(0, 5, (1,)).item())]
                 _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
                 _old = float(law.get(_k, 0.0))
-                _new = max(-2.0, min(2.0, _old + 0.2 * _upd))  # law=rate
+                _new = max(
+                    -2.0, min(2.0, _old + 0.2 * float(getattr(args, "dyn_step_scale", 1.0)) * _upd)
+                )  # law=rate
             else:
                 _k = ("s_rec", "s_in", "s_noise")[int(torch.randint(0, 3, (1,)).item())]
                 _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
                 _old = float(dyn[_k])
                 _lo, _hi = dyn_bounds[_k]
-                _new = max(_lo, min(_hi, _old + 0.1 * _upd))  # law=rate
+                _new = max(
+                    _lo, min(_hi, _old + 0.1 * float(getattr(args, "dyn_step_scale", 1.0)) * _upd)
+                )  # law=rate
             if abs(_new - _old) > 1e-9:  # law=instrument
                 if _use_law:
                     if abs(_new) < 1e-9:  # law=instrument
