@@ -99,7 +99,9 @@ def main() -> None:
     gpu_step._FN.clear()
     gpu_step.run_epoch(net, hist, dict(cfg))  # 建会话
     torch.cuda.synchronize()
-    sess = gpu_step._SESS["s"]
+    # **会话是按键存的**（2026-11-30 起）：基准只建一个，取那一个即可。
+    # 原来写死 `_SESS["s"]`，那次改成按 `_session_key` 分桶之后这里就 KeyError 了。
+    sess = next(iter(gpu_step._SESS.values()))
     st = ctypes.c_void_p(torch.cuda.current_stream().cuda_stream)
 
     def once(which: str) -> float:
