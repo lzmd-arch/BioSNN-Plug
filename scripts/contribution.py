@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import contextlib as _ctx
 import json
 import pathlib as _pathlib
 
@@ -56,8 +57,19 @@ def load(gen_dir: _pathlib.Path) -> list[dict]:
 
 
 def save(gen_dir: _pathlib.Path, rows: list[dict]) -> None:
+    """整份重写账本。**写之前先备份上一版**（2026-12-02，用户要求）。
+
+    账本是"整份重写"的：一次崩溃/一次写坏就是**全体个体**的登记一起没。
+    所以每次写之前把当前那份复制成 `LEDGER.json.bak`（滚动一份，不吃空间）。
+    带时间戳的历史备份由 `archive_backfill.py` 在批量回填时留。
+    """
     gen_dir.mkdir(parents=True, exist_ok=True)
-    (gen_dir / LEDGER).write_text(
+    led = gen_dir / LEDGER
+    if led.exists():
+        # 备份失败不许拦住登记本身
+        with _ctx.suppress(OSError):
+            (gen_dir / (LEDGER + ".bak")).write_bytes(led.read_bytes())
+    led.write_text(
         json.dumps({"individuals": rows}, ensure_ascii=False, indent=1),
         encoding="utf-8",
         newline="\n",

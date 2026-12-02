@@ -5221,6 +5221,11 @@ def main() -> int:
             "access_policy": access_policy,
         }
         arc_path.parent.mkdir(parents=True, exist_ok=True)
+        # **覆盖之前先备份**（2026-12-02，用户要求）：同一个体可能同名重写
+        # （同一 run 的多个检查点用同一个 hash），别让新的一次抹掉旧的那次。
+        if arc_path.exists():
+            with contextlib.suppress(OSError):
+                arc_path.with_suffix(arc_path.suffix + ".bak").write_bytes(arc_path.read_bytes())
         arc_path.write_text(
             json.dumps(arc, ensure_ascii=False, indent=1),
             encoding="utf-8",
