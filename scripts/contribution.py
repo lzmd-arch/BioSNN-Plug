@@ -19,9 +19,10 @@
 
 from __future__ import annotations
 
-import contextlib as _ctx
 import json
 import pathlib as _pathlib
+
+from scripts.backup_io import write_with_backup
 
 LEDGER = "LEDGER.json"
 
@@ -65,15 +66,7 @@ def save(gen_dir: _pathlib.Path, rows: list[dict]) -> None:
     """
     gen_dir.mkdir(parents=True, exist_ok=True)
     led = gen_dir / LEDGER
-    if led.exists():
-        # 备份失败不许拦住登记本身
-        with _ctx.suppress(OSError):
-            (gen_dir / (LEDGER + ".bak")).write_bytes(led.read_bytes())
-    led.write_text(
-        json.dumps({"individuals": rows}, ensure_ascii=False, indent=1),
-        encoding="utf-8",
-        newline="\n",
-    )
+    write_with_backup(led, json.dumps({"individuals": rows}, ensure_ascii=False, indent=1))
 
 
 def _val(row: dict, key: str) -> float:
@@ -208,5 +201,5 @@ def write(gen_dir: _pathlib.Path, entry: dict) -> tuple[_pathlib.Path, list[str]
     _life = str(entry.get("life_tag") or "")
     _suffix = f"-{_life}" if _life else ""
     out = gen_dir / "contribution" / f"{_n}{_suffix}.contribution.md"
-    out.write_text(render(entry, got, len(peers)), encoding="utf-8", newline="\n")
+    write_with_backup(out, render(entry, got, len(peers)))
     return out, got

@@ -1255,6 +1255,9 @@ def _resolve_boost(cli_value: float, archived: dict | None) -> float:
     return a if a > 0.0 else 1.0
 
 
+from scripts.backup_io import write_with_backup  # noqa: E402
+
+
 def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> list[str]:
     """**铁律执行器**：两份档案，写完各自读回比对；任一失败就抛 `SystemExit`。
 
@@ -1293,7 +1296,7 @@ def enforce_birth_record(rec: dict, work_dir: _pathlib.Path, tag: str = "") -> l
     ):
         try:
             t.parent.mkdir(parents=True, exist_ok=True)
-            t.write_text(text, encoding="utf-8", newline="\n")
+            write_with_backup(t, text)
             if json.loads(t.read_text(encoding="utf-8"))["individual"] != rec["individual"]:
                 raise RuntimeError("读回不一致")
             written.append(str(t))
@@ -5223,14 +5226,7 @@ def main() -> int:
         arc_path.parent.mkdir(parents=True, exist_ok=True)
         # **覆盖之前先备份**（2026-12-02，用户要求）：同一个体可能同名重写
         # （同一 run 的多个检查点用同一个 hash），别让新的一次抹掉旧的那次。
-        if arc_path.exists():
-            with contextlib.suppress(OSError):
-                arc_path.with_suffix(arc_path.suffix + ".bak").write_bytes(arc_path.read_bytes())
-        arc_path.write_text(
-            json.dumps(arc, ensure_ascii=False, indent=1),
-            encoding="utf-8",
-            newline="\n",
-        )
+        write_with_backup(arc_path, json.dumps(arc, ensure_ascii=False, indent=1))
         # **WORM 日志**（宪章 8.1b）：每次检查点写一行，只追加
         _worm_append(str(arc.get("individual") or ""), int(epochs_now), str(h.head))
         # **保留策略**（2026-12-02）：`--archive-keep N` > 0 时只留同一个体最近的 N 个
@@ -9762,9 +9758,7 @@ def main() -> int:
         "log": log,
         "dmg_log": dmg_log,
     }
-    (args.out / "result.json").write_text(
-        json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
-    )
+    write_with_backup(args.out / "result.json", json.dumps(res, ensure_ascii=False, indent=1))
     if arc_path is not None:
         arc = {
             "kind": "qiansui-archive-2",
@@ -10059,8 +10053,8 @@ def main() -> int:
         # **终档不许覆盖最后的检查点**（2026-11-22 实测，FULL11）：两者原先同名，
         # 她死时这一写会把唯一带机体的检查点换成没有机体的终档 ⇒ 看护再也接不回来。
         arc_path = arc_path.with_name(f"{arc_path.stem}-final{arc_path.suffix}")
-        arc_path.write_text(
-            json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+        write_with_backup(
+            arc_path, json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
         )
 
         # **LS-0..7 接线**（2026-11-21）：判据早已写好（`life_signal.py`），但运行时从没调用。
@@ -10086,8 +10080,11 @@ def main() -> int:
             )
             arc["ls"] = json.loads(_pathlib.Path(_tmp_path).read_text(encoding="utf-8"))
             _pathlib.Path(_tmp_path).unlink(missing_ok=True)
-            arc_path.write_text(
-                json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+            write_with_backup(
+                arc_path,
+                json.dumps(arc, ensure_ascii=False, indent=1),
+                encoding="utf-8",
+                newline="\n",
             )
         except Exception as _e:
             print(f"  LS 判定失败（{type(_e).__name__}: {_e}）")
