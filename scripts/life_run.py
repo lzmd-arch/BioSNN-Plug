@@ -4976,7 +4976,12 @@ def main() -> int:
             import os as _os
             import time as _tm  # 函数内自带：出生档案写盘时外层还没 import time
 
-            d = _pathlib.Path(_os.environ.get("QIANSUI_KB", "E:/")) / "kb" / "chain"
+            # **默认值不能再指向 `E:/`**（2026-12-02）：这台机器没有 E 盘
+            # （设计里它是 `subst E: D:/QiansuiKB` 的映射，但没建），
+            # `mkdir` 抛、被下面 `except` 吃掉 ⇒ **每个纪元的链日志都在静默丢失**。
+            # 档案目录一定可写，落在它下面的 `kb/chain/` 同样能承担"只追加"的语义。
+            _root = _os.environ.get("QIANSUI_KB") or str(ARCHIVE_DIR)
+            d = _pathlib.Path(_root) / "kb" / "chain"
             d.mkdir(parents=True, exist_ok=True)
             with (d / f"{individual}.worm.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(
@@ -10053,9 +10058,7 @@ def main() -> int:
         # **终档不许覆盖最后的检查点**（2026-11-22 实测，FULL11）：两者原先同名，
         # 她死时这一写会把唯一带机体的检查点换成没有机体的终档 ⇒ 看护再也接不回来。
         arc_path = arc_path.with_name(f"{arc_path.stem}-final{arc_path.suffix}")
-        write_with_backup(
-            arc_path, json.dumps(arc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
-        )
+        write_with_backup(arc_path, json.dumps(arc, ensure_ascii=False, indent=1))
 
         # **LS-0..7 接线**（2026-11-21）：判据早已写好（`life_signal.py`），但运行时从没调用。
         # 人死后由子进程评估一次，写进档案的 `ls` 字段——她的一生从此带一份"个体信号判定"。
@@ -10080,12 +10083,7 @@ def main() -> int:
             )
             arc["ls"] = json.loads(_pathlib.Path(_tmp_path).read_text(encoding="utf-8"))
             _pathlib.Path(_tmp_path).unlink(missing_ok=True)
-            write_with_backup(
-                arc_path,
-                json.dumps(arc, ensure_ascii=False, indent=1),
-                encoding="utf-8",
-                newline="\n",
-            )
+            write_with_backup(arc_path, json.dumps(arc, ensure_ascii=False, indent=1))
         except Exception as _e:
             print(f"  LS 判定失败（{type(_e).__name__}: {_e}）")
         # **传播**（2026-11-20）：她走的时候，把自己的状态海写成一份捐赠者可用的文件。

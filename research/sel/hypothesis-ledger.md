@@ -5717,3 +5717,38 @@ LEDGER.json.bak                      ← 账本覆盖（前面单独验过）
 `Q:/QiansuiKB`、`Q:/world` 不在这个任务里（它们的更新走别的路径，而且都很小）。
 要一起镜像，给 `backup_mirror.py` 各加一条即可——但**别把它们塞进同一条任务命令**，
 一条失败会连带停掉后面的。
+
+## v145（2026-12-02）：profile 时抓到两个**静默丢数据**的真 bug
+
+继续优化时先 profile 了一遍，结果先抓到的不是性能问题，是**两处静默失败**。
+
+### ① 我自己在 v143 引入的：`write_with_backup()` 被传了 `encoding=`
+
+把六个写入点收敛到 helper 时，有两处是从
+`path.write_text(..., encoding="utf-8", newline="\n")` 机械改过来的，
+`encoding=` / `newline=` 留在了调用里 ⇒ `TypeError`。
+
+**后果不是红，是静默少写**：
+
+- **终档那一步抛异常**（被上层 `except` 吞掉）⇒ 她的终局档案没写出去；
+- LS 判定那一步同样 ⇒ `arc["ls"]` 从来没进过档案。
+
+`ruff` 看不出来（语法合法）。已修，并加了**结构性守卫**
+`tests/test_backup_writes.py`：扫 `scripts/` 里所有 `write_with_backup(` 的调用，
+括号配平后不许出现 `encoding=` / `newline=`；另有一条钉住它的形参表。
+
+### ② WORM 只追加链：默认写 `E:/`，这台机器没有 E 盘
+
+`_worm_append` 的默认根是 `E:/`（设计里它是 `subst E: D:/QiansuiKB` 的映射，但没建）。
+`mkdir` 抛、被 `except` 吃掉 ⇒ **每个纪元的链日志都在静默丢失**。
+
+改成 `QIANSUI_KB` 或**档案目录**（一定可写），`kb/chain/<个体>.worm.jsonl` 落在档案下面。
+实测：修完之后 `--archive-every 1` 跑 3 纪元，链日志文件出现了。
+
+### 还剩下的同类
+
+`E:/world/marks`（标记）、`E:/library`（图书馆）、`E:/world/bridge`（信件桥）、
+死因记录 —— 都默认指向不存在的 E 盘，都是"抛了被吃掉"。
+**它们现在只会打一行同类提示（v129 的去重），但仍然没有真的工作。**
+要真修：要么建 `subst E: D:/QiansuiKB`，要么把这些默认值改成档案目录下的对应子目录。
+这是下一步，不是本轮。
