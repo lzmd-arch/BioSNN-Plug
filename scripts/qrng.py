@@ -45,7 +45,10 @@ import os
 import urllib.request
 
 BEACON = "https://beacon.nist.gov/beacon/2.0/pulse/last"
-TIMEOUT = 10.0
+#: 取信标的超时。**10 s → 2 s**（2026-12-02）：网络不通时每次出生都要等满超时
+#: （实数实测 5 s），而它是 64 字节的一次性取用——2 s 在正常网络下绰绰有余。
+#: 失败照旧回退本机熵，`birth_source` 会如实标注（"os" 而不是 "os+qrng"）。
+TIMEOUT = 2.0
 #: 出生熵的字节数。32 字节 = 256 bit，足够。
 BIRTH_BYTES = 32
 
