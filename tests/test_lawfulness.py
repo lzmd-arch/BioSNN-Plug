@@ -74,7 +74,9 @@ from scripts.audit_lawfulness import (
 # 239 → **242**（2026-12-02，台账 v133）：水平恒温器的三个判断常数显式声明了——
 # 每纪元步长上下限 [0.85, 1.15]、乘子下限 0.2、以及新旗标 --fire-homeostat-max 的默认顶 6.0。
 # 它们原来只在相邻注释里共用一个 law= 标记，拆开写之后各自计数。
-RATE_BUDGET = 242
+# 242 → **243**（2026-12-02，台账 v147）：基因组解析缓存的格数 `_DECODE_CACHE = 8`
+# —— 同时活着的段数（一个个体一条），判断常数、无测量来源。
+RATE_BUDGET = 243
 
 
 def test_baseline_exists() -> None:

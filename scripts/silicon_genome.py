@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+import functools
+
 ALPHABET = "ACGT"  #: **记号**，非化学
 CODON = 3  # law=instrument 编码格式
 
@@ -254,8 +256,28 @@ def build_segment(
     return body + _checksum(body)
 
 
+#: **基因组解析缓存的格数**：同时活着的段数（一个个体一条段，最多同时几代）。
+_DECODE_CACHE = 8  # law=rate
+
+
+@functools.lru_cache(maxsize=_DECODE_CACHE)
+def _split_parsed(seq: str) -> dict:
+    return _split_segment_raw(seq)
+
+
 def split_segment(seq: str) -> dict:
-    """拆开：头、程、两条轨、尾。"""
+    """拆开：头、程、两条轨、尾。
+
+    **解析结果缓存**（2026-12-02）：同一条段在 `refresh_derived()` 里会被十六个解码函数
+    各解一遍（16k 碱基 × 16 次），一次 `refresh_derived` 比整个纪元步进还贵。
+    缓存键是**不可变的字符串**，天然正确；**改返回值的地方必须先拷贝**
+    （`set_organ_value` / `nudge_organ` 都这么做了）。
+    """
+    return _split_parsed(seq)
+
+
+def _split_segment_raw(seq: str) -> dict:
+    """真正的解析。"""
     # **必须校验 MAGIC**：不校验的解析器会接受垃圾。
     # 2026-11-18 实测：一段 73.8% 是 A 的随机输出被"成功解析"了 ⇒ 审计链上的洞。
     if len(seq) < MIN_SEGMENT or seq[0:MAGIC_LEN] != MAGIC:
@@ -751,6 +773,7 @@ def _digest_species(seed: int) -> str:
     )  # law=instrument 切片
 
 
+@functools.lru_cache(maxsize=_DECODE_CACHE)
 def express(segment: str) -> list[float]:
     """**表达**：每个器出一个参数。
 
@@ -1355,7 +1378,15 @@ def set_organ(
     这是**拉马克式**的通道：她可以先用工具（slope / 孪生）算出该写什么，再写进去；
     后果验证仍然保留——**写进去不等于有效**。
     """
+    # **要改就先拷贝**（2026-12-02）：`split_segment` 的结果现在是**缓存里的那一份**，
+    # 这里会就地写 `org["code"]`。`nudge_organ` 早就这么做了（`[dict(o) for o in …]`），
+    # 只有这一处漏了——实测它足以让整条段的解析缓存被污染。
     info = split_segment(segment)
+    info = {
+        **info,
+        "rail_a": [dict(o) for o in info["rail_a"]],
+        "rail_b": [dict(o) for o in info["rail_b"]],
+    }
     rail_list = info["rail_a"] if rail == "a" else info["rail_b"] if rail == "b" else None
     targets = [info["rail_a"][idx], info["rail_b"][idx]] if rail_list is None else [rail_list[idx]]
     v = max(0.0, min(1.0, float(value)))
