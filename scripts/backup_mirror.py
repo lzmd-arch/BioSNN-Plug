@@ -74,7 +74,9 @@ def main() -> int:
     need = [k for k, sz in have_s.items() if k not in have_d or have_d[k] != sz]
     n_bytes = sum(have_s[k] for k in need)
 
-    print(f"源 {len(have_s)} 个文件；目标 {len(have_d)} 个；待复制 {len(need)} 个 / {n_bytes / 1e6:.1f} MB")
+    print(
+        f"源 {len(have_s)} 个文件；目标 {len(have_d)} 个；待复制 {len(need)} 个 / {n_bytes / 1e6:.1f} MB"
+    )
     if not a.apply:
         for k in sorted(need)[:5]:
             print(f"  + {k}")
