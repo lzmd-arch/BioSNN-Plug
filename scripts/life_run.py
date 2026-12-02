@@ -2936,6 +2936,14 @@ def main() -> int:
     )
     ap.add_argument("--fire-homeostat-rate", type=float, default=0.5, help="水平恒温器的步长指数")
     ap.add_argument(
+        "--fire-homeostat-max",
+        type=float,
+        default=6.0,  # law=rate 旧行为就是 6.0
+        help="**水平恒温器的顶**（默认 6.0 = 旧行为，逐位不变）。实测她会把这个乘子顶到 6.00 "
+        "仍然压不住发放的衰减——之后只剩「花端粒」的救援。调高它是在问：给她更多余量，"
+        "她能不能自己撑住。",
+    )
+    ap.add_argument(
         "--pool-tau-kappa",
         type=float,
         default=0.0,
@@ -6841,7 +6849,9 @@ def main() -> int:
             _raw = (_tgt / max(last_firing, 1e-5)) ** float(  # law=instrument
                 getattr(args, "fire_homeostat_rate", 0.5)
             )
-            _fire_hs = min(6.0, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
+            # law=rate 恒温器的步长与上下限（每纪元 ×[0.85, 1.15]、乘子不低于 0.2；顶见 flag）
+            _hs_max = float(getattr(args, "fire_homeostat_max", 6.0))
+            _fire_hs = min(_hs_max, max(0.2, float(_fire_hs) * min(1.15, max(0.85, _raw))))
         if int(getattr(args, "theta_homeostat", 0)) and _hs_ok:
             _tgt3 = max(float(getattr(args, "fire_homeostat_target", 0.06)), 1e-4)  # law=instrument
             _raw3 = (last_firing / _tgt3) ** float(getattr(args, "fire_homeostat_rate", 0.5))
