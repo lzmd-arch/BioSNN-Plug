@@ -8288,17 +8288,15 @@ def main() -> int:
                 _k = ("tanh", "sq", "cub", "drive2", "bias")[int(torch.randint(0, 5, (1,)).item())]
                 _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
                 _old = float(law.get(_k, 0.0))
-                _new = max(
-                    -2.0, min(2.0, _old + 0.2 * float(getattr(args, "dyn_step_scale", 1.0)) * _upd)
-                )  # law=rate
+                _step = 0.2 * float(getattr(args, "dyn_step_scale", 1.0))  # law=rate
+                _new = max(-2.0, min(2.0, _old + _step * _upd))  # law=rate
             else:
                 _k = ("s_rec", "s_in", "s_noise")[int(torch.randint(0, 3, (1,)).item())]
                 _upd = 1.0 if int(torch.randint(0, 2, (1,)).item()) else -1.0
                 _old = float(dyn[_k])
                 _lo, _hi = dyn_bounds[_k]
-                _new = max(
-                    _lo, min(_hi, _old + 0.1 * float(getattr(args, "dyn_step_scale", 1.0)) * _upd)
-                )  # law=rate
+                _step = 0.1 * float(getattr(args, "dyn_step_scale", 1.0))  # law=rate
+                _new = max(_lo, min(_hi, _old + _step * _upd))  # law=rate
             if abs(_new - _old) > 1e-9:  # law=instrument
                 if _use_law:
                     if abs(_new) < 1e-9:  # law=instrument
