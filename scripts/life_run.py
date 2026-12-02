@@ -3704,8 +3704,13 @@ def main() -> int:
         return " + ".join(parts)
 
     def _law_recompile() -> bool:
-        nonlocal law_expr_fn, law_expr_err
+        # **`law_expr_text` 必须一起更新**（2026-12-02 修）：它原来只在启动时由命令行赋值，
+        # 而她自己改方程走的是"改 `law_terms` → 重新编译"。于是 `compile_law(law_expr_text)`
+        # 读到的永远是**空串** ⇒ `SandboxError: 空表达式` ⇒ `_law_prog` 恒 None
+        # ⇒ 内核拒绝、**此后每个纪元都回落 py**（慢 4–6 倍）。她写过的方程一次都没进过内核。
+        nonlocal law_expr_fn, law_expr_err, law_expr_text
         text = _law_text()
+        law_expr_text = text
         if not text:
             law_expr_fn, law_expr_err = None, ""
             return True
@@ -6185,8 +6190,16 @@ def main() -> int:
                         and _cand.kernel_ready()[0]
                     ):
                         _law_prog = _cand
-                except Exception:  # 编不出来就回落 py，不杀个体
+                except Exception as _lbce:  # 编不出来就回落 py，不杀个体
+                    # **不许静默**（2026-12-02）：这条 `except` 让"编不成字节码"整整安静了
+                    # 一次长跑 —— 结果是她一旦写过方程就**每个纪元都掉到 py**（慢 4–6 倍），
+                    # 而日志里只说"回落（law_expr）"，不说是为什么。
                     _law_prog = None
+                    _warn_once(
+                        "law_bytecode",
+                        f"方程编不成内核字节码（{type(_lbce).__name__}: {_lbce}）"
+                        f"，本纪元起回落 py：{law_expr_text[:80]}",
+                    )
             if str(getattr(args, "engine_impl", "py")) == "hybrid":
                 _out = _hybrid_epoch(
                     net=_net_view(),
@@ -6506,7 +6519,15 @@ def main() -> int:
                     # **步进中的沉默守卫**（2026-12-01）：纪元末的检查救不了
                     # "一个纪元内掉到零"的塌陷（台账 v127）。默认 0 ⇒ 不建字典、逐位不变。
                     silence_guard=a_sg,
-                    guard_below=float(getattr(args, "viability_guard", 0.0)),
+                    # **只在"最近 3 纪元里有可撤回的改写"时才武装中步守卫**（2026-12-02）：
+                    # 她只是安静时，不该被截短纪元——那是"跳过她的时间"，而守卫的职责
+                    # 是撤回**有害改写**。没有可撤的东西就把地板设成 0（恒不触发）。
+                    guard_below=(
+                        float(getattr(args, "viability_guard", 0.0))
+                        if _vguard is not None
+                        and absep - int(_vguard["epoch"]) <= 3  # law=rate 撤回窗口
+                        else 0.0
+                    ),
                     field_modes=int(getattr(args, "field_modes", 1)),
                     field_mode_gain=float(getattr(args, "field_mode_gain", 1.0)),
                     # **逆元 I-1**（β=0 ⇒ 逐位不变）
