@@ -5515,3 +5515,60 @@ A/B（`--dim-fast 0/1`，120 纪元，同种子同配置）：
 ⇒ 路由修好了一半（表达式律）；**字典律里的 `tanh`/`drive2` 仍然把她推到 Rust**，
 因为 CUDA 的 `tanhf` 与 CPU 不是同一实现。要修只能在核心里写**两边共用的多项式**
 （`sinf_poly`/`expf_poly` 的先例），那是下一步唯一还值钱的性能工作。
+
+## v141（2026-12-02）：三边共用 `tanh` —— 她一写 tanh 项也不掉速了
+
+### 为什么必须共用
+
+原生 `tanhf` 在 CUDA 与 CPU 上不是同一实现（16% 的输入差 1–2 ulp）⇒ 她一写 `tanh` 项，
+CUDA 通道就拒绝、退回 Rust（**0.04 s/纪元 → 1.7 s**）。这是 v140 里剩下的最后一条路。
+
+### 实现（照 `sinf_poly` / `expf_poly` 的先例）
+
+`tanh(x) = sign(x)·(1 − 2/(1 + e^{2|x|}))`，其中 `e^y` 用**宽范围**多项式
+（`exp16_poly`：`t = clamp(y, −16, 16)/16`，10 阶泰勒 + 4 次平方）。
+
+只由 `abs / clamp / + − × / 一次 IEEE 除法` 构成 ⇒ Python / Rust / CUDA **逐位相同**。
+
+- 精度：与 `torch.tanh` 在 [−16,16] 上的**最大绝对误差 6.3e-7**；`|x|≥8` 饱和在
+  `0.99999976`（差 2.4e-7）。
+- 范围**必须**放到 ±16：原来的 `expf_poly` 在 ±8 就截断，`tanh` 会停在 0.99933（差 6.7e-4）。
+
+### 落点（五处，全是"同一份结构的手工副本"）
+
+| 位置 | 原来 |
+| :--- | :--- |
+| `m6_pools` 的字典律（两处：历史期 / 自发期） | `torch.tanh` |
+| `ast_sandbox.default_funcs()["tanh"]` | `torch.tanh` |
+| `law_bytecode._call_torch`（"逐字同构"的副本） | `torch.tanh` |
+| Rust `law_eval` + 步进（两处） | `.tanh()` |
+| CUDA `law_fn1` + 字典律（三处） | `tanhf` |
+
+**这五处原来都是各自手写一份**——正是本仓反复栽的坑（v117/v121/v132）。
+
+### 摘掉两道墙
+
+- `gpu_step._reject`：`law 含 tanh ⇒ 拒绝`（理由已不成立）；
+- `life_run._law_dict_ok`：只认 `sq`/`cub`/`bias` → 五类全认（v138 已做）。
+
+### 验证
+
+| 仪器 | 结果 |
+| :--- | :--- |
+| `gpu_law_parity`（CUDA vs 参考，含 `tanh`/`drive2`） | ✅ 全过 |
+| `gpu_parity`（Rust vs CUDA，15 组） | ✅ 15/15 |
+| `hybrid_parity` | ✅ 43/43 |
+| pytest | ✅ 2121 passed |
+
+`tests/test_gpu_kernel_parity.py` 里那三条"带 tanh 必须回落"的期望同步改成"走 GPU 且逐位"。
+
+### 一个反复踩的坑（记下来）
+
+改完 `.cu` 之后 `gpu_parity` 会拿到**旧的 cubin**（缓存按 mtime/size，重建有先后）——
+第一次跑 12/15、第二次 15/15。**改内核之后先清 `D:/qs_gpu_build/*.cubin` 再量。**
+这次已经是第二次踩。
+
+### 还没解决的
+
+种子 4242 仍回落，但**不是 tanh**：它基因组的 `conv_radius = 7 > 4`，
+超出内核模板展开的上限。那是另一条约束（按个体的基因组），不在本轮范围内。

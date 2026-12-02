@@ -189,10 +189,12 @@ def test_elliptic_local_field_bitwise(b, monkeypatch):
         ({}, True),
         ({"sq": 0.2, "bias": 0.05}, True),
         ({"cub": -0.2}, True),
-        # `tanhf` 在 CUDA 与 CPU 上不是同一实现 ⇒ 带 tanh 的律必须回落，且回落也要逐位
-        ({"tanh": 0.3}, False),
-        ({"drive2": 0.2}, False),
-        ({"tanh": 0.2, "sq": 0.1}, False),
+        # **`tanh`/`drive2` 现在可以进 GPU**（2026-12-02）：三边换成共用的 `tanhf_poly`
+        # 之后它们与 CPU 逐位相同，`gpu_law_parity` 与这条都在验这件事。
+        # （原来这里写 `False`，理由是"CUDA 的 `tanhf` 与 CPU 不是同一实现"。）
+        ({"tanh": 0.3}, True),
+        ({"drive2": 0.2}, True),
+        ({"tanh": 0.2, "sq": 0.1}, True),
     ],
 )
 def test_law_routing_and_bitwise(law, want_gpu, monkeypatch):

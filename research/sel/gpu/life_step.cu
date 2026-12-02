@@ -176,9 +176,40 @@ enum {
     LAW_POW_K = 24,
 };
 
+// **宽范围 exp**（`e^y`，y ∈ [−16, 16]）与 `tanh` 的**三边共用**实现（2026-12-02）。
+// 原生 `tanhf` 在 CUDA 与 CPU 上不是同一实现（16% 的输入差 1–2 ulp），
+// 她一写 `tanh` 项就会被踢出 GPU 通道（0.04 s/纪元 → 1.7 s）。
+// 这条只由 abs / clamp / 四则 / 一次 IEEE 除法构成 ⇒ Python / Rust / CUDA 逐位相同。
+__device__ __forceinline__ float exp16_poly(float y) {
+    const float t = fminf(fmaxf(y, -16.0f), 16.0f) * 0.0625f;
+    float p = 1.0f / 3628800.0f;
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 362880.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 40320.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 5040.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 720.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 120.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 24.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f / 6.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 0.5f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f);
+    p = __fadd_rn(__fmul_rn(p, t), 1.0f);
+    const float p2 = __fmul_rn(p, p);
+    const float p4 = __fmul_rn(p2, p2);
+    const float p8 = __fmul_rn(p4, p4);
+    return __fmul_rn(p8, p8);
+}
+
+__device__ __forceinline__ float tanhf_poly(float x) {
+    const float a = fabsf(x);
+    const float e = exp16_poly(__fmul_rn(a, 2.0f));
+    const float r = __fsub_rn(1.0f, __fdiv_rn(2.0f, __fadd_rn(e, 1.0f)));
+    const float s = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+    return __fmul_rn(s, r);
+}
+
 //: 与 `ast_sandbox.default_funcs()` 对位：tanh abs relu sigmoid exp sign clip min max
 __device__ __forceinline__ float law_fn1(int fid, float x) {
-    if (fid == 0) return tanhf(x);
+    if (fid == 0) return tanhf_poly(x);
     if (fid == 1) return fabsf(x);
     // relu = `std::max(x, 0)`：NaN 走第一支返回 NaN、`-0.0` 原样返回（与 ATen 的 clamp_min 同）
     if (fid == 2) return (x < 0.0f) ? 0.0f : x;
@@ -944,11 +975,11 @@ extern "C" __launch_bounds__(1024, 1) __global__ void life_step(
                     const int ty = (int)k.ldict_ty[q];
                     const float a = k.ldict_co[q];
                     float term;
-                    if (ty == 0) term = tanhf(nv);
+                    if (ty == 0) term = tanhf_poly(nv);
                     else if (ty == 1) term = __fmul_rn(__fmul_rn(0.1f, nv), nv);
                     else if (ty == 2) term = __fmul_rn(__fmul_rn(__fmul_rn(-0.1f, nv), nv), nv);
                     else if (ty == 3) {
-                        const float th = tanhf(c);
+                        const float th = tanhf_poly(c);
                         term = __fmul_rn(th, th);  // `torch.tanh(cur) ** 2` 走标量快路 ⇒ t*t
                     } else term = 1.0f;
                     const float at = __fmul_rn(a, term);

@@ -251,6 +251,48 @@ _EXP_C4 = _f32_div(1.0, 24.0)
 _EXP_C3 = _f32_div(1.0, 6.0)
 
 
+# **宽范围 exp**（`e^y`，y ∈ [−16, 16]）：`tanh` 要用到 `e^{2v}`，而 `v` 可以到 ±8，
+# 原来的 `expf_poly` 在 ±8 就截断 ⇒ `tanh` 会停在 0.99933（与真值差 6.7e-4）。
+# 这里把范围放到 ±16（4 次平方），泰勒取到 10 阶。
+_EXP16_C10 = _f32_div(1.0, 3628800.0)
+_EXP16_C9 = _f32_div(1.0, 362880.0)
+_EXP16_C8 = _f32_div(1.0, 40320.0)
+_EXP16_C7 = _f32_div(1.0, 5040.0)
+_EXP16_C6 = _f32_div(1.0, 720.0)
+_EXP16_C5 = _f32_div(1.0, 120.0)
+_EXP16_C4 = _f32_div(1.0, 24.0)
+_EXP16_C3 = _f32_div(1.0, 6.0)
+
+
+def exp16_poly(y):
+    """`e^y`（y ∈ [−16, 16]），与 Rust / CUDA 内核**同一串运算**。"""
+    t = torch.clamp(y, -16.0, 16.0) * 0.0625
+    p = torch.full_like(t, _EXP16_C10)
+    for c in (_EXP16_C9, _EXP16_C8, _EXP16_C7, _EXP16_C6, _EXP16_C5, _EXP16_C4, _EXP16_C3):
+        p = p * t + c
+    p = p * t + 0.5
+    p = p * t + 1.0
+    p = p * t + 1.0
+    p2 = p * p
+    p4 = p2 * p2
+    p8 = p4 * p4
+    return p8 * p8
+
+
+def tanhf_poly(x):
+    """`tanh(x)` = `sign(x)·(1 − 2/(1 + e^{2|x|}))`，**三边共用**。
+
+    为什么不用原生的：CUDA 的 `tanhf` 与 CPU 的不是同一实现（16% 的输入差 1–2 ulp），
+    她一写 `tanh` 项就会被踢出 GPU 通道（0.04 s/纪元 → 1.7 s）。
+    换成这条只由 `abs / clamp / + − × / 一次 IEEE 除法` 构成的式子，
+    三边逐位相同 —— 与 `sinf_poly` / `expf_poly` 同一个理由。
+    """
+    a = torch.abs(x)
+    e = exp16_poly(a * 2.0)
+    r = 1.0 - 2.0 / (e + 1.0)
+    return torch.sign(x) * r
+
+
 def expf_poly(x):
     """`e^x` 的多项式实现，**与 Rust 内核 `expf_poly` 逐位相同**。
 
@@ -994,13 +1036,13 @@ def run_spont(
             _lt = None
             for _k, _a in law.items():
                 if _k == "tanh":
-                    _term = torch.tanh(nv)
+                    _term = tanhf_poly(nv)
                 elif _k == "sq":
                     _term = 0.1 * nv * nv
                 elif _k == "cub":
                     _term = -0.1 * nv * nv * nv
                 elif _k == "drive2":
-                    _term = torch.tanh(cur) ** 2
+                    _term = tanhf_poly(cur) ** 2
                 elif _k == "bias":
                     _term = torch.ones_like(nv)
                 else:
@@ -1436,13 +1478,13 @@ def run_spont(
             _lt = None
             for _k, _a in law.items():
                 if _k == "tanh":
-                    _term = torch.tanh(nv)
+                    _term = tanhf_poly(nv)
                 elif _k == "sq":
                     _term = 0.1 * nv * nv
                 elif _k == "cub":
                     _term = -0.1 * nv * nv * nv
                 elif _k == "drive2":
-                    _term = torch.tanh(cur) ** 2
+                    _term = tanhf_poly(cur) ** 2
                 elif _k == "bias":
                     _term = torch.ones_like(nv)
                 else:

@@ -367,8 +367,10 @@ def _reject(net, hist, cfg) -> str:
     # `f32::tanh`）不是同一个实现——实测 16% 的输入差 1–2 ulp，律里一旦有它，
     # 24 步之后 `v` 就差到 180 ulp（`tanh` 项）/ 55 ulp（`drive2` 是 `tanh(c)**2`）。
     # `sq` / `cub` / `bias` 只有乘加，实测 **0 ulp**，可以进。
-    if any(t in ("tanh", "drive2") for t in _known):
-        return "law 含 tanh（CUDA 与 CPU 的 tanhf 不是同一实现，无法逐位）"
+    # **`tanh` / `drive2` 现在可以进 GPU 了**（2026-12-02）：原来挡它们的理由是
+    # "CUDA 的 `tanhf` 与 CPU 不是同一实现"。现在三边共用 `tanhf_poly`
+    # （abs/clamp/四则/一次 IEEE 除法），`gpu_law_parity` 里那两条逐位通过 ⇒ 摘掉这道墙。
+    # 她一写 `tanh` 项就不必再从 0.04 s/纪元掉到 1.7 s。
     _lp = cfg.get("law_prog")
     if _lp is not None:
         # **门已经摘了**（2026-12-02）：原本锁着的理由是"还没有对拍仪器"。

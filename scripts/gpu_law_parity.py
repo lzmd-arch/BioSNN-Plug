@@ -261,7 +261,12 @@ def _ref_val(fn: str, x: float) -> float:
     """torch CUDA 上的 f32 取值（就是参考侧真正会算出来的那个数）。"""
     t = torch.tensor(x, dtype=torch.float32, device="cuda")
     if fn == "tanh":
-        r = torch.tanh(t)
+        # **参考侧用的是共用的 `tanhf_poly`**（2026-12-02）：原生 `tanhf` 在 CUDA 与 CPU
+        # 上不是同一实现，所以三边统一换成多项式。这里必须跟着换——否则这条检查
+        # 比的是"内核 vs torch"，而真正要比的是"内核 vs 参考"。
+        from scripts.m6_pools import tanhf_poly
+
+        r = tanhf_poly(t)
     elif fn == "exp":
         r = torch.exp(t)
     elif fn == "sigmoid":

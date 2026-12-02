@@ -33,6 +33,46 @@ const SIN_C9: f32 = 1.0 / 362880.0;
 /// 做法：`t = clamp(x,−8,8)/8 ⇒ |t| ≤ 1`，`e^t` 取 8 阶泰勒（截断相对误差 ~1e-6），
 /// 再平方三次得 `e^(8t) = e^x`。增益本来就 clamp 到 [0.2, 5]，这个精度绰绰有余。
 #[inline]
+/// `e^y`（y ∈ [−16, 16]）—— `tanhf_poly` 用。与 Python `exp16_poly` / CUDA 同一串运算。
+#[inline]
+fn exp16_poly(y: f32) -> f32 {
+    let t = y.clamp(-16.0, 16.0) * 0.0625f32;
+    let mut p = 1.0f32 / 3628800.0f32;
+    p = p * t + 1.0f32 / 362880.0f32;
+    p = p * t + 1.0f32 / 40320.0f32;
+    p = p * t + 1.0f32 / 5040.0f32;
+    p = p * t + 1.0f32 / 720.0f32;
+    p = p * t + 1.0f32 / 120.0f32;
+    p = p * t + 1.0f32 / 24.0f32;
+    p = p * t + 1.0f32 / 6.0f32;
+    p = p * t + 0.5f32;
+    p = p * t + 1.0f32;
+    p = p * t + 1.0f32;
+    let p2 = p * p;
+    let p4 = p2 * p2;
+    let p8 = p4 * p4;
+    p8 * p8
+}
+
+/// `tanh(x) = sign(x)·(1 − 2/(1+e^{2|x|}))`——**三边共用**。
+///
+/// 原生 `tanh` 在 CUDA 与 CPU 上不是同一实现（16% 的输入差 1–2 ulp），
+/// 她一写 `tanh` 项就会被踢出 GPU 通道。换成这条只由 abs/clamp/四则构成的式子。
+#[inline]
+fn tanhf_poly(x: f32) -> f32 {
+    let a = x.abs();
+    let e = exp16_poly(a * 2.0f32);
+    let r = 1.0f32 - 2.0f32 / (e + 1.0f32);
+    let s = if x > 0.0 {
+        1.0f32
+    } else if x < 0.0 {
+        -1.0f32
+    } else {
+        0.0f32
+    };
+    s * r
+}
+
 fn expf_poly(x: f32) -> f32 {
     let t = x.clamp(-8.0, 8.0) * 0.125f32;
     let mut p = 1.0f32 / 40320.0f32;
@@ -972,7 +1012,7 @@ fn law_eval(code: &[u32], cs: &[f32], av: f32, acur: f32, az: f32) -> f32 {
                 let r = if na == 1 {
                     let x = st[sp - 1];
                     match fid {
-                        0 => x.tanh(),
+                        0 => tanhf_poly(x),
                         1 => x.abs(),
                         2 => {
                             if x < 0.0 {
@@ -2139,11 +2179,11 @@ impl Session {
                             let mut lt = 0.0f32;
                             for q in 0..(*law_n) {
                                 let term = match law_ty[q] {
-                                    0 => nv_raw.tanh(),
+                                    0 => tanhf_poly(nv_raw),
                                     1 => 0.1f32 * nv_raw * nv_raw,
                                     2 => -0.1f32 * nv_raw * nv_raw * nv_raw,
                                     3 => {
-                                        let th = c.tanh();
+                                        let th = tanhf_poly(c);
                                         th * th
                                     }
                                     _ => 1.0f32,

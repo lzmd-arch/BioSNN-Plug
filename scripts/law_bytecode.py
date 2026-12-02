@@ -869,7 +869,11 @@ def _call_torch(name: str, args: list):
     import torch
 
     if name == "tanh":
-        return torch.tanh(args[0])
+        # **跟着沙箱一起换成共用的多项式**（2026-12-02）：`default_funcs()["tanh"]`
+        # 已经指向 `tanhf_poly`，这份"逐字同构"的副本必须同步——否则字节码与参考分叉。
+        from scripts.m6_pools import tanhf_poly
+
+        return tanhf_poly(args[0])
     if name == "abs":
         return torch.abs(args[0])
     if name == "relu":

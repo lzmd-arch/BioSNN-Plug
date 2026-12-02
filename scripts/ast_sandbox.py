@@ -80,8 +80,12 @@ def default_funcs() -> dict:
     """白名单函数。**全部纯函数**；torch 延迟导入，模块本身不依赖它。"""
     import torch
 
+    from scripts.m6_pools import tanhf_poly as _tanhf_poly
+
     return {
-        "tanh": torch.tanh,
+        # **三边共用**（2026-12-02）：原生 `tanh` 在 CUDA 与 CPU 上不是同一实现，
+        # 表达式律里一出现 `tanh`，内核与参考就会差 1–2 ulp（进而把她踢出 GPU 通道）。
+        "tanh": _tanhf_poly,
         "abs": torch.abs,
         "relu": torch.relu,
         "sigmoid": torch.sigmoid,
